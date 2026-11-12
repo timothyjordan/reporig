@@ -1,0 +1,702 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
+import {
+  discoverSkillsInClone,
+  syncSkillPacks,
+  checkPackUpdates,
+  updateInstalledPacks,
+} from '../skills/reporig/scripts/skills-manager.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function createTempDir(t, prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  t.after(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  return dir;
+}
+
+function writeFiles(rootDir, files) {
+  for (const [relPath, content] of Object.entries(files)) {
+    const fullPath = path.join(rootDir, relPath);
+    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+    fs.writeFileSync(fullPath, content, 'utf8');
+  }
+}
+
+function gitRun(cwd, args) {
+  return execFileSync('git', args, {
+    cwd,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_AUTHOR_NAME: 'Reporig Test',
+      GIT_AUTHOR_EMAIL: 'test@reporig.dev',
+      GIT_COMMITTER_NAME: 'Reporig Test',
+      GIT_COMMITTER_EMAIL: 'test@reporig.dev',
+    },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
+function createGitFixtureRepo(t, repoName, files) {
+  const parentDir = createTempDir(t, 'reporig-git-fixture-');
+  const repoDir = path.join(parentDir, repoName);
+  fs.mkdirSync(repoDir, { recursive: true });
+  gitRun(repoDir, ['init', '-b', 'main']);
+  writeFiles(repoDir, files);
+  gitRun(repoDir, ['add', '-A']);
+  gitRun(repoDir, ['commit', '-m', 'initial fixture commit']);
+  const headSha = gitRun(repoDir, ['rev-parse', 'HEAD']);
+  const url = pathToFileURL(repoDir).href;
+  return { repoDir, url, headSha };
+}
+
+test('Scenario 1: discoverSkillsInClone finds categorized skills, skips excluded folders, and honors include/exclude globs and fallback layouts', (t) => {
+  const categorizedDir = createTempDir(t, 'reporig-discover-cat-');
+  writeFiles(categorizedDir, {
+    'skills/engineering/to-spec/SKILL.md': '---\nname: to-spec\n---\n# To Spec\n',
+    'skills/engineering/code-review/SKILL.md': '---\nname: code-review\n---\n# Code Review\n',
+    'skills/productivity/inbox-zero/SKILL.md': '---\nname: inbox-zero\n---\n# Inbox Zero\n',
+    'skills/deprecated/old/SKILL.md': '---\nname: old\n---\n# Old\n',
+    'skills/in-progress/wip/SKILL.md': '---\nname: wip\n---\n# WIP\n',
+    'skills/archive/legacy/SKILL.md': '---\nname: legacy\n---\n# Legacy\n',
+    'skills/examples/demo/SKILL.md': '---\nname: demo\n---\n# Demo\n',
+    'skills/tests/fixture/SKILL.md': '---\nname: fixture\n---\n# Fixture\n',
+    'skills/node_modules/pkg/SKILL.md': '---\nname: pkg\n---\n# Pkg\n',
+  });
+
+  const allValid = discoverSkillsInClone(categorizedDir);
+  assert.deepEqual(
+    allValid.map((s) => s.name),
+    ['code-review', 'inbox-zero', 'to-spec'],
+  );
+
+  const engineeringOnly = discoverSkillsInClone(categorizedDir, {
+    includePaths: ['skills/engineering/**'],
+  });
+  assert.deepEqual(
+    engineeringOnly.map((s) => s.name),
+    ['code-review', 'to-spec'],
+  );
+
+  const withoutProductivity = discoverSkillsInClone(categorizedDir, {
+    excludePaths: ['skills/productivity/**'],
+  });
+  assert.deepEqual(
+    withoutProductivity.map((s) => s.name),
+    ['code-review', 'to-spec'],
+  );
+
+  const agentsFallbackDir = createTempDir(t, 'reporig-discover-agents-');
+  writeFiles(agentsFallbackDir, {
+    '.agents/skills/alpha-skill/SKILL.md': '---\nname: alpha-skill\n---\n# Alpha\n',
+    '.agents/skills/deprecated/skip-me/SKILL.md': '---\nname: skip-me\n---\n# Skip\n',
+  });
+  assert.deepEqual(
+    discoverSkillsInClone(agentsFallbackDir).map((s) => s.name),
+    ['alpha-skill'],
+  );
+
+  const claudeFallbackDir = createTempDir(t, 'reporig-discover-claude-');
+  writeFiles(claudeFallbackDir, {
+    '.claude/skills/beta-skill/SKILL.md': '---\nname: beta-skill\n---\n# Beta\n',
+  });
+  assert.deepEqual(
+    discoverSkillsInClone(claudeFallbackDir).map((s) => s.name),
+    ['beta-skill'],
+  );
+});
+
+test('Scenario 2: root single-skill repo rejects path traversal in frontmatter name and excludes non-skill directories when vendored', async (t) => {
+  const evilRepo = createGitFixtureRepo(t, 'safe-repo-fallback', {
+    'SKILL.md': [
+      '---',
+      'name: "../evil/path"',
+      'description: Single skill with malicious frontmatter name',
+      '---',
+      '# Root Skill Body',
+      '',
+    ].join('\n'),
+    'scripts/run.mjs': 'export const ok = true;\n',
+    'tests/secret.test.mjs': 'throw new Error("should not be copied");\n',
+    'test/other.test.mjs': 'throw new Error("should not be copied");\n',
+    'node_modules/fake-dep/index.js': 'module.exports = {};\n',
+    '.superpowers/plan.md': '# Internal plan\n',
+    '.agents/reporig.json': '{}\n',
+  });
+
+  const discovered = discoverSkillsInClone(evilRepo.repoDir, {
+    fallbackName: 'evil-attempt-pack',
+  });
+  assert.equal(discovered.length, 1);
+  assert.match(discovered[0].name, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+  assert.equal(discovered[0].name, 'evil-attempt-pack');
+  assert.equal(discovered[0].sourceDir, evilRepo.repoDir);
+
+  const targetRepo = createTempDir(t, 'reporig-target-root-');
+  const config = buildConfigFromPreset('lightweight', {
+    skills: {
+      packs: [
+        {
+          source: 'acme/evil-attempt-pack',
+          url: evilRepo.url,
+          kind: 'verification',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+    },
+  });
+
+  const syncResult = await syncSkillPacks({ cwd: targetRepo, config });
+  assert.equal(syncResult.vendoredSelf, false);
+  assert.deepEqual(syncResult.removedDirs, []);
+  assert.equal(syncResult.packs.length, 1);
+  assert.deepEqual(syncResult.packs[0].installedDirs, ['evil-attempt-pack']);
+  assert.equal(syncResult.packs[0].commitSha, evilRepo.headSha);
+
+  // Verify nothing escaped outside .agents/skills/
+  assert.equal(fs.existsSync(path.join(targetRepo, '.agents', 'evil')), false);
+  assert.equal(fs.existsSync(path.join(targetRepo, 'evil')), false);
+
+  const installedDir = path.join(targetRepo, '.agents', 'skills', 'evil-attempt-pack');
+  assert.equal(fs.existsSync(path.join(installedDir, 'SKILL.md')), true);
+  assert.equal(fs.existsSync(path.join(installedDir, 'scripts', 'run.mjs')), true);
+
+  // Verify root exclusions (.git, node_modules, tests, test, .superpowers, .agents)
+  for (const excluded of ['.git', 'node_modules', 'tests', 'test', '.superpowers', '.agents']) {
+    assert.equal(
+      fs.existsSync(path.join(installedDir, excluded)),
+      false,
+      `Expected ${excluded} to be excluded from root skill copy`,
+    );
+  }
+
+  // Verify installed SKILL.md frontmatter name was sanitized
+  const installedSkillMd = fs.readFileSync(path.join(installedDir, 'SKILL.md'), 'utf8');
+  assert.equal(installedSkillMd.includes('../evil/path'), false);
+  assert.match(installedSkillMd, /^---\nname: evil-attempt-pack\n/m);
+});
+
+test('Scenario 3: multi-spine stage filtering installs stage winners without collision and prefixes colliding utility skills', async (t) => {
+  const spineARepo = createGitFixtureRepo(t, 'spine-a', {
+    'skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\n---\n# Brainstorming from Spine A\n',
+    'skills/test-driven-development/SKILL.md':
+      '---\nname: test-driven-development\n---\n# TDD from Spine A\n',
+    'skills/shared-helper/SKILL.md':
+      '---\nname: shared-helper\ndescription: Helper A\n---\n# Helper from Spine A\n',
+  });
+
+  const spineBRepo = createGitFixtureRepo(t, 'spine-b', {
+    'skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\n---\n# Brainstorming from Spine B\n',
+    'skills/test-driven-development/SKILL.md':
+      '---\nname: test-driven-development\n---\n# TDD from Spine B\n',
+    'skills/shared-helper/SKILL.md':
+      '---\nname: shared-helper\ndescription: Helper B\n---\n# Helper from Spine B\n',
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-target-multispine-');
+  const config = buildConfigFromPreset('spec-driven', {
+    skills: {
+      packs: [
+        {
+          source: 'acme/spine-a',
+          url: spineARepo.url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+        {
+          source: 'acme/spine-b',
+          url: spineBRepo.url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: {
+        discoverySpec: 'acme/spine-a',
+        taskBreakdown: 'acme/spine-a',
+        implementation: 'acme/spine-b',
+        codeReview: 'acme/spine-b',
+      },
+    },
+  });
+
+  const result = await syncSkillPacks({ cwd: targetRepo, config });
+  assert.equal(result.packs.length, 2);
+
+  const [packA, packB] = result.packs;
+  assert.deepEqual(packA.installedDirs, ['brainstorming', 'shared-helper']);
+  assert.deepEqual(packB.installedDirs, ['spine-b-shared-helper', 'test-driven-development']);
+
+  const skillsRoot = path.join(targetRepo, '.agents', 'skills');
+  assert.match(
+    fs.readFileSync(path.join(skillsRoot, 'brainstorming', 'SKILL.md'), 'utf8'),
+    /Brainstorming from Spine A/,
+  );
+  assert.match(
+    fs.readFileSync(path.join(skillsRoot, 'test-driven-development', 'SKILL.md'), 'utf8'),
+    /TDD from Spine B/,
+  );
+  assert.match(
+    fs.readFileSync(path.join(skillsRoot, 'shared-helper', 'SKILL.md'), 'utf8'),
+    /Helper from Spine A/,
+  );
+
+  const prefixedHelperMd = fs.readFileSync(
+    path.join(skillsRoot, 'spine-b-shared-helper', 'SKILL.md'),
+    'utf8',
+  );
+  assert.match(prefixedHelperMd, /Helper from Spine B/);
+  assert.match(prefixedHelperMd, /^name:\s*spine-b-shared-helper$/m);
+});
+
+test('Scenario 4: self-vendoring copies selfSkillDir into .agents/skills/reporig and safely no-ops when already vendored', async (t) => {
+  const targetRepo = createTempDir(t, 'reporig-target-self-');
+  const selfSkillSource = path.join(REPO_ROOT, 'skills', 'reporig');
+  const config = buildConfigFromPreset('lightweight');
+
+  const firstSync = await syncSkillPacks({
+    cwd: targetRepo,
+    config,
+    selfSkillDir: selfSkillSource,
+  });
+  assert.equal(firstSync.vendoredSelf, true);
+
+  const vendoredReporigDir = path.join(targetRepo, '.agents', 'skills', 'reporig');
+  assert.equal(
+    fs.existsSync(path.join(vendoredReporigDir, 'scripts', 'catalog.mjs')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(vendoredReporigDir, 'scripts', 'schema.mjs')),
+    true,
+  );
+
+  // Running again with selfSkillDir pointing directly at .agents/skills/reporig must be a safe no-op
+  const secondSync = await syncSkillPacks({
+    cwd: targetRepo,
+    config,
+    selfSkillDir: vendoredReporigDir,
+  });
+  assert.equal(secondSync.vendoredSelf, true);
+  assert.equal(
+    fs.existsSync(path.join(vendoredReporigDir, 'scripts', 'catalog.mjs')),
+    true,
+  );
+});
+
+test('Scenario 5: pack deselection deletes removed pack installedDirs while leaving unmanaged user skills untouched', async (t) => {
+  const packKeepRepo = createGitFixtureRepo(t, 'pack-keep', {
+    'skills/keep-one/SKILL.md': '---\nname: keep-one\n---\n# Keep One\n',
+  });
+  const packDropRepo = createGitFixtureRepo(t, 'pack-drop', {
+    'skills/drop-alpha/SKILL.md': '---\nname: drop-alpha\n---\n# Drop Alpha\n',
+    'skills/drop-beta/SKILL.md': '---\nname: drop-beta\n---\n# Drop Beta\n',
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-target-deselect-');
+  const handwrittenPath = path.join(
+    targetRepo,
+    '.agents',
+    'skills',
+    'my-handwritten-skill',
+    'SKILL.md',
+  );
+  writeFiles(targetRepo, {
+    '.agents/skills/my-handwritten-skill/SKILL.md':
+      '---\nname: my-handwritten-skill\n---\n# Handwritten Skill\n',
+  });
+
+  const initialConfig = buildConfigFromPreset('lightweight', {
+    skills: {
+      packs: [
+        {
+          source: 'acme/pack-keep',
+          url: packKeepRepo.url,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+        {
+          source: 'acme/pack-drop',
+          url: packDropRepo.url,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+    },
+  });
+
+  const initialSync = await syncSkillPacks({
+    cwd: targetRepo,
+    config: initialConfig,
+  });
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'drop-alpha', 'SKILL.md')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'drop-beta', 'SKILL.md')),
+    true,
+  );
+
+  // Deselect acme/pack-drop
+  const updatedConfig = buildConfigFromPreset('lightweight', {
+    skills: {
+      packs: [initialSync.packs[0]],
+    },
+  });
+
+  const secondSync = await syncSkillPacks({
+    cwd: targetRepo,
+    config: updatedConfig,
+    previousPacks: initialSync.packs,
+  });
+
+  assert.deepEqual(secondSync.removedDirs, ['drop-alpha', 'drop-beta']);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'drop-alpha')),
+    false,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'drop-beta')),
+    false,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'keep-one', 'SKILL.md')),
+    true,
+  );
+  assert.equal(fs.existsSync(handwrittenPath), true);
+  assert.match(fs.readFileSync(handwrittenPath, 'utf8'), /Handwritten Skill/);
+});
+
+test('Scenario 6: checkPackUpdates detects upstream SHA changes and updateInstalledPacks refreshes skills and deletes upstream-removed skills', async (t) => {
+  const upstream = createGitFixtureRepo(t, 'upstream-pack', {
+    'skills/steady-skill/SKILL.md': '---\nname: steady-skill\n---\n# Version 1\n',
+    'skills/obsolete-skill/SKILL.md': '---\nname: obsolete-skill\n---\n# Soon Removed\n',
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-target-update-');
+  writeFiles(targetRepo, {
+    'skills-lock.json': '{"skills":{}}\n',
+  });
+
+  const baseConfig = buildConfigFromPreset('lightweight', {
+    harnesses: ['claude-code', 'antigravity'],
+    skills: {
+      packs: [
+        {
+          source: 'acme/upstream-pack',
+          url: upstream.url,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+    },
+  });
+
+  const initialSync = await syncSkillPacks({ cwd: targetRepo, config: baseConfig });
+  const syncedConfig = {
+    ...baseConfig,
+    skills: {
+      ...baseConfig.skills,
+      packs: initialSync.packs,
+    },
+  };
+
+  // Before upstream commit: hasUpdate is false
+  const beforeCheck = await checkPackUpdates({
+    cwd: targetRepo,
+    config: syncedConfig,
+    selfRepoUrl: null,
+  });
+  assert.equal(beforeCheck.updates.length, 1);
+  assert.equal(beforeCheck.updates[0].hasUpdate, false);
+  assert.equal(beforeCheck.updates[0].currentSha, upstream.headSha);
+  assert.equal(beforeCheck.updates[0].remoteSha, upstream.headSha);
+  assert.equal(beforeCheck.updates[0].error, null);
+  assert.match(beforeCheck.externalLockCheck, /npx skills check/);
+  assert.equal(beforeCheck.harnessNotes.length, 2);
+
+  // Commit an upstream update: edit steady-skill, delete obsolete-skill, add fresh-skill
+  fs.rmSync(path.join(upstream.repoDir, 'skills', 'obsolete-skill'), {
+    recursive: true,
+    force: true,
+  });
+  writeFiles(upstream.repoDir, {
+    'skills/steady-skill/SKILL.md': '---\nname: steady-skill\n---\n# Version 2\n',
+    'skills/fresh-skill/SKILL.md': '---\nname: fresh-skill\n---\n# Brand New\n',
+  });
+  gitRun(upstream.repoDir, ['add', '-A']);
+  gitRun(upstream.repoDir, ['commit', '-m', 'v2 skill update']);
+  const newHeadSha = gitRun(upstream.repoDir, ['rev-parse', 'HEAD']);
+  assert.notEqual(newHeadSha, upstream.headSha);
+
+  const afterCheck = await checkPackUpdates({
+    cwd: targetRepo,
+    config: syncedConfig,
+    selfRepoUrl: null,
+  });
+  assert.equal(afterCheck.updates.length, 1);
+  assert.equal(afterCheck.updates[0].hasUpdate, true);
+  assert.equal(afterCheck.updates[0].currentSha, upstream.headSha);
+  assert.equal(afterCheck.updates[0].remoteSha, newHeadSha);
+
+  const updateResult = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: syncedConfig,
+    selfRepoUrl: null,
+  });
+  assert.deepEqual(updateResult.updatedSources, ['acme/upstream-pack']);
+  assert.equal(updateResult.selfUpdated, false);
+  assert.equal(updateResult.packs[0].commitSha, newHeadSha);
+  assert.deepEqual(updateResult.packs[0].installedDirs, ['fresh-skill', 'steady-skill']);
+
+  const skillsDir = path.join(targetRepo, '.agents', 'skills');
+  assert.equal(fs.existsSync(path.join(skillsDir, 'obsolete-skill')), false);
+  assert.match(
+    fs.readFileSync(path.join(skillsDir, 'steady-skill', 'SKILL.md'), 'utf8'),
+    /Version 2/,
+  );
+  assert.match(
+    fs.readFileSync(path.join(skillsDir, 'fresh-skill', 'SKILL.md'), 'utf8'),
+    /Brand New/,
+  );
+});
+
+test('Scenario 7: non-existent repo URL fails fast (< 5s) with GIT_TERMINAL_PROMPT=0 without hanging', async (t) => {
+  const targetRepo = createTempDir(t, 'reporig-target-missing-');
+  const missingUrl = pathToFileURL(path.join(targetRepo, 'does-not-exist.git')).href;
+
+  const config = buildConfigFromPreset('lightweight', {
+    skills: {
+      packs: [
+        {
+          source: 'acme/missing-repo',
+          url: missingUrl,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: '1234567',
+          installedAt: null,
+        },
+      ],
+    },
+  });
+
+  const startClone = Date.now();
+  await assert.rejects(
+    () => syncSkillPacks({ cwd: targetRepo, config }),
+    /acme\/missing-repo|clone|does-not-exist/i,
+  );
+  const cloneElapsedMs = Date.now() + -startClone;
+  assert.ok(
+    cloneElapsedMs < 5000,
+    `Expected missing repo clone to fail in < 5000ms, took ${cloneElapsedMs}ms`,
+  );
+
+  const startCheck = Date.now();
+  const checkResult = await checkPackUpdates({
+    cwd: targetRepo,
+    config,
+    selfRepoUrl: null,
+  });
+  const checkElapsedMs = Date.now() + -startCheck;
+  assert.ok(
+    checkElapsedMs < 5000,
+    `Expected missing repo ls-remote check to finish in < 5000ms, took ${checkElapsedMs}ms`,
+  );
+  assert.equal(checkResult.updates.length, 1);
+  assert.equal(checkResult.updates[0].hasUpdate, false);
+  assert.equal(checkResult.updates[0].remoteSha, null);
+  assert.ok(typeof checkResult.updates[0].error === 'string' && checkResult.updates[0].error.length > 0);
+});
+
+test('curated multi-spine honors catalog includePaths, selective packSourcesToUpdate preserves untouched packs, and symlinks outside clone are skipped', async (t) => {
+  const outsideSecretDir = createTempDir(t, 'reporig-outside-secret-');
+  const outsideSecretFile = path.join(outsideSecretDir, 'secret.txt');
+  fs.writeFileSync(outsideSecretFile, 'TOP_SECRET_HOST_DATA\n', 'utf8');
+
+  const obraFixture = createGitFixtureRepo(t, 'superpowers', {
+    'skills/brainstorming/SKILL.md': '---\nname: brainstorming\n---\n# Obra Brainstorming\n',
+    'skills/writing-plans/SKILL.md': '---\nname: writing-plans\n---\n# Obra Plans\n',
+    'skills/test-driven-development/SKILL.md': '---\nname: test-driven-development\n---\n# Obra TDD\n',
+    'skills/systematic-debugging/SKILL.md': '---\nname: systematic-debugging\n---\n# Obra Debug\n',
+  });
+  fs.symlinkSync(
+    outsideSecretFile,
+    path.join(obraFixture.repoDir, 'skills', 'brainstorming', 'escaped-link.txt'),
+  );
+  gitRun(obraFixture.repoDir, ['add', '-A']);
+  gitRun(obraFixture.repoDir, ['commit', '-m', 'add external symlink']);
+
+  const mattFixture = createGitFixtureRepo(t, 'skills', {
+    'skills/engineering/to-spec/SKILL.md': '---\nname: to-spec\n---\n# Matt To Spec\n',
+    'skills/engineering/implement/SKILL.md': '---\nname: implement\n---\n# Matt Implement\n',
+    'skills/engineering/code-review/SKILL.md': '---\nname: code-review\n---\n# Matt Code Review\n',
+    'skills/engineering/triage-issue/SKILL.md': '---\nname: triage-issue\n---\n# Matt Triage\n',
+    'skills/productivity/email-inbox/SKILL.md': '---\nname: email-inbox\n---\n# Matt Productivity\n',
+  });
+
+  const selfRepoFixture = createGitFixtureRepo(t, 'reporig-upstream', {
+    'skills/reporig/SKILL.md': '---\nname: reporig\n---\n# Reporig v1\n',
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-curated-multi-');
+  const config = buildConfigFromPreset('spec-driven', {
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: obraFixture.url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+        {
+          source: 'mattpocock/skills',
+          url: mattFixture.url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: {
+        discoverySpec: 'obra/superpowers',
+        taskBreakdown: 'obra/superpowers',
+        implementation: 'mattpocock/skills',
+        codeReview: 'mattpocock/skills',
+      },
+    },
+  });
+
+  const synced = await syncSkillPacks({
+    cwd: targetRepo,
+    config,
+    selfSkillDir: path.join(selfRepoFixture.repoDir, 'skills', 'reporig'),
+  });
+
+  assert.equal(synced.vendoredSelf, true);
+  assert.deepEqual(synced.packs[0].installedDirs, [
+    'brainstorming',
+    'systematic-debugging',
+    'writing-plans',
+  ]);
+  // mattpocock/skills keeps engineering implementation, codeReview, and utility skills while dropping productivity and discoverySpec
+  assert.deepEqual(synced.packs[1].installedDirs, [
+    'code-review',
+    'implement',
+    'triage-issue',
+  ]);
+
+  // Symlink pointing outside clone was skipped
+  assert.equal(
+    fs.existsSync(
+      path.join(targetRepo, '.agents', 'skills', 'brainstorming', 'escaped-link.txt'),
+    ),
+    false,
+  );
+
+  // Advance both mattpocock/skills and selfRepoFixture, then selectively update only mattpocock/skills and self
+  writeFiles(obraFixture.repoDir, {
+    'skills/brainstorming/SKILL.md': '---\nname: brainstorming\n---\n# Obra v2\n',
+  });
+  gitRun(obraFixture.repoDir, ['add', '-A']);
+  gitRun(obraFixture.repoDir, ['commit', '-m', 'obra v2']);
+
+  writeFiles(mattFixture.repoDir, {
+    'skills/engineering/implement/SKILL.md': '---\nname: implement\n---\n# Matt Implement v2\n',
+  });
+  gitRun(mattFixture.repoDir, ['add', '-A']);
+  gitRun(mattFixture.repoDir, ['commit', '-m', 'matt v2']);
+  const mattV2Sha = gitRun(mattFixture.repoDir, ['rev-parse', 'HEAD']);
+
+  writeFiles(selfRepoFixture.repoDir, {
+    'skills/reporig/SKILL.md': '---\nname: reporig\n---\n# Reporig v2\n',
+  });
+  gitRun(selfRepoFixture.repoDir, ['add', '-A']);
+  gitRun(selfRepoFixture.repoDir, ['commit', '-m', 'reporig v2']);
+  const selfV2Sha = gitRun(selfRepoFixture.repoDir, ['rev-parse', 'HEAD']);
+
+  const syncedConfig = {
+    ...config,
+    skills: {
+      ...config.skills,
+      packs: synced.packs,
+    },
+  };
+
+  const checkRes = await checkPackUpdates({
+    cwd: targetRepo,
+    config: syncedConfig,
+    selfRepoUrl: selfRepoFixture.url,
+  });
+  assert.equal(checkRes.updates.length, 3);
+  assert.equal(checkRes.updates[2].source, 'timothyjordan/reporig');
+  assert.equal(checkRes.updates[2].hasUpdate, true);
+  assert.equal(checkRes.updates[2].remoteSha, selfV2Sha);
+
+  const selectiveUpdate = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: syncedConfig,
+    packSourcesToUpdate: ['mattpocock/skills', 'timothyjordan/reporig'],
+    selfRepoUrl: selfRepoFixture.url,
+  });
+  assert.deepEqual(selectiveUpdate.updatedSources, ['mattpocock/skills']);
+  assert.equal(selectiveUpdate.selfUpdated, true);
+  assert.equal(selectiveUpdate.packs[0].commitSha, synced.packs[0].commitSha);
+  assert.equal(selectiveUpdate.packs[1].commitSha, mattV2Sha);
+  assert.match(
+    fs.readFileSync(
+      path.join(targetRepo, '.agents', 'skills', 'brainstorming', 'SKILL.md'),
+      'utf8',
+    ),
+    /Obra Brainstorming/,
+  );
+  assert.match(
+    fs.readFileSync(
+      path.join(targetRepo, '.agents', 'skills', 'reporig', 'SKILL.md'),
+      'utf8',
+    ),
+    /Reporig v2/,
+  );
+});
+
+test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {
+  const files = [
+    path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'skills-manager.mjs'),
+    path.join(REPO_ROOT, 'tests', 'skills-manager.test.mjs'),
+  ];
+
+  for (const filePath of files) {
+    const text = fs.readFileSync(filePath, 'utf8');
+    assert.equal(text.includes('\u2014'), false, `Found em dash in ${filePath}`);
+    assert.equal(
+      /\x20--?\x20/.test(text),
+      false,
+      `Found spaced hyphen in ${filePath}`,
+    );
+  }
+});
