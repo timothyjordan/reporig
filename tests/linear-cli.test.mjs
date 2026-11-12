@@ -1,0 +1,672 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { Worker } from 'node:worker_threads';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+const REPO_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+);
+const CLI_PATH = path.join(
+  REPO_ROOT,
+  'skills',
+  'reporig',
+  'scripts',
+  'templates',
+  'linear-cli.mjs',
+);
+
+const MOCK_SERVER_WORKER_CODE = `
+const http = require('node:http');
+const { parentPort, workerData } = require('node:worker_threads');
+
+const viewer = {
+  id: 'user-ada',
+  name: 'Ada Lovelace',
+  email: 'ada@example.com',
+};
+
+const teams = [
+  {
+    id: 'team-tj',
+    key: 'TJ',
+    name: 'Core Engineering',
+    states: {
+      nodes: [
+        { id: 'state-tj-todo', name: 'Todo', type: 'unstarted' },
+        { id: 'state-tj-in-progress', name: 'In Progress', type: 'started' },
+        { id: 'state-tj-in-review', name: 'In Review', type: 'started' },
+        { id: 'state-tj-done', name: 'Done', type: 'completed' },
+      ],
+    },
+  },
+  {
+    id: 'team-sw',
+    key: 'SW',
+    name: 'Space Flight',
+    states: {
+      nodes: [
+        { id: 'state-sw-todo', name: 'Todo', type: 'unstarted' },
+        { id: 'state-sw-in-progress', name: 'In Progress', type: 'started' },
+        { id: 'state-sw-done', name: 'Done', type: 'completed' },
+      ],
+    },
+  },
+];
+
+const workflowStates = teams.flatMap((team) =>
+  team.states.nodes.map((st) => ({
+    ...st,
+    team: { id: team.id, key: team.key, name: team.name },
+  })),
+);
+
+const projects = [
+  {
+    id: 'proj-sw',
+    name: 'Space Wars',
+    state: 'started',
+    slugId: 'space-wars',
+    teams: {
+      nodes: [{ id: 'team-sw', key: 'SW', name: 'Space Flight' }],
+    },
+  },
+];
+
+const sampleIssue = {
+  id: 'issue-uuid-42',
+  identifier: 'TJ-42',
+  title: 'Calibrate navigation thruster',
+  url: 'https://linear.app/example/issue/TJ-42',
+  branchName: 'ada/tj-42-calibrate-navigation-thruster',
+  priority: 2,
+  description: 'Ensure attitude control stays stable.',
+  state: { id: 'state-tj-todo', name: 'Todo', type: 'unstarted' },
+  team: teams[0],
+  project: projects[0],
+  assignee: viewer,
+  comments: {
+    nodes: [
+      {
+        id: 'comment-1',
+        body: 'Initial telemetry attached.',
+        createdAt: '2026-11-12T10:00:00.000Z',
+        user: viewer,
+      },
+    ],
+  },
+};
+
+const requests = [];
+
+function handleRequest(record, res) {
+  const sendJson = (payload, statusCode = 200) => {
+    res.writeHead(statusCode, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(payload));
+  };
+
+  if (workerData.mode === 'graphql-auth-error') {
+    sendJson({ errors: [{ message: 'Authentication required' }] }, 200);
+    return;
+  }
+
+  if (workerData.mode === 'http-502') {
+    res.writeHead(502, { 'content-type': 'text/plain' });
+    res.end('Bad Gateway upstream');
+    return;
+  }
+
+  const query = (record.body && record.body.query) || '';
+  const variables = (record.body && record.body.variables) || {};
+
+  if (/mutation[\\s\\S]*issueCreate/.test(query)) {
+    const input = variables.input || {};
+    sendJson({
+      data: {
+        issueCreate: {
+          success: true,
+          issue: {
+            id: 'issue-created-99',
+            identifier: 'SW-99',
+            title: input.title,
+            url: 'https://linear.app/example/issue/SW-99',
+            state: { id: input.stateId || 'state-sw-todo', name: 'Todo' },
+            team: { id: input.teamId || 'team-sw', key: 'SW', name: 'Space Flight' },
+            project: input.projectId
+              ? { id: input.projectId, name: 'Space Wars' }
+              : null,
+            assignee: input.assigneeId ? viewer : null,
+          },
+        },
+      },
+    });
+    return;
+  }
+
+  if (/mutation[\\s\\S]*issueUpdate/.test(query)) {
+    const input = variables.input || {};
+    const matchedState =
+      workflowStates.find((s) => s.id === input.stateId) || sampleIssue.state;
+    sendJson({
+      data: {
+        issueUpdate: {
+          success: true,
+          issue: {
+            ...sampleIssue,
+            id: variables.id || sampleIssue.id,
+            title: input.title || sampleIssue.title,
+            state: { id: matchedState.id, name: matchedState.name },
+            assignee:
+              input.assigneeId === null
+                ? null
+                : (sampleIssue.assignee || viewer),
+          },
+        },
+      },
+    });
+    return;
+  }
+
+  if (/mutation[\\s\\S]*commentCreate/.test(query)) {
+    const input = variables.input || {};
+    sendJson({
+      data: {
+        commentCreate: {
+          success: true,
+          comment: {
+            id: 'comment-created-2',
+            body: input.body,
+            url: 'https://linear.app/example/issue/TJ-42#comment-created-2',
+            createdAt: '2026-11-12T12:00:00.000Z',
+          },
+        },
+      },
+    });
+    return;
+  }
+
+  if (/\\bworkflowStates\\b/.test(query)) {
+    sendJson({ data: { workflowStates: { nodes: workflowStates } } });
+    return;
+  }
+
+  if (/\\bprojects\\b/.test(query) && !/\\bissue\\s*\\(/.test(query) && !/\\bissues\\b/.test(query)) {
+    sendJson({ data: { projects: { nodes: projects } } });
+    return;
+  }
+
+  if (/\\bteams\\b/.test(query) && !/\\bprojects\\b/.test(query) && !/\\bissue\\s*\\(/.test(query)) {
+    sendJson({
+      data: {
+        teams: {
+          nodes: teams.map(({ id, key, name, states }) => ({
+            id,
+            key,
+            name,
+            states,
+          })),
+        },
+      },
+    });
+    return;
+  }
+
+  if (/\\bissues\\b/.test(query)) {
+    sendJson({ data: { issues: { nodes: [sampleIssue] } } });
+    return;
+  }
+
+  if (/\\bissue\\s*\\(/.test(query)) {
+    if (variables.id === 'TJ-42' || variables.id === 'issue-uuid-42') {
+      sendJson({ data: { issue: sampleIssue } });
+    } else {
+      sendJson({ data: { issue: null } });
+    }
+    return;
+  }
+
+  if (/\\bviewer\\b/.test(query)) {
+    sendJson({ data: { viewer } });
+    return;
+  }
+
+  sendJson({ errors: [{ message: 'Unhandled test query: ' + query }] });
+}
+
+const server = http.createServer((req, res) => {
+  let bodyText = '';
+  req.setEncoding('utf8');
+  req.on('data', (chunk) => {
+    bodyText += chunk;
+  });
+  req.on('end', () => {
+    let parsedBody = null;
+    try {
+      parsedBody = JSON.parse(bodyText);
+    } catch {
+      parsedBody = bodyText;
+    }
+    const record = {
+      method: req.method,
+      url: req.url,
+      headers: req.headers,
+      body: parsedBody,
+    };
+    requests.push(record);
+    handleRequest(record, res);
+  });
+});
+
+parentPort.on('message', (msg) => {
+  if (msg && msg.type === 'get-requests') {
+    parentPort.postMessage({ type: 'requests', id: msg.id, requests });
+  } else if (msg && msg.type === 'close') {
+    server.close(() => {
+      parentPort.postMessage({ type: 'closed' });
+    });
+  }
+});
+
+server.listen(0, '127.0.0.1', () => {
+  const address = server.address();
+  parentPort.postMessage({
+    type: 'ready',
+    url: 'http://127.0.0.1:' + address.port + '/graphql',
+  });
+});
+`;
+
+function createTempDir(prefix) {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function startMockLinearServer(mode = 'default') {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(MOCK_SERVER_WORKER_CODE, {
+      eval: true,
+      workerData: { mode },
+    });
+
+    let reqCounter = 0;
+    const pendingGetters = new Map();
+
+    worker.on('message', (msg) => {
+      if (msg?.type === 'ready') {
+        resolve({
+          url: msg.url,
+          getRequests: () =>
+            new Promise((resReq) => {
+              reqCounter += 1;
+              const id = reqCounter;
+              pendingGetters.set(id, resReq);
+              worker.postMessage({ type: 'get-requests', id });
+            }),
+          close: () =>
+            new Promise((resClose) => {
+              worker.once('exit', () => resClose());
+              worker.postMessage({ type: 'close' });
+              setTimeout(() => {
+                worker.terminate().then(resClose, resClose);
+              }, 200).unref();
+            }),
+        });
+      } else if (msg?.type === 'requests') {
+        const resolver = pendingGetters.get(msg.id);
+        if (resolver) {
+          pendingGetters.delete(msg.id);
+          resolver(msg.requests);
+        }
+      }
+    });
+
+    worker.once('error', reject);
+  });
+}
+
+function runLinearCli(args, { apiUrl, appDataDir, apiKey } = {}) {
+  const env = {
+    ...process.env,
+    LINEAR_API_URL: apiUrl,
+    ANTIGRAVITY_APP_DATA_DIR: appDataDir,
+  };
+  if (apiKey === undefined) {
+    delete env.LINEAR_API_KEY;
+  } else {
+    env.LINEAR_API_KEY = apiKey;
+  }
+
+  try {
+    const stdout = execFileSync(process.execPath, [CLI_PATH, ...args], {
+      env,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return { status: 0, stdout, stderr: '' };
+  } catch (err) {
+    return {
+      status: err.status ?? 1,
+      stdout: err.stdout ?? '',
+      stderr: err.stderr ?? '',
+    };
+  }
+}
+
+test('auth-key verifies viewer, writes 0600 linear-token, and subsequent me/whoami commands use saved token', async (t) => {
+  const appDataDir = createTempDir('linear-cli-auth-');
+  const server = await startMockLinearServer('default');
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  const authRes = runLinearCli(['auth-key', 'lin_test_123'], {
+    apiUrl: server.url,
+    appDataDir,
+  });
+
+  assert.equal(authRes.status, 0, `stderr: ${authRes.stderr}`);
+  assert.match(authRes.stdout, /Ada Lovelace/);
+  assert.match(authRes.stdout, /ada@example\.com/);
+
+  const requests = await server.getRequests();
+  assert.equal(requests[0].headers.authorization, 'lin_test_123');
+
+  const tokenPath = path.join(appDataDir, 'linear-token');
+  assert.equal(fs.readFileSync(tokenPath, 'utf8').trim(), 'lin_test_123');
+  if (process.platform !== 'win32') {
+    const mode = fs.statSync(tokenPath).mode & 0o777;
+    assert.equal(mode, 0o600);
+  }
+
+  const meRes = runLinearCli(['me'], {
+    apiUrl: server.url,
+    appDataDir,
+  });
+  assert.equal(meRes.status, 0, `stderr: ${meRes.stderr}`);
+  assert.match(meRes.stdout, /Ada Lovelace/);
+
+  const whoamiJsonRes = runLinearCli(['whoami', '--json'], {
+    apiUrl: server.url,
+    appDataDir,
+  });
+  assert.equal(whoamiJsonRes.status, 0, `stderr: ${whoamiJsonRes.stderr}`);
+  const parsedViewer = JSON.parse(whoamiJsonRes.stdout);
+  assert.equal(parsedViewer.id, 'user-ada');
+  assert.equal(parsedViewer.email, 'ada@example.com');
+});
+
+test('create resolves project, infers teamId when --team omitted, defaults state to Todo and assignee to me, and calls issueCreate', async (t) => {
+  const appDataDir = createTempDir('linear-cli-create-');
+  const server = await startMockLinearServer('default');
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  const createRes = runLinearCli(
+    ['create', '--title', 'Fix ship thrust', '--project', 'Space Wars', '--json'],
+    {
+      apiUrl: server.url,
+      appDataDir,
+      apiKey: 'lin_test_123',
+    },
+  );
+
+  assert.equal(createRes.status, 0, `stderr: ${createRes.stderr}`);
+  const createdIssue = JSON.parse(createRes.stdout);
+  assert.equal(createdIssue.identifier, 'SW-99');
+  assert.equal(createdIssue.title, 'Fix ship thrust');
+
+  const requests = await server.getRequests();
+  const mutationReq = requests.find((r) =>
+    /issueCreate/.test(r.body?.query ?? ''),
+  );
+  assert.ok(mutationReq, 'Expected issueCreate mutation request');
+  assert.deepEqual(mutationReq.body.variables.input, {
+    title: 'Fix ship thrust',
+    projectId: 'proj-sw',
+    teamId: 'team-sw',
+    stateId: 'state-sw-todo',
+    assigneeId: 'user-ada',
+  });
+});
+
+test('create supports --description-file, --priority, --parent, --team, and --assignee none', async (t) => {
+  const appDataDir = createTempDir('linear-cli-create-opts-');
+  const descPath = path.join(appDataDir, 'desc.md');
+  fs.writeFileSync(descPath, 'Detailed thruster acceptance criteria.\n', 'utf8');
+  const server = await startMockLinearServer('default');
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  const res = runLinearCli(
+    [
+      'create',
+      '--title',
+      'Child task',
+      '--description-file',
+      descPath,
+      '--team',
+      'tj',
+      '--state',
+      'in progress',
+      '--assignee',
+      'none',
+      '--priority',
+      '2',
+      '--parent',
+      'TJ-42',
+      '--json',
+    ],
+    {
+      apiUrl: server.url,
+      appDataDir,
+      apiKey: 'lin_test_123',
+    },
+  );
+
+  assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+  const requests = await server.getRequests();
+  const mutationReq = requests.find((r) =>
+    /issueCreate/.test(r.body?.query ?? ''),
+  );
+  assert.ok(mutationReq);
+  assert.deepEqual(mutationReq.body.variables.input, {
+    title: 'Child task',
+    description: 'Detailed thruster acceptance criteria.\n',
+    teamId: 'team-tj',
+    stateId: 'state-tj-in-progress',
+    priority: 2,
+    parentId: 'issue-uuid-42',
+  });
+});
+
+test('state resolves state name case-insensitively on the issue team and calls issueUpdate', async (t) => {
+  const appDataDir = createTempDir('linear-cli-state-');
+  const server = await startMockLinearServer('default');
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  const stateRes = runLinearCli(['state', 'TJ-42', 'in progress'], {
+    apiUrl: server.url,
+    appDataDir,
+    apiKey: 'lin_test_123',
+  });
+
+  assert.equal(stateRes.status, 0, `stderr: ${stateRes.stderr}`);
+  assert.match(stateRes.stdout, /TJ-42/);
+  assert.match(stateRes.stdout, /In Progress/);
+
+  const requests = await server.getRequests();
+  const updateReq = requests.find((r) =>
+    /issueUpdate/.test(r.body?.query ?? ''),
+  );
+  assert.ok(updateReq, 'Expected issueUpdate mutation request');
+  assert.equal(updateReq.body.variables.id, 'issue-uuid-42');
+  assert.deepEqual(updateReq.body.variables.input, {
+    stateId: 'state-tj-in-progress',
+  });
+});
+
+test('teams, projects, states, issues/list, view, update, comment, and graphql subcommands work end-to-end', async (t) => {
+  const appDataDir = createTempDir('linear-cli-subcommands-');
+  const server = await startMockLinearServer('default');
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  const opts = {
+    apiUrl: server.url,
+    appDataDir,
+    apiKey: 'lin_test_123',
+  };
+
+  const teamsRes = runLinearCli(['teams', '--json'], opts);
+  assert.equal(teamsRes.status, 0, `stderr: ${teamsRes.stderr}`);
+  assert.equal(JSON.parse(teamsRes.stdout).length, 2);
+
+  const projectsRes = runLinearCli(['projects', '--json'], opts);
+  assert.equal(projectsRes.status, 0, `stderr: ${projectsRes.stderr}`);
+  assert.equal(JSON.parse(projectsRes.stdout)[0].name, 'Space Wars');
+
+  const statesRes = runLinearCli(['states', '--team', 'sw', '--json'], opts);
+  assert.equal(statesRes.status, 0, `stderr: ${statesRes.stderr}`);
+  const swStates = JSON.parse(statesRes.stdout);
+  assert.equal(swStates.length, 3);
+  assert.ok(swStates.every((s) => s.team.key === 'SW'));
+
+  const listRes = runLinearCli(
+    [
+      'list',
+      '--project',
+      'Space Wars',
+      '--team',
+      'TJ',
+      '--state',
+      'Todo',
+      '--assignee',
+      'me',
+      '--limit',
+      '5',
+      '--json',
+    ],
+    opts,
+  );
+  assert.equal(listRes.status, 0, `stderr: ${listRes.stderr}`);
+  const listedIssues = JSON.parse(listRes.stdout);
+  assert.equal(listedIssues[0].identifier, 'TJ-42');
+
+  const viewRes = runLinearCli(['view', 'TJ-42'], opts);
+  assert.equal(viewRes.status, 0, `stderr: ${viewRes.stderr}`);
+  assert.match(viewRes.stdout, /TJ-42/);
+  assert.match(viewRes.stdout, /Calibrate navigation thruster/);
+  assert.match(viewRes.stdout, /ada\/tj-42-calibrate-navigation-thruster/);
+  assert.match(viewRes.stdout, /Initial telemetry attached\./);
+
+  const updateRes = runLinearCli(
+    [
+      'update',
+      'TJ-42',
+      '--state',
+      'in review',
+      '--title',
+      'Updated thruster calibration',
+      '--assignee',
+      'none',
+      '--priority',
+      '1',
+      '--json',
+    ],
+    opts,
+  );
+  assert.equal(updateRes.status, 0, `stderr: ${updateRes.stderr}`);
+  const updated = JSON.parse(updateRes.stdout);
+  assert.equal(updated.state.name, 'In Review');
+  assert.equal(updated.assignee, null);
+
+  const commentRes = runLinearCli(
+    ['comment', 'TJ-42', 'Ready for flight check', '--json'],
+    opts,
+  );
+  assert.equal(commentRes.status, 0, `stderr: ${commentRes.stderr}`);
+  const createdComment = JSON.parse(commentRes.stdout);
+  assert.equal(createdComment.body, 'Ready for flight check');
+
+  const gqlRes = runLinearCli(
+    [
+      'graphql',
+      'query CustomIssue($id: String!) { issue(id: $id) { id identifier } }',
+      '{"id":"TJ-42"}',
+    ],
+    opts,
+  );
+  assert.equal(gqlRes.status, 0, `stderr: ${gqlRes.stderr}`);
+  const gqlPayload = JSON.parse(gqlRes.stdout);
+  assert.equal(gqlPayload.data.issue.identifier, 'TJ-42');
+});
+
+test('exits non-zero and prints GraphQL error message to stderr on HTTP 200 with payload.errors, HTTP 502, or missing credentials', async (t) => {
+  const appDataDir = createTempDir('linear-cli-errors-');
+  const gqlErrorServer = await startMockLinearServer('graphql-auth-error');
+  const http502Server = await startMockLinearServer('http-502');
+  t.after(async () => {
+    await gqlErrorServer.close();
+    await http502Server.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  const missingTokenRes = runLinearCli(['me'], {
+    apiUrl: gqlErrorServer.url,
+    appDataDir,
+  });
+  assert.notEqual(missingTokenRes.status, 0);
+  assert.match(missingTokenRes.stderr, /LINEAR_API_KEY|auth-key/i);
+
+  const gqlErrRes = runLinearCli(['me'], {
+    apiUrl: gqlErrorServer.url,
+    appDataDir,
+    apiKey: 'lin_test_123',
+  });
+  assert.notEqual(gqlErrRes.status, 0);
+  assert.match(gqlErrRes.stderr, /Authentication required/);
+
+  const httpErrRes = runLinearCli(['me'], {
+    apiUrl: http502Server.url,
+    appDataDir,
+    apiKey: 'lin_test_123',
+  });
+  assert.notEqual(httpErrRes.status, 0);
+  assert.match(httpErrRes.stderr, /HTTP 502/);
+});
+
+test('linear-cli.mjs and linear-cli.test.mjs contain zero em dashes, zero spaced hyphens, and zero real API key prefixes', () => {
+  const forbiddenPrefix = `lin_${'api_'}`;
+  const files = [
+    CLI_PATH,
+    path.join(REPO_ROOT, 'tests', 'linear-cli.test.mjs'),
+  ];
+
+  for (const filePath of files) {
+    const text = fs.readFileSync(filePath, 'utf8');
+    assert.equal(text.includes('\u2014'), false, `Found em dash in ${filePath}`);
+    assert.equal(
+      /\x20--?\x20/.test(text),
+      false,
+      `Found spaced hyphen in ${filePath}`,
+    );
+    assert.equal(
+      text.includes(forbiddenPrefix),
+      false,
+      `Found forbidden token prefix in ${filePath}`,
+    );
+  }
+});
