@@ -1,0 +1,481 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  REPORIG_VERSION,
+  REPORIG_REPO_URL,
+  SPINE_STAGES,
+  CURATED_SPINES,
+  CURATED_SKILLS,
+  SDLC_PRESETS,
+  KNOWN_HARNESSES,
+  PROVIDER_SLOTS,
+} from '../skills/reporig/scripts/catalog.mjs';
+import {
+  buildConfigFromPreset,
+  validateConfig,
+  parseConfigFile,
+} from '../skills/reporig/scripts/schema.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+test('catalog exports exact constants, spines, skills, presets, harnesses, and provider slots', () => {
+  assert.equal(REPORIG_VERSION, '0.1.0');
+  assert.equal(REPORIG_REPO_URL, 'https://github.com/timothyjordan/reporig.git');
+  assert.deepEqual(SPINE_STAGES, [
+    'discoverySpec',
+    'taskBreakdown',
+    'implementation',
+    'codeReview',
+  ]);
+  assert.deepEqual(KNOWN_HARNESSES, [
+    'claude-code',
+    'antigravity',
+    'codex',
+    'cursor',
+    'github-copilot',
+  ]);
+
+  assert.deepEqual(Object.keys(CURATED_SPINES), [
+    'obra/superpowers',
+    'mattpocock/skills',
+    'addyosmani/agent-skills',
+  ]);
+  assert.equal(CURATED_SPINES['obra/superpowers'].recommended, true);
+  assert.deepEqual(
+    CURATED_SPINES['mattpocock/skills'].includePaths,
+    ['skills/engineering/**'],
+  );
+
+  for (const [source, spine] of Object.entries(CURATED_SPINES)) {
+    assert.equal(spine.source, source);
+    assert.match(spine.url, /^https:\/\/github\.com\/.+\.git$/);
+    assert.equal(typeof spine.label, 'string');
+    assert.ok(Array.isArray(spine.includePaths));
+    assert.ok(Array.isArray(spine.excludePaths));
+    for (const stage of [...SPINE_STAGES, 'utility']) {
+      assert.ok(
+        Array.isArray(spine.stageSkills[stage]) && spine.stageSkills[stage].length > 0,
+        `Expected ${source} stageSkills.${stage} to be a non-empty array`,
+      );
+    }
+  }
+
+  assert.deepEqual(Object.keys(CURATED_SKILLS), [
+    'timothyjordan/testbotpro',
+    'pbakaus/impeccable',
+    'timothyjordan/a14y',
+  ]);
+  for (const [source, skill] of Object.entries(CURATED_SKILLS)) {
+    assert.equal(skill.source, source);
+    assert.match(skill.url, /^https:\/\/github\.com\/.+\.git$/);
+    assert.ok(skill.label.length > 0);
+    assert.ok(skill.defaultWhen.length > 0);
+  }
+
+  assert.deepEqual(Object.keys(SDLC_PRESETS), [
+    'adversarial-zero-trust',
+    'spec-driven',
+    'test-driven',
+    'lightweight',
+  ]);
+
+  for (const slot of ['source', 'issues', 'ci', 'specs']) {
+    assert.ok(Array.isArray(PROVIDER_SLOTS[slot]), `Missing PROVIDER_SLOTS.${slot}`);
+    assert.ok(
+      PROVIDER_SLOTS[slot].includes('custom'),
+      `Expected PROVIDER_SLOTS.${slot} to include custom`,
+    );
+  }
+});
+
+test('workspace manifests obey zero-dependency, plugin schema, and prose punctuation rules', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.type, 'module');
+  assert.equal(pkg.private, true);
+  assert.equal(pkg.version, '0.1.0');
+  assert.equal(pkg.dependencies, undefined);
+  assert.equal(pkg.devDependencies, undefined);
+
+  const rootPlugin = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'plugin.json'), 'utf8'));
+  const allowedPluginKeys = new Set([
+    'name',
+    'displayName',
+    'version',
+    'description',
+    'logo',
+    'author',
+    'homepage',
+    'repository',
+    'suggestedPrompts',
+    'disabled',
+  ]);
+  for (const key of Object.keys(rootPlugin)) {
+    assert.ok(allowedPluginKeys.has(key), `Unsupported plugin.json top-level key: ${key}`);
+  }
+  assert.equal(rootPlugin.name, 'reporig');
+  assert.equal(rootPlugin.displayName, 'Reporig');
+  assert.ok(Array.isArray(rootPlugin.suggestedPrompts));
+  assert.ok(rootPlugin.suggestedPrompts.length <= 3);
+
+  const claudePlugin = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, '.claude-plugin', 'plugin.json'), 'utf8'),
+  );
+  assert.equal(claudePlugin.name, 'reporig');
+  assert.equal(claudePlugin.version, '0.1.0');
+
+  const filesToCheck = [
+    path.join(REPO_ROOT, 'package.json'),
+    path.join(REPO_ROOT, 'plugin.json'),
+    path.join(REPO_ROOT, '.claude-plugin', 'plugin.json'),
+    path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'catalog.mjs'),
+    path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'schema.mjs'),
+  ];
+  for (const filePath of filesToCheck) {
+    const text = fs.readFileSync(filePath, 'utf8');
+    assert.equal(text.includes('\u2014'), false, `Found em dash in ${filePath}`);
+    assert.equal(/ --? /.test(text), false, `Found spaced hyphen in ${filePath}`);
+  }
+});
+
+test('buildConfigFromPreset populates all 6 SDLC dimensions for each preset', () => {
+  for (const presetId of Object.keys(SDLC_PRESETS)) {
+    const cfg = buildConfigFromPreset(presetId, {
+      project: { name: 'demo', description: 'Demo app', packageManager: 'pnpm', commands: {} },
+      harnesses: ['claude-code'],
+    });
+    const res = validateConfig(cfg);
+    assert.equal(res.valid, true, `Expected ${presetId} to validate: ${res.errors.join(', ')}`);
+    assert.equal(res.value.sdlc.preset, presetId);
+    assert.ok(res.value.sdlc.intentPlanning.length > 0);
+    assert.ok(res.value.sdlc.verificationOracle.length > 0);
+    assert.ok(Array.isArray(res.value.sdlc.autonomy.askFirst));
+    assert.ok(Array.isArray(res.value.sdlc.autonomy.never));
+    assert.ok(res.value.sdlc.prGate.length > 0);
+    assert.ok(res.value.sdlc.issueCadence.length > 0);
+    assert.equal(typeof res.value.sdlc.writingStyle.plainEnglish, 'boolean');
+  }
+});
+
+test('buildConfigFromPreset throws on unknown preset id', () => {
+  assert.throws(() => buildConfigFromPreset('non-existent-preset'), /Unknown SDLC preset/);
+});
+
+test('validateConfig requires spinePrecedence when 2+ spine packs are selected', () => {
+  const cfg = buildConfigFromPreset('spec-driven', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    harnesses: ['antigravity'],
+    skills: {
+      packs: [
+        { source: 'obra/superpowers', url: CURATED_SPINES['obra/superpowers'].url, kind: 'spine', installedDirs: [] },
+        { source: 'mattpocock/skills', url: CURATED_SPINES['mattpocock/skills'].url, kind: 'spine', installedDirs: [] },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const res = validateConfig(cfg);
+  assert.equal(res.valid, false);
+  assert.match(res.errors.join(' '), /spinePrecedence/);
+
+  const partialPrecedenceCfg = {
+    ...cfg,
+    skills: {
+      ...cfg.skills,
+      spinePrecedence: {
+        discoverySpec: 'obra/superpowers',
+        taskBreakdown: 'mattpocock/skills',
+      },
+    },
+  };
+  const partialRes = validateConfig(partialPrecedenceCfg);
+  assert.equal(partialRes.valid, false);
+  assert.match(partialRes.errors.join(' '), /implementation/);
+  assert.match(partialRes.errors.join(' '), /codeReview/);
+
+  const unselectedOwnerCfg = {
+    ...cfg,
+    skills: {
+      ...cfg.skills,
+      spinePrecedence: {
+        discoverySpec: 'obra/superpowers',
+        taskBreakdown: 'mattpocock/skills',
+        implementation: 'addyosmani/agent-skills',
+        codeReview: 'obra/superpowers',
+      },
+    },
+  };
+  const unselectedRes = validateConfig(unselectedOwnerCfg);
+  assert.equal(unselectedRes.valid, false);
+  assert.match(unselectedRes.errors.join(' '), /spinePrecedence/);
+
+  const validMultiSpineCfg = {
+    ...cfg,
+    skills: {
+      ...cfg.skills,
+      spinePrecedence: {
+        discoverySpec: 'obra/superpowers',
+        taskBreakdown: 'mattpocock/skills',
+        implementation: 'obra/superpowers',
+        codeReview: 'mattpocock/skills',
+      },
+    },
+  };
+  const validRes = validateConfig(validMultiSpineCfg);
+  assert.equal(validRes.valid, true, validRes.errors.join(', '));
+
+  const stalePrecedenceSingleSpineCfg = {
+    ...cfg,
+    skills: {
+      packs: [
+        { source: 'obra/superpowers', url: CURATED_SPINES['obra/superpowers'].url, kind: 'spine', installedDirs: [] },
+      ],
+      spinePrecedence: {
+        discoverySpec: 'obra/superpowers',
+        taskBreakdown: 'mattpocock/skills',
+        implementation: 'obra/superpowers',
+        codeReview: 'obra/superpowers',
+      },
+    },
+  };
+  const staleRes = validateConfig(stalePrecedenceSingleSpineCfg);
+  assert.equal(staleRes.valid, false);
+  assert.match(staleRes.errors.join(' '), /spinePrecedence/);
+});
+
+test('validateConfig accepts Spec Section 8 canonical payload and superpowers default spec paths', () => {
+  const canonicalSpecPayload = {
+    schemaVersion: 1,
+    reporigVersion: '0.1.0',
+    updatedAt: '2026-11-12T12:00:00.000Z',
+    project: {
+      name: 'my-app',
+      description: 'Short 1-2 sentence repo summary',
+      packageManager: 'pnpm',
+      commands: {
+        install: 'pnpm install',
+        dev: 'pnpm dev',
+        build: 'pnpm build',
+        lint: 'pnpm lint',
+        typecheck: 'pnpm typecheck',
+        testUnit: 'pnpm test:unit',
+        testE2e: 'pnpm test:e2e',
+      },
+    },
+    harnesses: ['claude-code', 'antigravity'],
+    customHarnesses: [],
+    sdlc: {
+      preset: 'adversarial-zero-trust',
+      intentPlanning: 'spec-and-plan',
+      verificationOracle: 'adversarial-spec-oracle',
+      e2eTool: 'playwright',
+      commitCadence: 'per-task',
+      pushCadence: 'when-all-tasks-complete',
+      prGate: 'local-test-before-pr',
+      mergeGate: 'explicit-user-approval',
+      issueCadence: 'all-work',
+      autonomy: {
+        askFirst: [
+          'new-dependencies',
+          'existing-migrations-and-contracts',
+          'ci-and-deploy-configs',
+          'other-repositories',
+        ],
+        never: [
+          'secrets-and-env-files',
+          'hand-edit-lockfiles-or-generated',
+          'weaken-spec-tests-without-triage',
+          'commit-or-force-push-main',
+        ],
+        protectedPaths: [],
+      },
+      writingStyle: {
+        plainEnglish: true,
+        noEmDashes: true,
+      },
+    },
+    providers: {
+      source: { id: 'github', customName: null, notes: null },
+      issues: { id: 'linear', projectHint: null, customName: null, notes: null },
+      ci: { id: 'github-actions', customName: null, notes: null },
+      specs: {
+        id: 'in-repo',
+        specsDir: 'docs/superpowers/specs',
+        plansDir: 'docs/superpowers/plans',
+        customName: null,
+      },
+    },
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: 'https://github.com/obra/superpowers.git',
+          kind: 'spine',
+          installedDirs: ['brainstorming', 'writing-plans', 'test-driven-development'],
+          commitSha: 'abc1234',
+          installedAt: '2026-11-12T12:00:00.000Z',
+        },
+        {
+          source: 'timothyjordan/testbotpro',
+          url: 'https://github.com/timothyjordan/testbotpro.git',
+          kind: 'verification',
+          installedDirs: ['testbotpro'],
+          commitSha: 'def5678',
+          installedAt: '2026-11-12T12:00:00.000Z',
+        },
+      ],
+      spinePrecedence: null,
+    },
+  };
+
+  const res = validateConfig(canonicalSpecPayload);
+  assert.equal(res.valid, true, res.errors.join(', '));
+
+  const superpowersDraft = buildConfigFromPreset('spec-driven', {
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: CURATED_SPINES['obra/superpowers'].url,
+          kind: 'spine',
+          installedDirs: [],
+        },
+      ],
+    },
+  });
+  assert.equal(superpowersDraft.providers.specs.specsDir, 'docs/superpowers/specs');
+  assert.equal(superpowersDraft.providers.specs.plansDir, 'docs/superpowers/plans');
+
+  for (const invalidRoot of [null, [], 'not-an-object', 42]) {
+    const badRes = validateConfig(invalidRoot);
+    assert.equal(badRes.valid, false);
+    assert.equal(badRes.value, null);
+  }
+});
+
+test('validateConfig accepts custom write-in providers and custom harnesses', () => {
+  const cfg = buildConfigFromPreset('test-driven', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'go', commands: { testUnit: 'go test ./...' } },
+    harnesses: ['codex'],
+    customHarnesses: [{ name: 'Aider', notes: 'Reads CONVENTIONS.md' }],
+    providers: {
+      source: { id: 'custom', customName: 'Gitea' },
+      issues: { id: 'custom', customName: 'Shortcut' },
+      ci: { id: 'custom', customName: 'Buildkite' },
+      specs: { id: 'in-repo', specsDir: 'docs/specs', plansDir: 'docs/plans' },
+    },
+  });
+  const res = validateConfig(cfg);
+  assert.equal(res.valid, true);
+  assert.equal(res.value.providers.issues.customName, 'Shortcut');
+});
+
+test('validateConfig enforces harness, custom provider, and custom prGate constraints', () => {
+  const noHarness = buildConfigFromPreset('lightweight', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    harnesses: [],
+    customHarnesses: [],
+  });
+  const noHarnessRes = validateConfig(noHarness);
+  assert.equal(noHarnessRes.valid, false);
+  assert.match(noHarnessRes.errors.join(' '), /harness/i);
+
+  const customHarnessOnly = buildConfigFromPreset('lightweight', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    customHarnesses: [{ name: 'Windsurf' }],
+  });
+  assert.equal(validateConfig(customHarnessOnly).valid, true);
+
+  const missingCustomProviderName = buildConfigFromPreset('lightweight', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    harnesses: ['cursor'],
+    providers: {
+      source: { id: 'custom', customName: '' },
+      issues: { id: 'none' },
+      ci: { id: 'local-only' },
+      specs: { id: 'in-repo', specsDir: 'docs/specs', plansDir: 'docs/plans' },
+    },
+  });
+  const missingProviderRes = validateConfig(missingCustomProviderName);
+  assert.equal(missingProviderRes.valid, false);
+  assert.match(missingProviderRes.errors.join(' '), /providers\.source\.customName/);
+
+  const missingPrGateCustom = buildConfigFromPreset('spec-driven', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    harnesses: ['claude-code'],
+    sdlc: { prGate: 'custom', prGateCustom: '' },
+  });
+  const missingPrGateRes = validateConfig(missingPrGateCustom);
+  assert.equal(missingPrGateRes.valid, false);
+  assert.match(missingPrGateRes.errors.join(' '), /prGateCustom/);
+
+  const validPrGateCustom = buildConfigFromPreset('spec-driven', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    harnesses: ['claude-code'],
+    sdlc: { prGate: 'custom', prGateCustom: 'Two reviewers from platform team before merge' },
+  });
+  assert.equal(validateConfig(validPrGateCustom).valid, true);
+});
+
+test('validateConfig rejects leaked API keys and secret tokens anywhere in config strings', () => {
+  const tokenSamples = [
+    'lin_api_AbCdEf1234567890',
+    'ghp_1234567890abcdefghijklmnopqrstuv',
+    'sk-proj1234567890abcdefghijklmnop',
+    'sk-proj-1234567890abcdefghijklmnop',
+  ];
+
+  for (const token of tokenSamples) {
+    const cfg = buildConfigFromPreset('adversarial-zero-trust', {
+      project: { name: 'demo', description: 'Demo', packageManager: 'pnpm', commands: {} },
+      harnesses: ['antigravity'],
+      providers: {
+        source: { id: 'github' },
+        issues: { id: 'linear', notes: `Token ${token}` },
+        ci: { id: 'github-actions' },
+        specs: { id: 'in-repo', specsDir: 'docs/specs', plansDir: 'docs/plans' },
+      },
+    });
+    const res = validateConfig(cfg);
+    assert.equal(res.valid, false, `Expected token ${token} to be rejected`);
+    assert.match(res.errors.join(' '), /secret|token/i);
+  }
+});
+
+test('parseConfigFile distinguishes missing file from corrupted JSON or unsupported schemaVersion', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-schema-'));
+  try {
+    const missing = parseConfigFile(path.join(tmp, 'reporig.json'));
+    assert.deepEqual(missing, { exists: false, valid: false, errors: [], config: null });
+
+    const badJsonPath = path.join(tmp, 'bad.json');
+    fs.writeFileSync(badJsonPath, '{not json');
+    const badJson = parseConfigFile(badJsonPath);
+    assert.equal(badJson.exists, true);
+    assert.equal(badJson.valid, false);
+    assert.match(badJson.errors[0], /Invalid JSON/);
+
+    const futureVerPath = path.join(tmp, 'future.json');
+    fs.writeFileSync(futureVerPath, JSON.stringify({ schemaVersion: 99 }));
+    const futureVer = parseConfigFile(futureVerPath);
+    assert.equal(futureVer.exists, true);
+    assert.equal(futureVer.valid, false);
+    assert.match(futureVer.errors[0], /schemaVersion/);
+
+    const validPath = path.join(tmp, 'valid.json');
+    const validCfg = buildConfigFromPreset('adversarial-zero-trust', {
+      project: { name: 'demo', description: 'Demo', packageManager: 'pnpm', commands: {} },
+      harnesses: ['claude-code', 'antigravity'],
+    });
+    fs.writeFileSync(validPath, JSON.stringify(validCfg, null, 2));
+    const parsedValid = parseConfigFile(validPath);
+    assert.equal(parsedValid.exists, true);
+    assert.equal(parsedValid.valid, true);
+    assert.deepEqual(parsedValid.errors, []);
+    assert.equal(parsedValid.config.project.name, 'demo');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
