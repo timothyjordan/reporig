@@ -14,6 +14,9 @@ import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
 import {
   FENCE_START,
   FENCE_END,
+  scanFenceMarkers,
+  hasValidReporigFence,
+  computeReferenceFlags,
   renderManagedBlock,
   applyAgentsMd,
   applyClaudeMd,
@@ -554,6 +557,59 @@ test('handles greenfield null commands, unfenced files without trailing newline,
   assert.throws(
     () => renderManagedBlock({ schemaVersion: 999 }),
     /Invalid reporig config/,
+  );
+});
+
+test('computeReferenceFlags and renderManagedBlock detect Playwright via commands.testE2e even when e2eTool is none', () => {
+  assert.deepEqual(computeReferenceFlags(buildMaximalConfig()), {
+    hasMultipleSpines: true,
+    hasTestbotpro: true,
+    hasImpeccable: true,
+    hasA14y: true,
+    hasPlaywright: true,
+    hasLinearAntigravity: true,
+  });
+
+  const cmdDetectedPlaywright = buildConfigFromPreset('spec-driven', {
+    harnesses: ['claude-code'],
+    project: {
+      commands: {
+        lint: 'npm run lint',
+        testUnit: 'npm test',
+        testE2e: 'npx playwright test',
+      },
+    },
+    sdlc: {
+      e2eTool: 'none',
+    },
+  });
+
+  const flags = computeReferenceFlags(cmdDetectedPlaywright);
+  assert.equal(flags.hasPlaywright, true);
+  assert.equal(flags.hasLinearAntigravity, false);
+
+  const managed = renderManagedBlock(cmdDetectedPlaywright);
+  assert.match(
+    managed.markdown,
+    /4\. \*\*Verification oracle:\*\* .*\.agents\/references\/playwright-e2e\.md/,
+  );
+  assert.match(managed.markdown, /`npx playwright test`/);
+  assert.match(
+    managed.markdown,
+    /^- \*\*Playwright E2E:\*\* Follow `\.agents\/references\/playwright-e2e\.md`/m,
+  );
+
+  const scaffolded = applyAgentsMd({
+    existingContent: null,
+    config: cmdDetectedPlaywright,
+  });
+  assert.equal(hasValidReporigFence(scaffolded.content), true);
+  assert.equal(scanFenceMarkers(scaffolded.content).startMatches.length, 1);
+  assert.equal(
+    hasValidReporigFence(
+      'Inline only: `<!-- reporig:start -->` and `<!-- reporig:end -->`\n',
+    ),
+    false,
   );
 });
 

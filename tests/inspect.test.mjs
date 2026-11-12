@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
 import { inspectRepo } from '../skills/reporig/scripts/inspect.mjs';
+import { applyAgentsMd } from '../skills/reporig/scripts/render-agents-md.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -279,6 +280,34 @@ test('handles unfenced or reversed-fence AGENTS.md and isolates non-git child di
     const unclosedResult = await inspectRepo(childNoGit);
     assert.equal(unclosedResult.existingFiles.agentsMd.hasReporigFence, false);
     assert.equal(unclosedResult.existingFiles.agentsMd.lineCount, 3);
+  });
+});
+
+test('reports hasReporigFence true for freshly scaffolded AGENTS.md and false for inline backtick prose mentions', async () => {
+  await withTempDir('reporig-inspect-scaffolded-fence-', async (dir) => {
+    const config = buildConfigFromPreset('spec-driven');
+    const scaffolded = applyAgentsMd({ existingContent: null, config });
+
+    writeFiles(dir, {
+      'AGENTS.md': scaffolded.content,
+    });
+
+    const scaffoldedInspect = await inspectRepo(dir);
+    assert.equal(scaffoldedInspect.existingFiles.agentsMd.exists, true);
+    assert.equal(scaffoldedInspect.existingFiles.agentsMd.hasReporigFence, true);
+    assert.equal(
+      scaffoldedInspect.existingFiles.agentsMd.lineCount,
+      scaffolded.totalLineCount,
+    );
+
+    writeFiles(dir, {
+      'AGENTS.md':
+        '# Human Guide\n\nKeep prose outside `<!-- reporig:start -->` and `<!-- reporig:end -->` untouched.\n',
+    });
+
+    const inlineOnlyInspect = await inspectRepo(dir);
+    assert.equal(inlineOnlyInspect.existingFiles.agentsMd.exists, true);
+    assert.equal(inlineOnlyInspect.existingFiles.agentsMd.hasReporigFence, false);
   });
 });
 

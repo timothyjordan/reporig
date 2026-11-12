@@ -1,9 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseConfigFile } from './schema.mjs';
-
-const FENCE_START = '<!-- reporig:start -->';
-const FENCE_END = '<!-- reporig:end -->';
+import { hasValidReporigFence } from './render-agents-md.mjs';
 
 const IGNORED_SCAN_DIRS = new Set([
   '.git',
@@ -847,19 +845,7 @@ function inspectAgentsMd(rootDir) {
     };
   }
 
-  const startIdx = content.indexOf(FENCE_START);
-  const endIdx = content.indexOf(FENCE_END);
-  const secondStart =
-    startIdx !== -1 ? content.indexOf(FENCE_START, startIdx + FENCE_START.length) : -1;
-  const secondEnd =
-    endIdx !== -1 ? content.indexOf(FENCE_END, endIdx + FENCE_END.length) : -1;
-
-  const hasReporigFence =
-    startIdx !== -1 &&
-    endIdx !== -1 &&
-    startIdx < endIdx &&
-    secondStart === -1 &&
-    secondEnd === -1;
+  const hasReporigFence = hasValidReporigFence(content);
 
   let lineCount = 0;
   if (content.length > 0) {

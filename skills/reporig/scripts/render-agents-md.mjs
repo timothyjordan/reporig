@@ -192,7 +192,7 @@ function buildWorkflowRulesSection(cfg, flags) {
 
   // 4. Verification & oracle rule
   let e2eClause = '';
-  if (sdlc.e2eTool === 'playwright') {
+  if (flags.hasPlaywright) {
     e2eClause =
       ' Cover user-facing UI flows with Playwright E2E tests (see `.agents/references/playwright-e2e.md`).';
   } else if (sdlc.e2eTool && sdlc.e2eTool !== 'none') {
@@ -229,7 +229,9 @@ function buildWorkflowRulesSection(cfg, flags) {
     project.commands.lint,
     project.commands.typecheck,
     project.commands.testUnit,
-    sdlc.e2eTool && sdlc.e2eTool !== 'none' ? project.commands.testE2e : null,
+    flags.hasPlaywright || (sdlc.e2eTool && sdlc.e2eTool !== 'none')
+      ? project.commands.testE2e
+      : null,
   ].filter(Boolean);
 
   if (activeChecks.length > 0) {
@@ -492,6 +494,32 @@ function buildWritingStyleSection(cfg) {
   return lines;
 }
 
+function computeReferenceFlagsFromNormalized(cfg) {
+  const packSources = new Set(cfg.skills.packs.map((p) => p.source));
+  const spineCount = cfg.skills.packs.filter((p) => p.kind === 'spine').length;
+
+  return {
+    hasMultipleSpines: spineCount >= 2 && cfg.skills.spinePrecedence !== null,
+    hasTestbotpro: packSources.has('timothyjordan/testbotpro'),
+    hasImpeccable: packSources.has('pbakaus/impeccable'),
+    hasA14y: packSources.has('timothyjordan/a14y'),
+    hasPlaywright:
+      cfg.sdlc.e2eTool === 'playwright' ||
+      /playwright/i.test(cfg.project.commands.testE2e ?? ''),
+    hasLinearAntigravity:
+      cfg.providers.issues.id === 'linear' &&
+      cfg.harnesses.includes('antigravity'),
+  };
+}
+
+export function computeReferenceFlags(config) {
+  const validation = validateConfig(config);
+  if (!validation.valid) {
+    throw new Error(`Invalid reporig config: ${validation.errors.join(' ')}`);
+  }
+  return computeReferenceFlagsFromNormalized(validation.value);
+}
+
 export function renderManagedBlock(config) {
   const validation = validateConfig(config);
   if (!validation.valid) {
@@ -499,19 +527,7 @@ export function renderManagedBlock(config) {
   }
 
   const cfg = validation.value;
-  const packSources = new Set(cfg.skills.packs.map((p) => p.source));
-  const spineCount = cfg.skills.packs.filter((p) => p.kind === 'spine').length;
-
-  const flags = {
-    hasMultipleSpines: spineCount >= 2 && cfg.skills.spinePrecedence !== null,
-    hasTestbotpro: packSources.has('timothyjordan/testbotpro'),
-    hasImpeccable: packSources.has('pbakaus/impeccable'),
-    hasA14y: packSources.has('timothyjordan/a14y'),
-    hasPlaywright: cfg.sdlc.e2eTool === 'playwright',
-    hasLinearAntigravity:
-      cfg.providers.issues.id === 'linear' &&
-      cfg.harnesses.includes('antigravity'),
-  };
+  const flags = computeReferenceFlagsFromNormalized(cfg);
 
   const sections = [
     [
@@ -603,7 +619,11 @@ function buildScaffoldedHumanHeader(cfg) {
   return lines.join('\n');
 }
 
-function scanFenceMarkers(text) {
+export function scanFenceMarkers(text) {
+  if (typeof text !== 'string' || text.length === 0) {
+    return { startMatches: [], endMatches: [] };
+  }
+
   const startMatches = [];
   const endMatches = [];
   let pos = 0;
@@ -639,6 +659,18 @@ function scanFenceMarkers(text) {
   }
 
   return { startMatches, endMatches };
+}
+
+export function hasValidReporigFence(text) {
+  if (typeof text !== 'string' || text.length === 0) {
+    return false;
+  }
+  const { startMatches, endMatches } = scanFenceMarkers(text);
+  return (
+    startMatches.length === 1 &&
+    endMatches.length === 1 &&
+    startMatches[0].markerOffset < endMatches[0].markerOffset
+  );
 }
 
 export function applyAgentsMd({ existingContent = null, config }) {
