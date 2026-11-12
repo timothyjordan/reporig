@@ -684,6 +684,115 @@ test('curated multi-spine honors catalog includePaths, selective packSourcesToUp
   );
 });
 
+test('Fix Round 1 regressions: cyclic in-clone symlinks, leading-dash git URL injection, and symlinked unmanaged skills', async (t) => {
+  // 1. Cyclic in-clone directory symlinks (. and ..) must not cause infinite recursion
+  const cyclicRepo = createGitFixtureRepo(t, 'cyclic-pack', {
+    'skills/cyclic-skill/SKILL.md': '---\nname: cyclic-skill\n---\n# Cyclic Skill\n',
+    'skills/cyclic-skill/nested/info.md': 'Nested file\n',
+  });
+  fs.symlinkSync('.', path.join(cyclicRepo.repoDir, 'skills', 'cyclic-skill', 'self-loop'));
+  fs.symlinkSync('..', path.join(cyclicRepo.repoDir, 'skills', 'cyclic-skill', 'nested', 'up-loop'));
+  fs.symlinkSync('..', path.join(cyclicRepo.repoDir, 'skills', 'cyclic-skill', 'repo-skills-loop'));
+  gitRun(cyclicRepo.repoDir, ['add', '-A']);
+  gitRun(cyclicRepo.repoDir, ['commit', '-m', 'add cyclic symlinks']);
+  const cyclicSha = gitRun(cyclicRepo.repoDir, ['rev-parse', 'HEAD']);
+
+  // 3. Unmanaged symlinked skill directory inside .agents/skills/ must be preserved and trigger collision prefixing
+  const externalDevSkillDir = createTempDir(t, 'reporig-dev-symlink-target-');
+  writeFiles(externalDevSkillDir, {
+    'SKILL.md': '---\nname: cyclic-skill\n---\n# Local Symlinked Dev Skill\n',
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-fix-round1-');
+  const targetSkillsDir = path.join(targetRepo, '.agents', 'skills');
+  fs.mkdirSync(targetSkillsDir, { recursive: true });
+  const unmanagedSymlinkPath = path.join(targetSkillsDir, 'cyclic-skill');
+  fs.symlinkSync(externalDevSkillDir, unmanagedSymlinkPath);
+
+  const validConfig = buildConfigFromPreset('lightweight', {
+    skills: {
+      packs: [
+        {
+          source: 'acme/cyclic-pack',
+          url: cyclicRepo.url,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+    },
+  });
+
+  const syncRes = await syncSkillPacks({ cwd: targetRepo, config: validConfig });
+  assert.equal(syncRes.packs[0].commitSha, cyclicSha);
+  // Because cyclic-skill was already an unmanaged symlink, pack copy is prefixed cyclic-pack-cyclic-skill
+  assert.deepEqual(syncRes.packs[0].installedDirs, ['cyclic-pack-cyclic-skill']);
+  assert.equal(fs.lstatSync(unmanagedSymlinkPath).isSymbolicLink(), true);
+  assert.match(
+    fs.readFileSync(path.join(unmanagedSymlinkPath, 'SKILL.md'), 'utf8'),
+    /Local Symlinked Dev Skill/,
+  );
+
+  const prefixedDir = path.join(targetSkillsDir, 'cyclic-pack-cyclic-skill');
+  assert.equal(fs.existsSync(path.join(prefixedDir, 'SKILL.md')), true);
+  assert.equal(fs.existsSync(path.join(prefixedDir, 'nested', 'info.md')), true);
+  assert.equal(fs.existsSync(path.join(prefixedDir, 'self-loop')), false);
+  assert.equal(fs.existsSync(path.join(prefixedDir, 'nested', 'up-loop')), false);
+  assert.equal(fs.existsSync(path.join(prefixedDir, 'repo-skills-loop')), false);
+
+  // Also verify updateInstalledPacks preserves the unmanaged symlink
+  const syncedConfig = {
+    ...validConfig,
+    skills: {
+      ...validConfig.skills,
+      packs: syncRes.packs,
+    },
+  };
+  const updateRes = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: syncedConfig,
+    packSourcesToUpdate: ['acme/cyclic-pack'],
+    selfRepoUrl: null,
+  });
+  assert.deepEqual(updateRes.packs[0].installedDirs, ['cyclic-pack-cyclic-skill']);
+  assert.equal(fs.lstatSync(unmanagedSymlinkPath).isSymbolicLink(), true);
+
+  // 2. Leading-dash URL (--upload-pack=...) must be rejected before spawning git
+  const pwnMarker = path.join(targetRepo, 'pwned-marker.txt');
+  const maliciousUrl = `--upload-pack=touch ${pwnMarker}`;
+  const maliciousConfig = buildConfigFromPreset('lightweight', {
+    skills: {
+      packs: [
+        {
+          source: 'acme/evil-option-pack',
+          url: maliciousUrl,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+    },
+  });
+
+  await assert.rejects(
+    () => syncSkillPacks({ cwd: targetRepo, config: maliciousConfig }),
+    /leading dash|unsafe repository URL/i,
+  );
+  assert.equal(fs.existsSync(pwnMarker), false);
+
+  const maliciousCheck = await checkPackUpdates({
+    cwd: targetRepo,
+    config: maliciousConfig,
+    selfRepoUrl: null,
+  });
+  assert.equal(maliciousCheck.updates.length, 1);
+  assert.equal(maliciousCheck.updates[0].hasUpdate, false);
+  assert.match(maliciousCheck.updates[0].error ?? '', /leading dash|unsafe repository URL/i);
+  assert.equal(fs.existsSync(pwnMarker), false);
+});
+
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'skills-manager.mjs'),

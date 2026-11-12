@@ -246,9 +246,16 @@ function walkSkillSearchRoot(cloneRoot, searchRoot, includeMatchers, excludeMatc
     realCloneRoot = path.resolve(cloneRoot);
   }
 
+  let realSearchRoot;
+  try {
+    realSearchRoot = fs.realpathSync(searchRoot);
+  } catch {
+    realSearchRoot = path.resolve(searchRoot);
+  }
+
   const found = [];
 
-  function visit(currentDir) {
+  function visit(currentDir, activeAncestors) {
     if (currentDir !== searchRoot && isFile(path.join(currentDir, 'SKILL.md'))) {
       const relDir = toPosixPath(path.relative(cloneRoot, currentDir));
       const relFile = `${relDir}/SKILL.md`;
@@ -285,8 +292,9 @@ function walkSkillSearchRoot(cloneRoot, searchRoot, includeMatchers, excludeMatc
         continue;
       }
       const childDir = path.join(currentDir, entry.name);
+      let realChild;
       try {
-        const realChild = fs.realpathSync(childDir);
+        realChild = fs.realpathSync(childDir);
         if (
           realChild !== realCloneRoot &&
           !realChild.startsWith(`${realCloneRoot}${path.sep}`)
@@ -296,11 +304,19 @@ function walkSkillSearchRoot(cloneRoot, searchRoot, includeMatchers, excludeMatc
       } catch {
         continue;
       }
-      visit(childDir);
+      if (activeAncestors.has(realChild)) {
+        continue;
+      }
+      activeAncestors.add(realChild);
+      try {
+        visit(childDir, activeAncestors);
+      } finally {
+        activeAncestors.delete(realChild);
+      }
     }
   }
 
-  visit(searchRoot);
+  visit(searchRoot, new Set([realSearchRoot]));
 
   found.sort((a, b) => {
     if (a.name !== b.name) {
@@ -511,9 +527,10 @@ function resolveContainedSkillDir(skillsRootDir, dirName) {
 
 function copyDirectoryFiltered(sourceDir, destDir, containmentRoot, excludedNames) {
   const realContainmentRoot = fs.realpathSync(containmentRoot);
+  const realSourceRoot = fs.realpathSync(sourceDir);
   fs.mkdirSync(destDir, { recursive: true });
 
-  function copyRecursive(currentSrc, currentDest) {
+  function copyRecursive(currentSrc, currentDest, activeAncestors) {
     const entries = fs.readdirSync(currentSrc, { withFileTypes: true });
     for (const entry of entries) {
       if (excludedNames.has(entry.name)) {
@@ -538,8 +555,19 @@ function copyDirectoryFiltered(sourceDir, destDir, containmentRoot, excludedName
         }
         const stat = fs.statSync(realTarget);
         if (stat.isDirectory()) {
+          if (
+            activeAncestors.has(realTarget) ||
+            realSourceRoot.startsWith(`${realTarget}${path.sep}`)
+          ) {
+            continue;
+          }
           fs.mkdirSync(destEntryPath, { recursive: true });
-          copyRecursive(realTarget, destEntryPath);
+          activeAncestors.add(realTarget);
+          try {
+            copyRecursive(realTarget, destEntryPath, activeAncestors);
+          } finally {
+            activeAncestors.delete(realTarget);
+          }
         } else if (stat.isFile()) {
           fs.copyFileSync(realTarget, destEntryPath);
         }
@@ -547,15 +575,29 @@ function copyDirectoryFiltered(sourceDir, destDir, containmentRoot, excludedName
       }
 
       if (entry.isDirectory()) {
+        let realChildDir;
+        try {
+          realChildDir = fs.realpathSync(srcEntryPath);
+        } catch {
+          continue;
+        }
+        if (activeAncestors.has(realChildDir)) {
+          continue;
+        }
         fs.mkdirSync(destEntryPath, { recursive: true });
-        copyRecursive(srcEntryPath, destEntryPath);
+        activeAncestors.add(realChildDir);
+        try {
+          copyRecursive(srcEntryPath, destEntryPath, activeAncestors);
+        } finally {
+          activeAncestors.delete(realChildDir);
+        }
       } else if (entry.isFile()) {
         fs.copyFileSync(srcEntryPath, destEntryPath);
       }
     }
   }
 
-  copyRecursive(sourceDir, destDir);
+  copyRecursive(sourceDir, destDir, new Set([realSourceRoot]));
 }
 
 function installDiscoveredSkill({
@@ -605,11 +647,35 @@ function formatGitError(err, actionLabel) {
   return `${actionLabel}: ${message}`;
 }
 
+function assertSafeGitUrl(rawUrl, actionLabel) {
+  if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0) {
+    throw new Error(`${actionLabel}: repository URL must be a non-empty string.`);
+  }
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith('-')) {
+    throw new Error(
+      `${actionLabel}: unsafe repository URL "${trimmed}" cannot start with a leading dash.`,
+    );
+  }
+  return trimmed;
+}
+
 async function cloneRepoShallow(url, cloneDir, label, timeoutMs = 30000) {
+  const actionLabel = `Failed to clone ${label} (${String(url)})`;
+  const safeUrl = assertSafeGitUrl(url, actionLabel);
   try {
     await execFileAsync(
       'git',
-      ['-c', 'protocol.file.allow=always', 'clone', '--depth', '1', url, cloneDir],
+      [
+        '-c',
+        'protocol.file.allow=always',
+        'clone',
+        '--depth',
+        '1',
+        '--',
+        safeUrl,
+        cloneDir,
+      ],
       {
         env: buildGitEnv(),
         timeout: timeoutMs,
@@ -625,14 +691,15 @@ async function cloneRepoShallow(url, cloneDir, label, timeoutMs = 30000) {
     );
     return stdout.trim();
   } catch (err) {
-    throw new Error(formatGitError(err, `Failed to clone ${label} (${url})`));
+    throw new Error(formatGitError(err, actionLabel));
   }
 }
 
 async function queryRemoteHeadSha(url, timeoutMs = 15000) {
+  const safeUrl = assertSafeGitUrl(url, 'Invalid git remote URL');
   const { stdout } = await execFileAsync(
     'git',
-    ['-c', 'protocol.file.allow=always', 'ls-remote', url, 'HEAD'],
+    ['-c', 'protocol.file.allow=always', 'ls-remote', '--', safeUrl, 'HEAD'],
     {
       env: buildGitEnv(),
       timeout: timeoutMs,
@@ -644,7 +711,7 @@ async function queryRemoteHeadSha(url, timeoutMs = 15000) {
       return match[1].toLowerCase();
     }
   }
-  throw new Error(`No HEAD commit returned by git ls-remote for ${url}`);
+  throw new Error(`No HEAD commit returned by git ls-remote for ${safeUrl}`);
 }
 
 function listExistingSkillFolders(skillsRootDir) {
@@ -653,7 +720,7 @@ function listExistingSkillFolders(skillsRootDir) {
   }
   const names = new Set();
   for (const entry of fs.readdirSync(skillsRootDir, { withFileTypes: true })) {
-    if (!entry.name.startsWith('.') && entry.isDirectory()) {
+    if (!entry.name.startsWith('.')) {
       names.add(entry.name);
     }
   }
