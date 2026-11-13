@@ -732,6 +732,247 @@ test('apply writes AGENTS.md before syncing skills so an AGENTS.md write error n
   );
 });
 
+test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references when syncSkillPacks fails on both fresh setup and update mode', (t) => {
+  const scratchDir = createTempDir(t, 'reporig-e2e-rollback-cfg-');
+  const missingRepoUrl = pathToFileURL(
+    path.join(scratchDir, 'does-not-exist.git'),
+  ).href;
+
+  // Part A: Fresh setup rollback leaves greenfield repo completely untouched
+  const freshRepo = createTempDir(t, 'reporig-e2e-rollback-fresh-');
+  const freshGitignore = 'node_modules/\n';
+  writeFiles(freshRepo, {
+    '.gitignore': freshGitignore,
+  });
+
+  const freshPreset = runCli([
+    'preset',
+    '--id',
+    'adversarial-zero-trust',
+    '--cwd',
+    freshRepo,
+  ]);
+  assert.equal(freshPreset.status, 0);
+  const freshBadDraft = {
+    ...freshPreset.json,
+    harnesses: ['claude-code', 'antigravity'],
+    sdlc: {
+      ...freshPreset.json.sdlc,
+      e2eTool: 'playwright',
+    },
+    providers: {
+      ...freshPreset.json.providers,
+      issues: {
+        id: 'linear',
+        projectHint: 'Orbit',
+        customName: null,
+        notes: null,
+      },
+    },
+    skills: {
+      packs: [
+        {
+          source: 'acme/missing-pack',
+          url: missingRepoUrl,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  };
+  const freshBadDraftPath = path.join(scratchDir, 'fresh-bad-draft.json');
+  fs.writeFileSync(freshBadDraftPath, JSON.stringify(freshBadDraft, null, 2), 'utf8');
+
+  const failedFresh = runCli([
+    'apply',
+    '--cwd',
+    freshRepo,
+    '--config',
+    freshBadDraftPath,
+  ]);
+  assert.equal(failedFresh.status, 1, 'Expected fresh apply to fail on missing git URL');
+  assert.equal(failedFresh.json?.ok, false);
+  assert.equal(
+    fs.existsSync(path.join(freshRepo, 'AGENTS.md')),
+    false,
+    'Expected AGENTS.md to be rolled back on fresh setup failure',
+  );
+  assert.equal(
+    fs.existsSync(path.join(freshRepo, 'CLAUDE.md')),
+    false,
+    'Expected CLAUDE.md to be rolled back on fresh setup failure',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(freshRepo, '.gitignore'), 'utf8'),
+    freshGitignore,
+    'Expected .gitignore to be restored to original content on fresh setup failure',
+  );
+  assert.equal(
+    fs.existsSync(path.join(freshRepo, '.agents')),
+    false,
+    'Expected .agents directory to be removed cleanly on fresh setup failure',
+  );
+
+  // Part B: Update mode rollback restores prior AGENTS.md, CLAUDE.md, .gitignore, .agents/references, and .agents/reporig.json byte-for-byte
+  const existingRepo = createTempDir(t, 'reporig-e2e-rollback-update-');
+  const goodPack = createGitFixtureRepo(t, 'good-pack', {
+    'skills/good-skill/SKILL.md':
+      '---\nname: good-skill\n---\n# Good Skill v1\n',
+  });
+
+  const basePreset = runCli(['preset', '--id', 'lightweight', '--cwd', existingRepo]);
+  assert.equal(basePreset.status, 0);
+  const initialConfig = {
+    ...basePreset.json,
+    harnesses: ['codex'],
+    sdlc: {
+      ...basePreset.json.sdlc,
+      e2eTool: 'playwright',
+    },
+    skills: {
+      packs: [
+        {
+          source: 'acme/good-pack',
+          url: goodPack.url,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  };
+  const initialDraftPath = path.join(scratchDir, 'initial-good.json');
+  fs.writeFileSync(initialDraftPath, JSON.stringify(initialConfig, null, 2), 'utf8');
+
+  const initialApply = runCli([
+    'apply',
+    '--cwd',
+    existingRepo,
+    '--config',
+    initialDraftPath,
+  ]);
+  assert.equal(initialApply.status, 0, initialApply.stderr);
+
+  // Add an unmanaged custom reference file and capture snapshots before failing update
+  const customRefPath = path.join(existingRepo, '.agents', 'references', 'team-notes.md');
+  fs.writeFileSync(customRefPath, '# Team Notes\n', 'utf8');
+
+  const beforeAgentsMd = fs.readFileSync(path.join(existingRepo, 'AGENTS.md'), 'utf8');
+  const beforeReporigJson = fs.readFileSync(
+    path.join(existingRepo, '.agents', 'reporig.json'),
+    'utf8',
+  );
+  const beforePlaywrightRef = fs.readFileSync(
+    path.join(existingRepo, '.agents', 'references', 'playwright-e2e.md'),
+    'utf8',
+  );
+
+  // Attempt an update that enables claude-code + linear + antigravity, disables playwright, and adds a broken pack URL
+  const brokenUpdate = {
+    ...JSON.parse(beforeReporigJson),
+    harnesses: ['claude-code', 'antigravity'],
+    sdlc: {
+      ...JSON.parse(beforeReporigJson).sdlc,
+      e2eTool: 'none',
+      prGate: 'local-test-before-pr',
+    },
+    providers: {
+      ...JSON.parse(beforeReporigJson).providers,
+      issues: {
+        id: 'linear',
+        projectHint: 'Core',
+        customName: null,
+        notes: null,
+      },
+    },
+    skills: {
+      packs: [
+        ...JSON.parse(beforeReporigJson).skills.packs,
+        {
+          source: 'acme/broken-pack',
+          url: missingRepoUrl,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  };
+  const brokenUpdatePath = path.join(scratchDir, 'broken-update.json');
+  fs.writeFileSync(brokenUpdatePath, JSON.stringify(brokenUpdate, null, 2), 'utf8');
+
+  // Remove .env* from .gitignore right before broken update to also test .gitignore restoration on update failure
+  fs.writeFileSync(path.join(existingRepo, '.gitignore'), 'dist/\n', 'utf8');
+
+  const failedUpdate = runCli([
+    'apply',
+    '--cwd',
+    existingRepo,
+    '--config',
+    brokenUpdatePath,
+  ]);
+  assert.equal(failedUpdate.status, 1, 'Expected update apply to fail on broken pack URL');
+  assert.equal(failedUpdate.json?.ok, false);
+
+  assert.equal(
+    fs.readFileSync(path.join(existingRepo, 'AGENTS.md'), 'utf8'),
+    beforeAgentsMd,
+    'Expected AGENTS.md restored byte-for-byte on update failure',
+  );
+  assert.equal(
+    fs.existsSync(path.join(existingRepo, 'CLAUDE.md')),
+    false,
+    'Expected newly created CLAUDE.md removed on update failure',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(existingRepo, '.gitignore'), 'utf8'),
+    'dist/\n',
+    'Expected .gitignore restored byte-for-byte on update failure',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(existingRepo, '.agents', 'reporig.json'), 'utf8'),
+    beforeReporigJson,
+    'Expected .agents/reporig.json untouched on update failure',
+  );
+  assert.equal(
+    fs.readFileSync(
+      path.join(existingRepo, '.agents', 'references', 'playwright-e2e.md'),
+      'utf8',
+    ),
+    beforePlaywrightRef,
+    'Expected pruned playwright-e2e.md restored on update failure',
+  );
+  assert.equal(
+    fs.existsSync(
+      path.join(existingRepo, '.agents', 'references', 'linear-antigravity-shim.md'),
+    ),
+    false,
+    'Expected newly written linear-antigravity-shim.md removed on update failure',
+  );
+  assert.equal(
+    fs.existsSync(path.join(existingRepo, '.agents', 'references', 'linear-cli.mjs')),
+    false,
+    'Expected newly written linear-cli.mjs removed on update failure',
+  );
+  assert.equal(
+    fs.readFileSync(customRefPath, 'utf8'),
+    '# Team Notes\n',
+    'Expected unmanaged custom reference file preserved on update failure',
+  );
+  assert.equal(
+    fs.existsSync(path.join(existingRepo, '.agents', 'skills', 'good-skill', 'SKILL.md')),
+    true,
+    'Expected existing vendored skills preserved on update failure',
+  );
+});
+
 test('cli.mjs and cli-e2e.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     CLI_PATH,

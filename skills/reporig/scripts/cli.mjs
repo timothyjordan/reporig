@@ -7,7 +7,11 @@ import { parseArgs } from 'node:util';
 import { CURATED_SKILLS, CURATED_SPINES } from './catalog.mjs';
 import { inspectRepo } from './inspect.mjs';
 import { applyAgentsMd, applyClaudeMd } from './render-agents-md.mjs';
-import { renderReferenceFiles, syncReferences } from './render-references.mjs';
+import {
+  MANAGED_REFERENCE_FILES,
+  renderReferenceFiles,
+  syncReferences,
+} from './render-references.mjs';
 import {
   buildConfigFromPreset,
   parseConfigFile,
@@ -377,6 +381,104 @@ async function handleValidate(restArgs) {
   );
 }
 
+function restoreOptionalTextFile(filePath, previousContent) {
+  if (previousContent === null || previousContent === undefined) {
+    fs.rmSync(filePath, { force: true });
+    return;
+  }
+  fs.writeFileSync(filePath, previousContent, 'utf8');
+}
+
+function capturePreApplySnapshot(
+  cwd,
+  existingAgentsMd,
+  existingClaudeMd,
+  existingGitignore,
+) {
+  const agentsDir = path.join(cwd, '.agents');
+  const refsDir = path.join(agentsDir, 'references');
+  const hadAgentsDir = isDirectory(agentsDir);
+  const hadReferencesDir = isDirectory(refsDir);
+  const managedReferences = new Map();
+
+  if (hadReferencesDir) {
+    for (const managedName of MANAGED_REFERENCE_FILES) {
+      managedReferences.set(
+        managedName,
+        readTextIfExists(path.join(refsDir, managedName)),
+      );
+    }
+  }
+
+  return {
+    existingAgentsMd,
+    existingClaudeMd,
+    existingGitignore,
+    hadAgentsDir,
+    hadReferencesDir,
+    managedReferences,
+  };
+}
+
+function restorePreApplySnapshot(cwd, snapshot, mutationFlags) {
+  if (mutationFlags.agentsMdWritten) {
+    restoreOptionalTextFile(path.join(cwd, 'AGENTS.md'), snapshot.existingAgentsMd);
+  }
+  if (mutationFlags.claudeMdWritten) {
+    restoreOptionalTextFile(path.join(cwd, 'CLAUDE.md'), snapshot.existingClaudeMd);
+  }
+  if (mutationFlags.gitignoreWritten) {
+    restoreOptionalTextFile(
+      path.join(cwd, '.gitignore'),
+      snapshot.existingGitignore,
+    );
+  }
+  if (mutationFlags.referencesSynced) {
+    const agentsDir = path.join(cwd, '.agents');
+    const refsDir = path.join(agentsDir, 'references');
+
+    if (!snapshot.hadReferencesDir) {
+      if (isDirectory(refsDir)) {
+        for (const managedName of MANAGED_REFERENCE_FILES) {
+          fs.rmSync(path.join(refsDir, managedName), { force: true });
+        }
+        if (fs.readdirSync(refsDir).length === 0) {
+          fs.rmdirSync(refsDir);
+        }
+      }
+    } else {
+      fs.mkdirSync(refsDir, { recursive: true });
+      for (const [managedName, prevContent] of snapshot.managedReferences.entries()) {
+        const targetPath = path.join(refsDir, managedName);
+        if (prevContent === null) {
+          fs.rmSync(targetPath, { force: true });
+        } else {
+          const isExecutableScript = managedName === 'linear-cli.mjs';
+          fs.writeFileSync(targetPath, prevContent, {
+            encoding: 'utf8',
+            ...(isExecutableScript ? { mode: 0o755 } : {}),
+          });
+          if (isExecutableScript) {
+            try {
+              fs.chmodSync(targetPath, 0o755);
+            } catch {
+              // Ignore chmod errors on filesystems without POSIX mode bits.
+            }
+          }
+        }
+      }
+    }
+
+    if (
+      !snapshot.hadAgentsDir &&
+      isDirectory(agentsDir) &&
+      fs.readdirSync(agentsDir).length === 0
+    ) {
+      fs.rmdirSync(agentsDir);
+    }
+  }
+}
+
 async function handleApply(restArgs) {
   const values = parseSubcommandFlags(restArgs, {
     cwd: { type: 'string' },
@@ -459,46 +561,70 @@ async function handleApply(restArgs) {
     return;
   }
 
-  // Write AGENTS.md, CLAUDE.md, references, and .gitignore before syncing skill packs so a local write failure (such as EACCES/EPERM on AGENTS.md) never leaves unrecorded skill directories in .agents/skills/.
-  fs.writeFileSync(path.join(cwd, 'AGENTS.md'), agentsMdResult.content, 'utf8');
-  if (claudeMdResult.shouldWrite) {
-    fs.writeFileSync(path.join(cwd, 'CLAUDE.md'), claudeMdResult.content, 'utf8');
-  }
+  const preApplySnapshot = capturePreApplySnapshot(
+    cwd,
+    existingAgentsMd,
+    existingClaudeMd,
+    existingGitignore,
+  );
+  const mutationFlags = {
+    agentsMdWritten: false,
+    claudeMdWritten: false,
+    referencesSynced: false,
+    gitignoreWritten: false,
+  };
 
-  const referencesResult = syncReferences(cwd, config);
-
-  if (gitignoreCheck.shouldUpdate) {
-    fs.writeFileSync(
-      path.join(cwd, '.gitignore'),
-      gitignoreCheck.content,
-      'utf8',
-    );
-  }
-
+  let referencesResult;
   let nextPacks = config.skills.packs;
   let skillsSummary;
 
-  if (skipSkills) {
-    skillsSummary = {
-      skipped: true,
-      packs: config.skills.packs,
-      vendoredSelf: false,
-      removedDirs: [],
-    };
-  } else {
-    const syncResult = await syncSkillPacks({
-      cwd,
-      config,
-      previousPacks,
-      selfSkillDir: SELF_SKILL_DIR,
-    });
-    nextPacks = syncResult.packs;
-    skillsSummary = {
-      skipped: false,
-      packs: syncResult.packs,
-      vendoredSelf: syncResult.vendoredSelf,
-      removedDirs: syncResult.removedDirs,
-    };
+  try {
+    // Write AGENTS.md, CLAUDE.md, references, and .gitignore before syncing skill packs so a local write failure (such as EACCES/EPERM on AGENTS.md) never leaves unrecorded skill directories in .agents/skills/, and roll back if syncSkillPacks throws.
+    fs.writeFileSync(path.join(cwd, 'AGENTS.md'), agentsMdResult.content, 'utf8');
+    mutationFlags.agentsMdWritten = true;
+
+    if (claudeMdResult.shouldWrite) {
+      fs.writeFileSync(path.join(cwd, 'CLAUDE.md'), claudeMdResult.content, 'utf8');
+      mutationFlags.claudeMdWritten = true;
+    }
+
+    referencesResult = syncReferences(cwd, config);
+    mutationFlags.referencesSynced = true;
+
+    if (gitignoreCheck.shouldUpdate) {
+      fs.writeFileSync(
+        path.join(cwd, '.gitignore'),
+        gitignoreCheck.content,
+        'utf8',
+      );
+      mutationFlags.gitignoreWritten = true;
+    }
+
+    if (skipSkills) {
+      skillsSummary = {
+        skipped: true,
+        packs: config.skills.packs,
+        vendoredSelf: false,
+        removedDirs: [],
+      };
+    } else {
+      const syncResult = await syncSkillPacks({
+        cwd,
+        config,
+        previousPacks,
+        selfSkillDir: SELF_SKILL_DIR,
+      });
+      nextPacks = syncResult.packs;
+      skillsSummary = {
+        skipped: false,
+        packs: syncResult.packs,
+        vendoredSelf: syncResult.vendoredSelf,
+        removedDirs: syncResult.removedDirs,
+      };
+    }
+  } catch (err) {
+    restorePreApplySnapshot(cwd, preApplySnapshot, mutationFlags);
+    throw err;
   }
 
   const updatedAt = new Date().toISOString();

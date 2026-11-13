@@ -95,7 +95,7 @@ Confirm harnesses and provider slots (every slot supports `custom` write-ins):
    ```bash
    node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo>
    ```
-2. Customize the JSON with the Stage 1 to 3 selections (`project.description`, confirmed `project.commands`, `harnesses`, `customHarnesses`, `sdlc`, `providers`, `skills.packs`, `skills.spinePrecedence`) and write it to a scratch draft path (or `<repo>/.agents/reporig.json` when no prior config exists).
+2. Customize the JSON with the Stage 1 to 3 selections (including a concise 1 to 2 sentence `project.description`, confirmed `project.commands`, `harnesses`, `customHarnesses`, `sdlc`, `providers`, `skills.packs`, and `skills.spinePrecedence`) and write `<draft-json>` to a temporary scratch file outside `<repo>/.agents/reporig.json` (for example `/tmp/reporig-draft.json`). Never write or edit `<repo>/.agents/reporig.json` in place prior to `cli.mjs apply`.
 3. Validate the config before applying:
    ```bash
    node <skill-dir>/scripts/cli.mjs validate --config <draft-json>
@@ -109,17 +109,16 @@ Confirm harnesses and provider slots (every slot supports `custom` write-ins):
   1. If `agentsMd.appendedToUnfencedFile` is `true`, note that existing `AGENTS.md` content will be preserved verbatim at the top with the managed `<!-- reporig:start -->` ... `<!-- reporig:end -->` block appended below, and prompt the user to review their top section for overlapping rules.
   2. If `eslintWarning` is non-null, ask the user for confirmation to add `.agents/**` to ESLint `ignores` so vendored skill scripts do not trigger project lint rules.
   3. If `warnings` reports line or byte budget limits, offer to move lengthy maintainer prose into `.agents/references/`.
-5. Run the real apply once confirmed:
+5. Run the real apply once confirmed (which writes normalized `<repo>/.agents/reporig.json` after syncing skills), then remove the temporary `<draft-json>` file:
    ```bash
    node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json>
    ```
-6. If `AGENTS.md` was freshly scaffolded and `project.description` was blank, populate a concise 1 to 2 sentence repo description in `.agents/reporig.json` (and human header if needed) without touching the managed fence.
 
 ## Update Mode (`mode === "update"`)
 
 1. Present a concise summary of `currentConfig` from `inspect` (`sdlc.preset`, `sdlc.prGate`, `harnesses`, `providers`, and installed `skills.packs` with short SHAs).
 2. Ask: *"Do you want to change any part of your workflow, SDLC gates, providers, harnesses, or selected skills?"*
-3. **If Yes:** Ask only the targeted questions for the area(s) being changed, update `.agents/reporig.json` (or a scratch draft), validate, and preview with `--dry-run`:
+3. **If Yes:** Ask only the targeted questions for the area(s) being changed, write the updated config to a temporary scratch `<draft-json>` outside `<repo>/.agents/reporig.json` (never edit `<repo>/.agents/reporig.json` in place before `cli.mjs apply`, because `cli.mjs apply` reads the prior `<repo>/.agents/reporig.json` to diff `previousPacks` and prune removed `installedDirs`, and `--dry-run` must not mutate repository files), validate, and preview with `--dry-run`:
    ```bash
    node <skill-dir>/scripts/cli.mjs validate --config <draft-json>
    node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --dry-run
@@ -132,7 +131,7 @@ Confirm harnesses and provider slots (every slot supports `custom` write-ins):
       ```bash
       node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json>
       ```
-   Show the user the resulting `AGENTS.md` changes and any added or removed `.agents/skills/` directories.
+   Remove the temporary `<draft-json>` file after `apply` succeeds, and show the user the resulting `AGENTS.md` changes and any added or removed `.agents/skills/` directories.
 4. **Always check upstream skill updates (whether workflow settings changed or not):**
    ```bash
    node <skill-dir>/scripts/cli.mjs check-updates --cwd <repo>
@@ -222,11 +221,13 @@ When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecede
 | "I will skip asking about `prGate` because the preset already has a default." | Teams using the same preset differ sharply on `pr-with-test-plan` vs `local-test-before-pr`. Always ask the PR gate question in interactive Setup Mode. |
 | "I will write a stub `SKILL.md` by hand instead of vendoring the upstream pack." | Hand-written stubs miss real skill logic and break `check-updates` SHA tracking. Always let `cli.mjs apply` clone and vendor packs (plus `.agents/skills/reporig/`). |
 | "Linear MCP URL in `.mcp.json` is enough for Antigravity." | Remote Antigravity sessions often lack interactive MCP OAuth. `cli.mjs apply` generates `.agents/references/linear-antigravity-shim.md` and `linear-cli.mjs` automatically when `linear` + `antigravity` are configured. |
+| "I can edit `<repo>/.agents/reporig.json` directly before running `cli.mjs apply`." | Overwriting `.agents/reporig.json` in place erases `previousPacks` before `apply` can prune deselected `installedDirs` and mutates repo state before `--dry-run`. Always write `<draft-json>` to a scratch file outside `<repo>/.agents/reporig.json`. |
 | "I can skip `--dry-run` or skip `check-updates` when the user says no workflow edits." | `--dry-run` catches unfenced `AGENTS.md` overlaps, budget warnings, and ESLint ignore issues before mutation; `check-updates` is mandatory on every Update Mode run. |
 
 ## Red Flags: Stop and Run `cli.mjs`
 
 - About to write or edit `AGENTS.md` or `CLAUDE.md` directly inside the managed block instead of running `node <skill-dir>/scripts/cli.mjs apply`
+- About to overwrite `<repo>/.agents/reporig.json` in place instead of passing a scratch `--config <draft-json>` outside `<repo>/.agents/reporig.json`
 - About to create `.harness/`, `.claude/rules/`, custom update scripts, or custom fence comments
 - About to write a synthetic `SKILL.md` inside `.agents/skills/` instead of vendoring via `skills.packs`
 - Skipping `inspect`, `validate`, `apply --dry-run`, the interactive `prGate` question, or Update Mode `check-updates`

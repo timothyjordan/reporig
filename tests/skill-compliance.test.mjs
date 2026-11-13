@@ -216,6 +216,38 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
     'Expected Update Mode Step 3 to key --skip-skills on unchanged skills.packs and skills.spinePrecedence',
   );
 
+  // Both Setup Mode Stage 4 and Update Mode Step 3 must require writing <draft-json> outside <repo>/.agents/reporig.json and forbid editing .agents/reporig.json in place before apply
+  const stage4Match = content.match(
+    /### Stage 4:[\s\S]*?(?=\n## |\s*$)/,
+  );
+  assert.ok(stage4Match, 'Expected ### Stage 4 section in SKILL.md');
+  const stage4Section = stage4Match[0];
+  assert.match(
+    stage4Section,
+    /outside\s+`<repo>\/\.agents\/reporig\.json`/,
+    'Expected Setup Mode Stage 4 to require scratch <draft-json> outside <repo>/.agents/reporig.json',
+  );
+  assert.equal(
+    /or\s+`<repo>\/\.agents\/reporig\.json`/i.test(stage4Section),
+    false,
+    'Setup Mode Stage 4 must not allow writing directly to <repo>/.agents/reporig.json before apply',
+  );
+  assert.match(
+    updateModeSection,
+    /outside\s+`<repo>\/\.agents\/reporig\.json`/,
+    'Expected Update Mode Step 3 to require scratch <draft-json> outside <repo>/.agents/reporig.json',
+  );
+  assert.match(
+    updateModeSection,
+    /never[\s\S]{0,80}in place/i,
+    'Expected Update Mode Step 3 to forbid editing .agents/reporig.json in place before apply',
+  );
+  assert.equal(
+    /update\s+`\.agents\/reporig\.json`\s*\(or a scratch draft\)/i.test(updateModeSection),
+    false,
+    'Update Mode Step 3 must not allow updating .agents/reporig.json in place before apply',
+  );
+
   // Anti-rationalization table
   assert.match(content, /\|[\s\S]*Excuse|Rationalization[\s\S]*\|/i);
 });
