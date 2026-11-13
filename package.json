@@ -1,6 +1,6 @@
 {
   "name": "reporig",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Portable zero-trust workflow engine and unified /reporig skill for AI coding agents.",
   "license": "Apache-2.0",
   "author": "Timothy Jordan",
