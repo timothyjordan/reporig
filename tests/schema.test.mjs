@@ -23,7 +23,7 @@ import {
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('catalog exports exact constants, spines, skills, presets, harnesses, and provider slots', () => {
-  assert.equal(REPORIG_VERSION, '0.1.0');
+  assert.match(REPORIG_VERSION, /^\d+\.\d+\.\d+$/);
   assert.equal(REPORIG_REPO_URL, 'https://github.com/timothyjordan/reporig.git');
   assert.deepEqual(SPINE_STAGES, [
     'discoverySpec',
@@ -95,8 +95,12 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
 test('workspace manifests obey zero-dependency, plugin schema, and prose punctuation rules', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   assert.equal(pkg.type, 'module');
-  assert.equal(pkg.private, true);
-  assert.equal(pkg.version, '0.1.0');
+  assert.equal(pkg.private, undefined);
+  assert.equal(pkg.license, 'Apache-2.0');
+  assert.deepEqual(pkg.publishConfig, { access: 'public' });
+  assert.deepEqual(pkg.bin, { reporig: './skills/reporig/scripts/cli.mjs' });
+  assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(REPORIG_VERSION, pkg.version);
   assert.equal(pkg.dependencies, undefined);
   assert.equal(pkg.devDependencies, undefined);
 
@@ -118,6 +122,7 @@ test('workspace manifests obey zero-dependency, plugin schema, and prose punctua
   }
   assert.equal(rootPlugin.name, 'reporig');
   assert.equal(rootPlugin.displayName, 'Reporig');
+  assert.equal(rootPlugin.version, pkg.version);
   assert.ok(Array.isArray(rootPlugin.suggestedPrompts));
   assert.ok(rootPlugin.suggestedPrompts.length <= 3);
 
@@ -125,7 +130,7 @@ test('workspace manifests obey zero-dependency, plugin schema, and prose punctua
     fs.readFileSync(path.join(REPO_ROOT, '.claude-plugin', 'plugin.json'), 'utf8'),
   );
   assert.equal(claudePlugin.name, 'reporig');
-  assert.equal(claudePlugin.version, '0.1.0');
+  assert.equal(claudePlugin.version, pkg.version);
 
   const filesToCheck = [
     path.join(REPO_ROOT, 'package.json'),
