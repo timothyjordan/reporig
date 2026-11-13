@@ -64,7 +64,7 @@ Before mutating any files, `/reporig` validates the draft JSON, runs `apply --dr
 ### Update Mode (when `.agents/reporig.json` is present)
 
 1. Summarizes active workflow settings, providers, harnesses, and installed skill packs.
-2. Asks whether to modify any workflow rules, gates, providers, harnesses, or selected packs. If yes, updates `.agents/reporig.json` and runs `apply` to re-render only the fenced block in `AGENTS.md`, sync `.agents/references/`, and install or prune `.agents/skills/` directories.
+2. Asks whether to modify any workflow rules, gates, providers, harnesses, or selected packs. If yes, updates `.agents/reporig.json` and runs `apply --skip-skills` when `skills.packs` and `skills.spinePrecedence` are unchanged (or full `apply` when packs change) to re-render only the fenced block in `AGENTS.md` and sync `.agents/references/`.
 3. Runs `check-updates` (`git ls-remote`) across every installed skill pack plus the vendored `.agents/skills/reporig/` skill, reports available upstream commits and harness plugin notes, and runs `update-skills` on confirmation.
 
 ## Deterministic Engine CLI Reference

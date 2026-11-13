@@ -663,6 +663,75 @@ test('CLI error handling returns structured JSON and exits 1 on invalid usage, i
   );
 });
 
+test('apply writes AGENTS.md before syncing skills so an AGENTS.md write error never leaves unrecorded orphaned skills that collision-prefix on retry', (t) => {
+  const targetRepo = createTempDir(t, 'reporig-e2e-write-order-');
+  const scratchDir = createTempDir(t, 'reporig-e2e-write-order-cfg-');
+
+  const packRepo = createGitFixtureRepo(t, 'orbit-pack', {
+    'skills/orbit-check/SKILL.md':
+      '---\nname: orbit-check\n---\n# Orbit Check v1\n',
+  });
+
+  const presetRes = runCli(['preset', '--id', 'lightweight', '--cwd', targetRepo]);
+  assert.equal(presetRes.status, 0);
+  const draft = {
+    ...presetRes.json,
+    skills: {
+      packs: [
+        {
+          source: 'acme/orbit-pack',
+          url: packRepo.url,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  };
+  const draftPath = path.join(scratchDir, 'draft.json');
+  fs.writeFileSync(draftPath, JSON.stringify(draft, null, 2), 'utf8');
+
+  // Seed a read-only AGENTS.md so fs.writeFileSync(AGENTS.md) fails before syncSkillPacks runs
+  const agentsPath = path.join(targetRepo, 'AGENTS.md');
+  fs.writeFileSync(agentsPath, '# Custom Notes\n', { encoding: 'utf8', mode: 0o444 });
+  t.after(() => {
+    try {
+      fs.chmodSync(agentsPath, 0o644);
+    } catch {
+      // Ignore cleanup errors if already writable or removed
+    }
+  });
+
+  const failedApply = runCli(['apply', '--cwd', targetRepo, '--config', draftPath]);
+  assert.equal(failedApply.status, 1, 'Expected apply to fail on read-only AGENTS.md');
+  assert.equal(failedApply.json?.ok, false);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'orbit-check')),
+    false,
+    'Expected .agents/skills/orbit-check not to be created when AGENTS.md write fails',
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'reporig.json')),
+    false,
+  );
+
+  // Restore write permissions and verify retry installs orbit-check cleanly without collision prefixing
+  fs.chmodSync(agentsPath, 0o644);
+  const retryApply = runCli(['apply', '--cwd', targetRepo, '--config', draftPath]);
+  assert.equal(retryApply.status, 0, `Retry apply failed: ${retryApply.stderr}`);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'orbit-check', 'SKILL.md')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'orbit-pack-orbit-check')),
+    false,
+    'Expected retry not to collision-prefix orbit-check',
+  );
+});
+
 test('cli.mjs and cli-e2e.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     CLI_PATH,

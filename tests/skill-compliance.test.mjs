@@ -199,6 +199,23 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
     'Expected guidance for non-interactive or autonomous invocations',
   );
 
+  // Update Mode Step 3 must pass --skip-skills when skills.packs and skills.spinePrecedence are unchanged
+  const updateModeMatch = content.match(
+    /## Update Mode[\s\S]*?(?=\n## |\s*$)/,
+  );
+  assert.ok(updateModeMatch, 'Expected ## Update Mode section in SKILL.md');
+  const updateModeSection = updateModeMatch[0];
+  assert.match(
+    updateModeSection,
+    /apply[\s\S]{0,120}--skip-skills/,
+    'Expected Update Mode Step 3 to pass --skip-skills on workflow-only edits',
+  );
+  assert.match(
+    updateModeSection,
+    /skills\.packs[\s\S]{0,80}skills\.spinePrecedence/,
+    'Expected Update Mode Step 3 to key --skip-skills on unchanged skills.packs and skills.spinePrecedence',
+  );
+
   // Anti-rationalization table
   assert.match(content, /\|[\s\S]*Excuse|Rationalization[\s\S]*\|/i);
 });

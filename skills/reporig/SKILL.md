@@ -119,13 +119,20 @@ Confirm harnesses and provider slots (every slot supports `custom` write-ins):
 
 1. Present a concise summary of `currentConfig` from `inspect` (`sdlc.preset`, `sdlc.prGate`, `harnesses`, `providers`, and installed `skills.packs` with short SHAs).
 2. Ask: *"Do you want to change any part of your workflow, SDLC gates, providers, harnesses, or selected skills?"*
-3. **If Yes:** Ask only the targeted questions for the area(s) being changed, update `.agents/reporig.json` (or a scratch draft), validate, preview with `--dry-run`, and apply:
+3. **If Yes:** Ask only the targeted questions for the area(s) being changed, update `.agents/reporig.json` (or a scratch draft), validate, and preview with `--dry-run`:
    ```bash
    node <skill-dir>/scripts/cli.mjs validate --config <draft-json>
    node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --dry-run
-   node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json>
    ```
-   Show the user the resulting `AGENTS.md` changes and any added or removed `.agents/skills/` directories (`skills.removedDirs`).
+   1. **Workflow, provider, or harness edits only (`skills.packs` and `skills.spinePrecedence` unchanged):** Pass `--skip-skills` so `AGENTS.md`, `CLAUDE.md`, and `.agents/references/*` update immediately and offline without silently upgrading vendored packs before Step 4/5 confirmation:
+      ```bash
+      node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --skip-skills
+      ```
+   2. **Skill pack or spine stage changes (`skills.packs` or `skills.spinePrecedence` added, removed, or re-ordered):** Omit `--skip-skills` so added packs install and removed packs (`skills.removedDirs`) prune cleanly:
+      ```bash
+      node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json>
+      ```
+   Show the user the resulting `AGENTS.md` changes and any added or removed `.agents/skills/` directories.
 4. **Always check upstream skill updates (whether workflow settings changed or not):**
    ```bash
    node <skill-dir>/scripts/cli.mjs check-updates --cwd <repo>

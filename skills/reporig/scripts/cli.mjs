@@ -459,6 +459,22 @@ async function handleApply(restArgs) {
     return;
   }
 
+  // Write AGENTS.md, CLAUDE.md, references, and .gitignore before syncing skill packs so a local write failure (such as EACCES/EPERM on AGENTS.md) never leaves unrecorded skill directories in .agents/skills/.
+  fs.writeFileSync(path.join(cwd, 'AGENTS.md'), agentsMdResult.content, 'utf8');
+  if (claudeMdResult.shouldWrite) {
+    fs.writeFileSync(path.join(cwd, 'CLAUDE.md'), claudeMdResult.content, 'utf8');
+  }
+
+  const referencesResult = syncReferences(cwd, config);
+
+  if (gitignoreCheck.shouldUpdate) {
+    fs.writeFileSync(
+      path.join(cwd, '.gitignore'),
+      gitignoreCheck.content,
+      'utf8',
+    );
+  }
+
   let nextPacks = config.skills.packs;
   let skillsSummary;
 
@@ -502,21 +518,6 @@ async function handleApply(restArgs) {
   }
 
   const persistedConfig = finalValidation.value;
-
-  fs.writeFileSync(path.join(cwd, 'AGENTS.md'), agentsMdResult.content, 'utf8');
-  if (claudeMdResult.shouldWrite) {
-    fs.writeFileSync(path.join(cwd, 'CLAUDE.md'), claudeMdResult.content, 'utf8');
-  }
-
-  const referencesResult = syncReferences(cwd, persistedConfig);
-
-  if (gitignoreCheck.shouldUpdate) {
-    fs.writeFileSync(
-      path.join(cwd, '.gitignore'),
-      gitignoreCheck.content,
-      'utf8',
-    );
-  }
 
   fs.mkdirSync(path.dirname(targetReporigJsonPath), { recursive: true });
   fs.writeFileSync(
