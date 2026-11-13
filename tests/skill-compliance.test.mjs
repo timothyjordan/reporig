@@ -1,0 +1,371 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  CURATED_SPINES,
+  CURATED_SKILLS,
+  SDLC_PRESETS,
+  PR_GATES,
+  SPINE_STAGES,
+} from '../skills/reporig/scripts/catalog.mjs';
+import { parseConfigFile } from '../skills/reporig/scripts/schema.mjs';
+import {
+  FENCE_START,
+  FENCE_END,
+  scanFenceMarkers,
+  hasValidReporigFence,
+  applyAgentsMd,
+} from '../skills/reporig/scripts/render-agents-md.mjs';
+
+const REPO_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+);
+
+const SKILL_MD_PATH = path.join(REPO_ROOT, 'skills', 'reporig', 'SKILL.md');
+const AGENTS_MD_PATH = path.join(REPO_ROOT, 'AGENTS.md');
+const CLAUDE_MD_PATH = path.join(REPO_ROOT, 'CLAUDE.md');
+const REPORIG_JSON_PATH = path.join(REPO_ROOT, '.agents', 'reporig.json');
+const README_MD_PATH = path.join(REPO_ROOT, 'README.md');
+const SELF_TEST_PATH = path.join(REPO_ROOT, 'tests', 'skill-compliance.test.mjs');
+
+function parseYamlFrontmatter(markdown) {
+  const match = markdown.match(/^---\n([\s\S]*?)\n---(?:\n|$)/);
+  if (!match) {
+    return null;
+  }
+  const rawBlock = match[0].trimEnd();
+  const body = match[1];
+  const fields = {};
+  for (const line of body.split('\n')) {
+    const kv = line.match(/^([a-zA-Z0-9_-]+):\s*(.+)$/);
+    if (kv) {
+      let value = kv[2].trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"')) ||
+        (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      fields[kv[1]] = value;
+    }
+  }
+  return { rawBlock, body, fields };
+}
+
+test('skills/reporig/SKILL.md has valid frontmatter obeying CSO discovery rules', () => {
+  assert.equal(
+    fs.existsSync(SKILL_MD_PATH),
+    true,
+    'Expected skills/reporig/SKILL.md to exist',
+  );
+  const content = fs.readFileSync(SKILL_MD_PATH, 'utf8');
+  const fm = parseYamlFrontmatter(content);
+  assert.ok(fm, 'Expected valid YAML frontmatter delimited by ---');
+  assert.ok(
+    fm.rawBlock.length <= 1024,
+    `Expected frontmatter <= 1024 chars, got ${fm.rawBlock.length}`,
+  );
+  assert.equal(fm.fields.name, 'reporig');
+  assert.match(fm.fields.name, /^[a-z0-9-]+$/);
+
+  const description = fm.fields.description ?? '';
+  assert.match(
+    description,
+    /^Use when\s+/,
+    'Expected description to start with "Use when "',
+  );
+  assert.ok(
+    description.length <= 500,
+    `Expected concise description <= 500 chars, got ${description.length}`,
+  );
+
+  // CSO check: description must state triggers/symptoms only, never internal workflow steps
+  for (const leakedProcessTerm of [
+    'cli.mjs',
+    '3-stage',
+    'Stage 1',
+    'Stage 2',
+    'Stage 3',
+    '--dry-run',
+    'reporig:start',
+  ]) {
+    assert.equal(
+      description.includes(leakedProcessTerm),
+      false,
+      `Description must not leak internal workflow term "${leakedProcessTerm}"`,
+    );
+  }
+});
+
+test('skills/reporig/SKILL.md enforces <skill-dir>/scripts/cli.mjs invocation and fence integrity', () => {
+  const content = fs.readFileSync(SKILL_MD_PATH, 'utf8');
+
+  assert.match(content, /<skill-dir>/);
+  assert.match(content, /\.agents\/skills\/reporig/);
+
+  for (const subcommand of [
+    'inspect',
+    'preset',
+    'validate',
+    'apply',
+    'check-updates',
+    'update-skills',
+  ]) {
+    const cmdPattern = new RegExp(
+      `node\\s+"?<skill-dir>/scripts/cli\\.mjs"?\\s+${subcommand}\\b`,
+    );
+    assert.match(
+      content,
+      cmdPattern,
+      `Expected SKILL.md to invoke node <skill-dir>/scripts/cli.mjs ${subcommand}`,
+    );
+  }
+
+  // Every occurrence of scripts/cli.mjs in SKILL.md must be anchored to <skill-dir>/
+  const bareScriptMatches = content.match(/(?<!<skill-dir>\/)scripts\/cli\.mjs/g);
+  assert.equal(
+    bareScriptMatches,
+    null,
+    `Expected zero bare scripts/cli.mjs paths in SKILL.md, found: ${JSON.stringify(bareScriptMatches)}`,
+  );
+
+  // Must explicitly forbid hand-editing inside reporig fences
+  assert.ok(content.includes(FENCE_START), 'Expected start fence reference');
+  assert.ok(content.includes(FENCE_END), 'Expected end fence reference');
+  assert.match(
+    content,
+    /never[\s\S]{0,120}<!-- reporig:start -->[\s\S]{0,80}<!-- reporig:end -->/i,
+    'Expected explicit prohibition against hand-editing inside reporig fence markers',
+  );
+});
+
+test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Update Mode, non-interactive runs, and anti-rationalization table', () => {
+  const content = fs.readFileSync(SKILL_MD_PATH, 'utf8');
+
+  // Step 0 modes and reset confirmation
+  for (const modeToken of ['"setup"', '"update"', '"invalid-config"', '/reporig reset']) {
+    assert.ok(
+      content.includes(modeToken),
+      `Expected Step 0 to cover ${modeToken}`,
+    );
+  }
+
+  // Stage 1 curated spines, 4-stage precedence, and curated verification/craft skills
+  for (const spine of Object.keys(CURATED_SPINES)) {
+    assert.ok(content.includes(spine), `Expected Stage 1 spine ${spine}`);
+  }
+  for (const stageKey of SPINE_STAGES) {
+    assert.ok(
+      content.includes(stageKey),
+      `Expected spinePrecedence stage ${stageKey}`,
+    );
+  }
+  assert.ok(content.includes('spinePrecedence'));
+  for (const skill of Object.keys(CURATED_SKILLS)) {
+    assert.ok(content.includes(skill), `Expected Stage 1 skill ${skill}`);
+  }
+
+  // Stage 2 presets and mandatory PR gate confirmation
+  for (const presetId of Object.keys(SDLC_PRESETS)) {
+    assert.ok(content.includes(presetId), `Expected Stage 2 preset ${presetId}`);
+  }
+  for (const prGate of PR_GATES) {
+    assert.ok(content.includes(prGate), `Expected Stage 2 PR gate ${prGate}`);
+  }
+
+  // Stage 3 harnesses, providers, custom write-ins, and issueCadence reconciliation
+  for (const harness of [
+    'claude-code',
+    'antigravity',
+    'codex',
+    'cursor',
+    'github-copilot',
+  ]) {
+    assert.ok(content.includes(harness), `Expected harness ${harness}`);
+  }
+  assert.ok(content.includes('issueCadence'));
+  assert.ok(content.includes('--dry-run'));
+  assert.ok(content.includes('appendedToUnfencedFile'));
+  assert.ok(content.includes('eslintWarning'));
+
+  // Non-interactive / autonomous handling
+  assert.match(
+    content,
+    /non-interactive|autonomous|headless/i,
+    'Expected guidance for non-interactive or autonomous invocations',
+  );
+
+  // Anti-rationalization table
+  assert.match(content, /\|[\s\S]*Excuse|Rationalization[\s\S]*\|/i);
+});
+
+test('Repository self-dogfooding artifacts and README.md are valid, fenced, and byte-for-byte consistent', () => {
+  for (const requiredPath of [
+    AGENTS_MD_PATH,
+    CLAUDE_MD_PATH,
+    REPORIG_JSON_PATH,
+    README_MD_PATH,
+    path.join(REPO_ROOT, '.agents', 'references', 'linear-antigravity-shim.md'),
+    path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
+    path.join(REPO_ROOT, '.agents', 'references', 'testbotpro-workflow.md'),
+  ]) {
+    assert.equal(
+      fs.existsSync(requiredPath),
+      true,
+      `Expected dogfooded file to exist: ${requiredPath}`,
+    );
+  }
+
+  const parsed = parseConfigFile(REPORIG_JSON_PATH);
+  assert.equal(parsed.exists, true);
+  assert.equal(
+    parsed.valid,
+    true,
+    `Invalid .agents/reporig.json: ${parsed.errors.join('; ')}`,
+  );
+
+  const cfg = parsed.config;
+  assert.equal(cfg.project.name, 'reporig');
+  assert.equal(cfg.project.packageManager, 'npm');
+  assert.equal(cfg.project.commands.install, 'npm install');
+  assert.equal(cfg.project.commands.testUnit, 'npm test');
+  assert.deepEqual(cfg.harnesses, [
+    'claude-code',
+    'antigravity',
+    'codex',
+    'cursor',
+  ]);
+  assert.equal(cfg.sdlc.preset, 'adversarial-zero-trust');
+  assert.equal(cfg.sdlc.prGate, 'local-test-before-pr');
+  assert.equal(cfg.sdlc.mergeGate, 'explicit-user-approval');
+  assert.equal(cfg.sdlc.issueCadence, 'all-work');
+  assert.ok(
+    cfg.sdlc.autonomy.protectedPaths.includes('skills/reporig/scripts/templates/'),
+  );
+  assert.equal(cfg.sdlc.writingStyle.plainEnglish, true);
+  assert.equal(cfg.sdlc.writingStyle.noEmDashes, true);
+  assert.equal(cfg.providers.source.id, 'github');
+  assert.equal(cfg.providers.issues.id, 'linear');
+  assert.equal(cfg.providers.issues.projectHint, 'reporig');
+  assert.equal(cfg.providers.ci.id, 'local-only');
+  assert.equal(cfg.providers.specs.id, 'in-repo');
+  assert.equal(cfg.providers.specs.specsDir, 'docs/superpowers/specs');
+  assert.equal(cfg.providers.specs.plansDir, 'docs/superpowers/plans');
+  assert.deepEqual(
+    cfg.skills.packs.map((p) => p.source),
+    ['obra/superpowers', 'timothyjordan/testbotpro'],
+  );
+
+  const agentsMd = fs.readFileSync(AGENTS_MD_PATH, 'utf8');
+  assert.equal(hasValidReporigFence(agentsMd), true);
+
+  const { startMatches } = scanFenceMarkers(agentsMd);
+  assert.equal(startMatches.length, 1);
+  const humanSection = agentsMd.slice(0, startMatches[0].markerOffset);
+  assert.match(humanSection, /skills\/reporig\//);
+  assert.match(humanSection, /tests\//);
+
+  const reRendered = applyAgentsMd({
+    existingContent: agentsMd,
+    config: cfg,
+  });
+  assert.equal(
+    reRendered.content,
+    agentsMd,
+    'Expected AGENTS.md managed fence to match cli.mjs apply output byte-for-byte',
+  );
+  assert.deepEqual(
+    reRendered.warnings,
+    [],
+    `Expected zero line/byte budget warnings on dogfooded AGENTS.md, got: ${reRendered.warnings.join('; ')}`,
+  );
+
+  assert.equal(fs.readFileSync(CLAUDE_MD_PATH, 'utf8'), '@AGENTS.md\n');
+
+  const readme = fs.readFileSync(README_MD_PATH, 'utf8');
+  assert.match(readme, /npx skills add timothyjordan\/reporig/);
+  assert.match(readme, /\.claude-plugin\/plugin\.json/);
+  assert.match(readme, /plugin\.json/);
+  for (const subcommand of [
+    'inspect',
+    'preset',
+    'validate',
+    'apply',
+    'check-updates',
+    'update-skills',
+  ]) {
+    assert.ok(
+      readme.includes(subcommand),
+      `Expected README.md to document ${subcommand}`,
+    );
+  }
+});
+
+test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero secret tokens across skill, docs, dogfooded files, and test suite', () => {
+  const linearKeyPrefix = `lin_${'api_'}`;
+  const ghTokenPrefix = `gh${'p_'}`;
+  const ghPatPrefix = `github_${'pat_'}`;
+  const glPatPrefix = `glpat${'-'}`;
+  const skSecretRegex = new RegExp(`\\bsk-${'(?:proj-|ant-[A-Za-z0-9]+-)?[A-Za-z0-9]{20,}'}`);
+
+  const checkedFiles = [
+    SKILL_MD_PATH,
+    README_MD_PATH,
+    AGENTS_MD_PATH,
+    CLAUDE_MD_PATH,
+    REPORIG_JSON_PATH,
+    path.join(REPO_ROOT, '.agents', 'references', 'linear-antigravity-shim.md'),
+    path.join(REPO_ROOT, '.agents', 'references', 'testbotpro-workflow.md'),
+    SELF_TEST_PATH,
+  ];
+
+  for (const filePath of checkedFiles) {
+    assert.equal(
+      fs.existsSync(filePath),
+      true,
+      `Expected file to exist for hygiene check: ${filePath}`,
+    );
+    const text = fs.readFileSync(filePath, 'utf8');
+    const relName = path.relative(REPO_ROOT, filePath);
+
+    assert.equal(
+      text.includes('\u2014'),
+      false,
+      `Found forbidden em dash in ${relName}`,
+    );
+    assert.equal(
+      /\x20--?\x20/.test(text),
+      false,
+      `Found forbidden spaced hyphen in ${relName}`,
+    );
+    assert.equal(
+      text.includes(linearKeyPrefix),
+      false,
+      `Found forbidden Linear token prefix in ${relName}`,
+    );
+    assert.equal(
+      text.includes(ghTokenPrefix),
+      false,
+      `Found forbidden GitHub token prefix in ${relName}`,
+    );
+    assert.equal(
+      text.includes(ghPatPrefix),
+      false,
+      `Found forbidden GitHub PAT prefix in ${relName}`,
+    );
+    assert.equal(
+      text.includes(glPatPrefix),
+      false,
+      `Found forbidden GitLab token prefix in ${relName}`,
+    );
+    assert.equal(
+      skSecretRegex.test(text),
+      false,
+      `Found forbidden secret key pattern in ${relName}`,
+    );
+  }
+});

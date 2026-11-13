@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "reporigVersion": "0.1.0",
+  "updatedAt": "2026-11-13T06:05:20.057Z",
+  "project": {
+    "name": "reporig",
+    "description": "Portable zero-trust workflow engine and unified /reporig skill that rigs repositories with deterministic AGENTS.md rules and curated skills across AI coding harnesses.",
+    "packageManager": "npm",
+    "commands": {
+      "install": "npm install",
+      "dev": null,
+      "build": null,
+      "lint": null,
+      "typecheck": null,
+      "testUnit": "npm test",
+      "testE2e": null
+    }
+  },
+  "harnesses": [
+    "claude-code",
+    "antigravity",
+    "codex",
+    "cursor"
+  ],
+  "customHarnesses": [],
+  "sdlc": {
+    "preset": "adversarial-zero-trust",
+    "intentPlanning": "spec-and-plan",
+    "verificationOracle": "adversarial-spec-oracle",
+    "e2eTool": "none",
+    "commitCadence": "per-task",
+    "pushCadence": "when-all-tasks-complete",
+    "prGate": "local-test-before-pr",
+    "prGateCustom": null,
+    "mergeGate": "explicit-user-approval",
+    "issueCadence": "all-work",
+    "autonomy": {
+      "askFirst": [
+        "new-dependencies",
+        "existing-migrations-and-contracts",
+        "ci-and-deploy-configs",
+        "other-repositories"
+      ],
+      "never": [
+        "secrets-and-env-files",
+        "hand-edit-lockfiles-or-generated",
+        "weaken-spec-tests-without-triage",
+        "commit-or-force-push-main"
+      ],
+      "protectedPaths": [
+        "skills/reporig/scripts/templates/"
+      ]
+    },
+    "writingStyle": {
+      "plainEnglish": true,
+      "noEmDashes": true
+    }
+  },
+  "providers": {
+    "source": {
+      "id": "github",
+      "customName": null,
+      "notes": null
+    },
+    "issues": {
+      "id": "linear",
+      "customName": null,
+      "notes": null,
+      "projectHint": "reporig"
+    },
+    "ci": {
+      "id": "local-only",
+      "customName": null,
+      "notes": null
+    },
+    "specs": {
+      "id": "in-repo",
+      "customName": null,
+      "notes": null,
+      "specsDir": "docs/superpowers/specs",
+      "plansDir": "docs/superpowers/plans"
+    }
+  },
+  "skills": {
+    "packs": [
+      {
+        "source": "obra/superpowers",
+        "url": "https://github.com/obra/superpowers.git",
+        "kind": "spine",
+        "installedDirs": [],
+        "commitSha": null,
+        "installedAt": null
+      },
+      {
+        "source": "timothyjordan/testbotpro",
+        "url": "https://github.com/timothyjordan/testbotpro.git",
+        "kind": "verification",
+        "installedDirs": [],
+        "commitSha": null,
+        "installedAt": null
+      }
+    ],
+    "spinePrecedence": null
+  }
+}
