@@ -19,6 +19,7 @@ test('release-please-config.json and .release-please-manifest.json keep all four
 
   assert.equal(manifest['.'], pkg.version);
   assert.equal(config['release-type'], 'node');
+  assert.equal(config['bootstrap-sha'], '11ff347c16319b756c42e559522f89f0920cda61');
   assert.equal(config['bump-minor-pre-major'], true);
   assert.equal(config['bump-patch-for-minor-pre-major'], true);
   assert.equal(config['include-component-in-tag'], false);
@@ -91,6 +92,9 @@ test('RELEASING.md, workflows, and release configs obey prose and secret hygiene
   assert.match(releasingText, /release\.yml/);
   assert.match(releasingText, /workflow_dispatch/);
   assert.match(releasingText, /--provenance/);
+  assert.match(releasingText, /bump-patch-for-minor-pre-major/);
+  assert.match(releasingText, /Allow GitHub Actions to create and approve pull requests/);
+  assert.match(releasingText, /git tag v0\.1\.0/);
 
   const strictFiles = [
     releasingPath,

@@ -12,13 +12,11 @@ The single action that ships a routine release is **merging the `"chore: release
 
 ## How versions are decided
 
-[Conventional Commits](https://www.conventionalcommits.org/) drive version bumps:
+[Conventional Commits](https://www.conventionalcommits.org/) drive version bumps. While `reporig` is pre-1.0 (`0.x.y`), both `bump-minor-pre-major` and `bump-patch-for-minor-pre-major` are enabled in `release-please-config.json`:
 
-- `fix:` bumps the patch version.
-- `feat:` bumps the minor version.
+- `fix:` and `feat:` bump the patch version (`0.1.x` while pre-1.0; after `1.0.0`, `feat:` bumps minor).
+- `feat!:` (or `BREAKING CHANGE:`) bumps the minor version (`0.x.0` while pre-1.0; after `1.0.0`, bumps major).
 - `chore:`, `docs:`, `ci:`, and `test:` do not trigger a version bump.
-
-While `reporig` is pre-1.0 (`0.x.y`), `bump-minor-pre-major` keeps breaking changes (`feat!:`) at a minor bump instead of jumping to `1.0.0`.
 
 Every `release-please` PR updates four version surfaces together via `release-please-config.json`:
 
@@ -40,7 +38,13 @@ Per-PR CI (`.github/workflows/ci.yml`) runs on Node 20 to enforce our `"node": "
 
 Do not set `"draft": true` in `release-please-config.json`. GitHub only creates a release's git tag when the release is published. Without that tag, `release-please` loses track of the last released commit and re-proposes the same bump in an infinite loop on subsequent merges. Release notes remain editable on GitHub after publication.
 
-## One-time setup on `npmjs.com` (Trusted Publishing)
+## One-time setup on GitHub and `npmjs.com`
+
+### 1. GitHub Actions PR permission
+
+In GitHub repository **Settings** -> **Actions** -> **General** -> **Workflow permissions**, ensure **Allow GitHub Actions to create and approve pull requests** is enabled (while keeping default workflow permissions at read-only). Without this setting, `release-please` fails with HTTP `403` when opening the release PR.
+
+### 2. `npmjs.com` Trusted Publishing
 
 There is no `NPM_TOKEN` secret in GitHub Actions. Instead, configure npm Trusted Publishing once after `reporig@0.1.0` exists on npm:
 
@@ -71,4 +75,4 @@ Manual dispatch skips `release-please` and runs only `publish-npm` against the c
 
 ## First release from a standing start
 
-`.release-please-manifest.json` starts at `0.1.0` matching the initial manual bootstrap publish (`reporig@0.1.0`). `release-please` will not open its first `"chore: release main"` PR until at least one `feat:` or `fix:` commit merges into `main` after this pipeline lands.
+`.release-please-manifest.json` starts at `0.1.0` matching the initial manual bootstrap publish (`reporig@0.1.0`), `release-please-config.json` anchors `"bootstrap-sha"` at the pre-pipeline `main` commit (`11ff347c16319b756c42e559522f89f0920cda61`), and `git tag v0.1.0 && git push origin v0.1.0` marks the `0.1.0` release boundary on GitHub. `release-please` will not open its first `"chore: release main"` PR until at least one `feat:` or `fix:` commit merges into `main` after this pipeline lands.
