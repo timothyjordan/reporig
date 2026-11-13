@@ -181,16 +181,30 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
     assert.ok(content.includes(prGate), `Expected Stage 2 PR gate ${prGate}`);
   }
 
-  // Stage 3 harnesses, providers, custom write-ins, and issueCadence reconciliation
-  for (const harness of [
-    'claude-code',
-    'antigravity',
-    'codex',
-    'cursor',
-    'github-copilot',
-  ]) {
-    assert.ok(content.includes(harness), `Expected harness ${harness}`);
-  }
+  // Stage 3 SDLC providers, Linear CLI fallback prompt, custom write-ins, and issueCadence reconciliation
+  assert.ok(
+    content.includes('### Stage 3: SDLC Providers'),
+    'Expected Stage 3 header to be ### Stage 3: SDLC Providers',
+  );
+  assert.equal(
+    content.includes('Coding Harnesses and SDLC Providers'),
+    false,
+    'Stage 3 must not ask the user to select coding harnesses',
+  );
+  assert.ok(
+    content.includes(
+      'Include bundled zero-dependency Linear CLI fallback for remote agents without MCP?',
+    ),
+    'Expected Stage 3 to prompt for Linear CLI fallback when linear is selected',
+  );
+  assert.ok(content.includes('includeCliFallback'));
+  assert.ok(content.includes('linear-cli-shim.md'));
+  assert.ok(content.includes('.claude/skills'));
+  assert.equal(
+    content.includes('linear-antigravity-shim.md'),
+    false,
+    'SKILL.md must not reference legacy linear-antigravity-shim.md',
+  );
   assert.ok(content.includes('issueCadence'));
   assert.ok(content.includes('--dry-run'));
   assert.ok(content.includes('appendedToUnfencedFile'));
@@ -394,6 +408,20 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   assert.match(readme, /npx skills add timothyjordan\/reporig/);
   assert.match(readme, /\.claude-plugin\/plugin\.json/);
   assert.match(readme, /plugin\.json/);
+  assert.ok(
+    readme.includes('.claude/skills'),
+    'Expected README.md to document the universal .claude/skills link',
+  );
+  assert.equal(
+    readme.includes('linear-antigravity-shim.md'),
+    false,
+    'README.md must not reference legacy linear-antigravity-shim.md',
+  );
+  assert.equal(
+    readme.includes('Select active harnesses'),
+    false,
+    'README.md must not instruct selecting active harnesses during setup',
+  );
   for (const subcommand of [
     'inspect',
     'preset',
@@ -481,10 +509,11 @@ test('skills/reporig/SKILL.md and README.md stay neutral, omit testbotpro and em
     true,
     `Expected SKILL.md reference JSON to validate: ${validatedExample.errors.join('; ')}`,
   );
-  assert.deepEqual(validatedExample.value.harnesses, ['claude-code']);
+  assert.deepEqual(validatedExample.value.harnesses, []);
   assert.equal(validatedExample.value.sdlc.prGate, 'pr-with-test-plan');
   assert.equal(validatedExample.value.sdlc.writingStyle.noEmDashes, false);
   assert.equal(validatedExample.value.providers.issues.id, 'github-issues');
+  assert.equal(validatedExample.value.providers.issues.includeCliFallback, false);
   assert.deepEqual(
     validatedExample.value.skills.packs.map((p) => p.source),
     ['obra/superpowers'],
