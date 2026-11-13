@@ -336,7 +336,7 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   assert.equal(cfg.providers.source.id, 'github');
   assert.equal(cfg.providers.issues.id, 'linear');
   assert.equal(cfg.providers.issues.projectHint, 'reporig');
-  assert.equal(cfg.providers.ci.id, 'local-only');
+  assert.equal(cfg.providers.ci.id, 'github-actions');
   assert.equal(cfg.providers.specs.id, 'in-repo');
   assert.equal(cfg.providers.specs.specsDir, 'docs/superpowers/specs');
   assert.equal(cfg.providers.specs.plansDir, 'docs/superpowers/plans');
@@ -424,6 +424,7 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
   const checkedFiles = [
     SKILL_MD_PATH,
     README_MD_PATH,
+    path.join(REPO_ROOT, 'RELEASING.md'),
     AGENTS_MD_PATH,
     CLAUDE_MD_PATH,
     REPORIG_JSON_PATH,

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "reporigVersion": "0.1.0",
-  "updatedAt": "2026-11-13T19:06:43.445Z",
+  "updatedAt": "2026-11-13T19:52:18.887Z",
   "project": {
     "name": "reporig",
     "description": "Portable zero-trust workflow engine and unified /reporig skill that rigs repositories with deterministic AGENTS.md rules and curated skills across AI coding harnesses.",
@@ -69,7 +69,7 @@
       "projectHint": "reporig"
     },
     "ci": {
-      "id": "local-only",
+      "id": "github-actions",
       "customName": null,
       "notes": null
     },

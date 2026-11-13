@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  # Manual escape hatch for republishing after a fixable infrastructure failure
+  # (for example, an npm outage or missing Trusted Publisher binding after tag cut).
+  # Runs publish-npm directly and skips release-please. Do not use this for
+  # routine releases; let release-please drive those.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      releases_created: ${{ steps.release.outputs.releases_created }}
+      paths_released: ${{ steps.release.outputs.paths_released }}
+    steps:
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  publish-npm:
+    needs: release-please
+    if: |
+      always() && (
+        (github.event_name == 'workflow_dispatch') ||
+        (github.event_name == 'push' &&
+         needs.release-please.result == 'success' &&
+         needs.release-please.outputs.releases_created == 'true' &&
+         contains(fromJSON(needs.release-please.outputs.paths_released), '.'))
+      )
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Node 24 ships npm 11.x natively, clearing the npm 11.5.1+ floor required
+      # for OIDC Trusted Publishing without upgrading npm globally on older runtimes.
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      # Re-run the full test suite before publishing, since an npm publish cannot
+      # be rolled back once accepted by the registry.
+      - name: Run full test suite
+        run: npm test
+
+      # Auth uses npm OIDC Trusted Publishing via short-lived GitHub Actions tokens.
+      # Because timothyjordan/reporig is currently a private GitHub repository,
+      # explicit sigstore provenance flags are omitted here; see RELEASING.md for
+      # adding provenance once the repository is made public.
+      - name: Publish to npm
+        run: npm publish --access public
