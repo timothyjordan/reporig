@@ -1,0 +1,233 @@
+---
+name: reporig
+description: Use when setting up a repository for AI coding agents, generating or updating AGENTS.md workflow rules, configuring SDLC presets, autonomy gates, or tool providers like Linear and GitHub, or checking and updating vendored repository skills.
+---
+
+# Reporig (`/reporig`)
+
+Rig a repository with portable, zero-trust agent rules, curated vendored skills, and deterministic `AGENTS.md` updates across coding harnesses.
+
+## Core Rules
+
+1. **Resolve `<skill-dir>` first:** Set `<skill-dir>` to the directory containing this `SKILL.md` file (whether loaded from a global skill folder, a harness plugin, `skills/reporig`, or a repo-vendored `.agents/skills/reporig` copy).
+2. **Always invoke the engine via `node`:** Run `node <skill-dir>/scripts/cli.mjs <subcommand> ...` for every inspection, preset draft, validation, apply, and update check. Never invoke bare script paths without `node` and `<skill-dir>/`, because plugin packagers strip executable bits and current working directories vary.
+3. **Deterministic rendering only:** Never hand-edit content inside `<!-- reporig:start -->` and `<!-- reporig:end -->`, never invent bespoke `.harness/` manifests or custom hook scripts, and never hand-write stub skills in `.agents/skills/` for upstream packs. Always write configuration drafts to a temporary scratch `<draft-json>` file outside `<repo>/.agents/reporig.json` (never edit `<repo>/.agents/reporig.json` directly prior to `cli.mjs apply`), and pass `--config <draft-json>` to `validate`, `apply --dry-run`, and `apply` so `node <skill-dir>/scripts/cli.mjs apply` generates `AGENTS.md`, `CLAUDE.md`, `.agents/references/*`, `.gitignore` hygiene, `.agents/skills/*`, and normalized `.agents/reporig.json`.
+4. **Preserve human repo notes:** Content outside `<!-- reporig:start -->` and `<!-- reporig:end -->` belongs to maintainers. Never delete or overwrite existing custom sections in `AGENTS.md` or `CLAUDE.md`.
+5. **Zero secrets in tracked files:** Never write API keys, tokens, or `.env` values into `.agents/reporig.json`, `AGENTS.md`, or `.agents/references/`.
+
+## Step 0: Inspect Repository and Route Mode
+
+Before asking questions or editing files, run:
+
+```bash
+node <skill-dir>/scripts/cli.mjs inspect --cwd <repo>
+```
+
+Route strictly on the JSON output and user arguments:
+
+- **`/reporig reset` requested by user:** If `existingFiles.reporigJson` is `true`, show a brief summary of the existing `.agents/reporig.json` and ask for explicit confirmation before re-running **Setup Mode** over it. If `false`, proceed directly to **Setup Mode**.
+- **`mode === "setup"`:** Follow **Setup Mode** below.
+- **`mode === "update"`:** Follow **Update Mode** below.
+- **`mode === "invalid-config"`:** Show `configErrors` to the user and ask whether to repair `.agents/reporig.json` (validate with `node <skill-dir>/scripts/cli.mjs validate --config <repo>/.agents/reporig.json` and re-route to Update Mode) or run a fresh Setup Mode configuration.
+
+### Non-Interactive and Autonomous Invocations
+
+If the user or an automated test harness provides explicit configuration choices upfront and instructs `/reporig` to run non-interactively (without pausing for interview questions), still execute the full `cli.mjs` pipeline (`inspect` -> `preset` -> customize JSON -> `validate` -> `apply --dry-run` -> `apply` in Setup Mode, or `inspect` -> optional `validate` + `apply` -> `check-updates` -> `update-skills` in Update Mode). Never bypass `cli.mjs` or hand-craft `AGENTS.md` when running headlessly.
+
+If `cli.mjs apply` fails solely because `github.com` is unreachable in an offline sandbox (and no local git pack URLs were supplied):
+1. In interactive runs, report the network error and ask whether to retry with network permission or run `node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --skip-skills`.
+2. In explicitly non-interactive offline test runs, fall back to `node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --skip-skills` and note that remote pack cloning was skipped offline; never invent hand-written stub `SKILL.md` files to mimic upstream packs.
+
+## Setup Mode (`mode === "setup"`)
+
+Share a concise summary of detected signals from `inspect` (`projectName`, `languages`, `packageManager`, `commands`, `gitRemoteHost`, `ciProvider`, and whether `AGENTS.md` already exists), then walk through the 3-stage funnel.
+
+### Stage 1: Curated Skill Packs and Multi-Spine Precedence
+
+Present two skill buckets using smart defaults from `inspect`:
+
+- **Bucket A: Lifecycle Spines (`kind: "spine"`, pick 0, 1, or multiple, plus custom `<owner>/<repo>` write-ins):**
+  1. `obra/superpowers` (**Recommended default**): Brainstorming, specs, implementation plans, TDD, systematic debugging, and pre-completion verification.
+  2. `mattpocock/skills`: Design grilling with docs, `/to-spec`, vertical-slice `/to-tickets`, TDD `/implement`, and `/code-review`.
+  3. `addyosmani/agent-skills`: Define, plan, incremental build, verification, security and performance review, and ship gates.
+  4. Custom GitHub `<owner>/<repo>` or git URL write-in (`kind: "spine"`).
+- **Multi-spine conflict resolution (REQUIRED whenever 2 or more `spine` packs are selected):** Ask the user which selected spine owns each of the 4 lifecycle stages (defaulting to `obra/superpowers` where selected) and record all 4 keys in `skills.spinePrecedence`:
+  1. `discoverySpec`: Discovery and Spec Authoring
+  2. `taskBreakdown`: Task and Ticket Breakdown
+  3. `implementation`: Implementation and Testing Loop
+  4. `codeReview`: Code Review and Pre-Ship Audit
+  When 0 or 1 spine is selected, set `skills.spinePrecedence` to `null`.
+- **Bucket B: Verification and Craft Skills (multi-select, plus custom `<owner>/<repo>` write-ins):**
+  1. `timothyjordan/testbotpro` (`kind: "verification"`, default ON when `languages` includes `js-ts`): Spec-only black-box adversarial, property, and E2E test oracle.
+  2. `pbakaus/impeccable` (`kind: "craft"`, default ON when `hasFrontendUi` is `true`): UI/UX layout, typography, accessibility, and design polish.
+  3. `timothyjordan/a14y` (`kind: "craft"`, default ON when `hasWebSurface` is `true`): Web agent-readability (`llms.txt`, semantic HTML, markdown mirrors).
+  4. Custom GitHub `<owner>/<repo>` or git URL write-in (`kind: "custom"`).
+
+### Stage 2: SDLC Profile Preset and Mandatory PR Gate
+
+1. Ask the user to select one of the 4 presets:
+  1. `adversarial-zero-trust`: Written spec + plan before non-trivial code, black-box spec test oracle, full 3-tier autonomy boundaries, `all-work` issue lifecycle, plain English with no em dashes.
+  2. `spec-driven`: Written spec + plan before non-trivial code, unit + integration tests for spec acceptance criteria, full 3-tier autonomy boundaries, `features-and-bugs` issue tracking.
+  3. `test-driven`: Failing test first, strict Red-Green-Refactor loop, small green commits, full 3-tier autonomy boundaries, `existing-only` ticket updates.
+  4. `lightweight`: Direct implementation with brief plans on multi-component changes, project checks + core tests before commit, essential safety boundaries, `none` mandatory tickets.
+2. **Always explicitly ask for the PR and Human Verification Gate (`sdlc.prGate`):** Never assume the preset default silently in interactive runs. Present all 4 choices:
+  1. `pr-with-test-plan` (Recommended general default): Push feature branch when automated checks pass, open a PR with step-by-step verification instructions, never merge without explicit human approval.
+  2. `local-test-before-pr`: Push branch, provide step-by-step local test instructions (starting dev server when applicable), wait for explicit human sign-off on that local test run before opening a PR, and wait for explicit approval before merge.
+  3. `direct-or-fast`: Commit on branch and ask before pushing or merging without mandatory PR ceremony.
+  4. `custom`: User write-in policy stored in `sdlc.prGateCustom`.
+3. Offer one-step acceptance of remaining preset defaults or targeted overrides (`commitCadence`, `pushCadence`, `e2eTool` such as `"playwright"`, `autonomy.askFirst`, `autonomy.never`, `autonomy.protectedPaths`, `writingStyle.noEmDashes`).
+
+### Stage 3: Coding Harnesses and SDLC Providers
+
+Confirm harnesses and provider slots (every slot supports `custom` write-ins):
+
+1. **Harnesses (`harnesses` / `customHarnesses`, at least 1 required):** `claude-code`, `antigravity`, `codex`, `cursor`, `github-copilot`, or custom `{ id: "custom", name: "<name>", notes: "<notes>" }`.
+2. **Source Control (`providers.source`):** `github`, `gitlab`, `bitbucket`, `git-only`, or `custom` (`customName`, `notes`). Auto-default from `gitRemoteHost`.
+3. **Issue Tracker (`providers.issues`):** `linear` (ask optional `projectHint` team/project name), `github-issues`, `jira`, `local-markdown`, `none`, or `custom`.
+  1. **Reconcile `sdlc.issueCadence`:** If the user selects an active tracker while `sdlc.issueCadence` is `"none"`, ask which cadence to use (`all-work`, `features-and-bugs`, or `existing-only`). If `providers.issues.id` is `"none"`, set `sdlc.issueCadence` to `"none"`.
+  2. Note: When both `linear` and `antigravity` are active, `cli.mjs apply` automatically renders `.agents/references/linear-antigravity-shim.md` and `.agents/references/linear-cli.mjs` for remote Antigravity sessions without a Linear MCP server.
+4. **CI Pipeline (`providers.ci`):** `github-actions`, `gitlab-ci`, `circleci`, `local-only`, `none`, or `custom`. Auto-default from `ciProvider`.
+5. **Specs and Plans Home (`providers.specs`):** `in-repo` (defaults to `docs/superpowers/specs` and `docs/superpowers/plans` when `obra/superpowers` leads discovery, else `docs/specs` and `docs/plans`), `linear-docs`, `notion`, `confluence`, `none`, or `custom`.
+
+### Stage 4: Generate Draft, Validate, Dry-Run Preview, and Apply
+
+1. Generate a schema-valid starter config from the chosen preset:
+   ```bash
+   node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo>
+   ```
+2. Customize the JSON with the Stage 1 to 3 selections (including a concise 1 to 2 sentence `project.description`, confirmed `project.commands`, `harnesses`, `customHarnesses`, `sdlc`, `providers`, `skills.packs`, and `skills.spinePrecedence`) and write `<draft-json>` to a temporary scratch file outside `<repo>/.agents/reporig.json` (for example `/tmp/reporig-draft.json`). Never write or edit `<repo>/.agents/reporig.json` in place prior to `cli.mjs apply`.
+3. Validate the config before applying:
+   ```bash
+   node <skill-dir>/scripts/cli.mjs validate --config <draft-json>
+   ```
+   Fix any reported `errors` before proceeding.
+4. Preview all file mutations with `--dry-run`:
+   ```bash
+   node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --dry-run
+   ```
+   Summarize what will be written (`AGENTS.md`, `CLAUDE.md`, `.agents/references/*`, `.agents/skills/*`, `.gitignore`) and surface any warnings:
+  1. If `agentsMd.appendedToUnfencedFile` is `true`, note that existing `AGENTS.md` content will be preserved verbatim at the top with the managed `<!-- reporig:start -->` ... `<!-- reporig:end -->` block appended below, and prompt the user to review their top section for overlapping rules.
+  2. If `eslintWarning` is non-null, ask the user for confirmation to add `.agents/**` to ESLint `ignores` so vendored skill scripts do not trigger project lint rules.
+  3. If `warnings` reports line or byte budget limits, offer to move lengthy maintainer prose into `.agents/references/`.
+5. Run the real apply once confirmed (which writes normalized `<repo>/.agents/reporig.json` after syncing skills), then remove the temporary `<draft-json>` file:
+   ```bash
+   node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json>
+   ```
+
+## Update Mode (`mode === "update"`)
+
+1. Present a concise summary of `currentConfig` from `inspect` (`sdlc.preset`, `sdlc.prGate`, `harnesses`, `providers`, and installed `skills.packs` with short SHAs).
+2. Ask: *"Do you want to change any part of your workflow, SDLC gates, providers, harnesses, or selected skills?"*
+3. **If Yes:** Ask only the targeted questions for the area(s) being changed, write the updated config to a temporary scratch `<draft-json>` outside `<repo>/.agents/reporig.json` (never edit `<repo>/.agents/reporig.json` in place before `cli.mjs apply`, because `cli.mjs apply` reads the prior `<repo>/.agents/reporig.json` to diff `previousPacks` and prune removed `installedDirs`, and `--dry-run` must not mutate repository files), validate, and preview with `--dry-run`:
+   ```bash
+   node <skill-dir>/scripts/cli.mjs validate --config <draft-json>
+   node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --dry-run
+   ```
+   1. **Workflow, provider, or harness edits only (`skills.packs` and `skills.spinePrecedence` unchanged):** Pass `--skip-skills` so `AGENTS.md`, `CLAUDE.md`, and `.agents/references/*` update immediately and offline without silently upgrading vendored packs before Step 4/5 confirmation:
+      ```bash
+      node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --skip-skills
+      ```
+   2. **Skill pack or spine stage changes (`skills.packs` or `skills.spinePrecedence` added, removed, or re-ordered):** Omit `--skip-skills` so added packs install and removed packs (`skills.removedDirs`) prune cleanly:
+      ```bash
+      node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json>
+      ```
+   Remove the temporary `<draft-json>` file after `apply` succeeds, and show the user the resulting `AGENTS.md` changes and any added or removed `.agents/skills/` directories.
+4. **Always check upstream skill updates (whether workflow settings changed or not):**
+   ```bash
+   node <skill-dir>/scripts/cli.mjs check-updates --cwd <repo>
+   ```
+   (Pass `--self-url <url|none>` only when directed to check a custom self-repo remote or skip remote self-checks.) Present each entry in `updates` (`source`, `currentSha` -> `remoteSha`, `hasUpdate`, `error`), plus `harnessNotes` and `externalLockCheck` when non-null.
+5. If any pack (including self-vendored `timothyjordan/reporig`) has `hasUpdate: true`, ask the user whether to update all outdated packs or specific ones, then run:
+   ```bash
+   node <skill-dir>/scripts/cli.mjs update-skills --cwd <repo> --packs <comma-separated-sources>
+   ```
+   (Omit `--packs` to refresh all configured packs and self-vendored `timothyjordan/reporig`; when passing `--packs` selectively, include `timothyjordan/reporig` in the comma-separated list whenever updating it; pass `--self-url <url|none>` when using a custom self-repo URL or skipping remote self-checks.) Report updated SHAs and refreshed skill directories.
+
+## `.agents/reporig.json` Reference Example
+
+Start from `node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo>` and adapt fields to match this schema:
+
+```json
+{
+  "schemaVersion": 1,
+  "reporigVersion": "0.1.0",
+  "project": {
+    "name": "orbital-api",
+    "description": "TypeScript ephemeris and telemetry service.",
+    "packageManager": "pnpm",
+    "commands": {
+      "install": "pnpm install",
+      "dev": "pnpm dev",
+      "build": "pnpm build",
+      "lint": "pnpm lint",
+      "typecheck": "pnpm typecheck",
+      "testUnit": "pnpm test:unit",
+      "testE2e": "pnpm test:e2e"
+    }
+  },
+  "harnesses": ["claude-code", "antigravity"],
+  "customHarnesses": [],
+  "sdlc": {
+    "preset": "adversarial-zero-trust",
+    "intentPlanning": "spec-and-plan",
+    "verificationOracle": "adversarial-spec-oracle",
+    "e2eTool": "playwright",
+    "commitCadence": "per-task",
+    "pushCadence": "when-all-tasks-complete",
+    "prGate": "local-test-before-pr",
+    "prGateCustom": null,
+    "mergeGate": "explicit-user-approval",
+    "issueCadence": "all-work",
+    "autonomy": {
+      "askFirst": ["new-dependencies", "existing-migrations-and-contracts", "ci-and-deploy-configs", "other-repositories"],
+      "never": ["secrets-and-env-files", "hand-edit-lockfiles-or-generated", "weaken-spec-tests-without-triage", "commit-or-force-push-main"],
+      "protectedPaths": ["src/generated/**"]
+    },
+    "writingStyle": { "plainEnglish": true, "noEmDashes": true }
+  },
+  "providers": {
+    "source": { "id": "github", "customName": null, "notes": null },
+    "issues": { "id": "linear", "projectHint": "Orbital", "customName": null, "notes": null },
+    "ci": { "id": "github-actions", "customName": null, "notes": null },
+    "specs": { "id": "in-repo", "specsDir": "docs/superpowers/specs", "plansDir": "docs/superpowers/plans", "customName": null, "notes": null }
+  },
+  "skills": {
+    "packs": [
+      { "source": "obra/superpowers", "url": "https://github.com/obra/superpowers.git", "kind": "spine", "installedDirs": [], "commitSha": null, "installedAt": null },
+      { "source": "timothyjordan/testbotpro", "url": "https://github.com/timothyjordan/testbotpro.git", "kind": "verification", "installedDirs": [], "commitSha": null, "installedAt": null }
+    ],
+    "spinePrecedence": null
+  }
+}
+```
+
+When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecedence` is required and must assign every stage to one selected spine `source`:
+
+```json
+"spinePrecedence": {
+  "discoverySpec": "obra/superpowers",
+  "taskBreakdown": "mattpocock/skills",
+  "implementation": "obra/superpowers",
+  "codeReview": "addyosmani/agent-skills"
+}
+```
+
+## Anti-Rationalization Table
+
+| Excuse | Reality |
+|---|---|
+| "I will just edit `AGENTS.md` directly instead of running `cli.mjs apply`." | Hand-edits break determinism, drift from `.agents/reporig.json`, and risk clobbering human notes. Always write a scratch `<draft-json>` outside `<repo>/.agents/reporig.json` and run `node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json>`. |
+| "I will build custom `.harness/` manifests, hook scripts, or `BEGIN MANAGED` markers." | `reporig` standardizes on `.agents/reporig.json`, `.agents/references/*`, `.agents/skills/*`, and `<!-- reporig:start -->` ... `<!-- reporig:end -->`. Never invent bespoke scaffolding. |
+| "I will skip asking about `prGate` because the preset already has a default." | Teams using the same preset differ sharply on `pr-with-test-plan` vs `local-test-before-pr`. Always ask the PR gate question in interactive Setup Mode. |
+| "I will write a stub `SKILL.md` by hand instead of vendoring the upstream pack." | Hand-written stubs miss real skill logic and break `check-updates` SHA tracking. Always let `cli.mjs apply` clone and vendor packs (plus `.agents/skills/reporig/`). |
+| "Linear MCP URL in `.mcp.json` is enough for Antigravity." | Remote Antigravity sessions often lack interactive MCP OAuth. `cli.mjs apply` generates `.agents/references/linear-antigravity-shim.md` and `linear-cli.mjs` automatically when `linear` + `antigravity` are configured. |
+| "I can edit `<repo>/.agents/reporig.json` directly before running `cli.mjs apply`." | Overwriting `.agents/reporig.json` in place erases `previousPacks` before `apply` can prune deselected `installedDirs` and mutates repo state before `--dry-run`. Always write `<draft-json>` to a scratch file outside `<repo>/.agents/reporig.json`. |
+| "I can skip `--dry-run` or skip `check-updates` when the user says no workflow edits." | `--dry-run` catches unfenced `AGENTS.md` overlaps, budget warnings, and ESLint ignore issues before mutation; `check-updates` is mandatory on every Update Mode run. |
+
+## Red Flags: Stop and Run `cli.mjs`
+
+- About to write or edit `AGENTS.md` or `CLAUDE.md` directly inside the managed block instead of running `node <skill-dir>/scripts/cli.mjs apply`
+- About to overwrite `<repo>/.agents/reporig.json` in place instead of passing a scratch `--config <draft-json>` outside `<repo>/.agents/reporig.json`
+- About to create `.harness/`, `.claude/rules/`, custom update scripts, or custom fence comments
+- About to write a synthetic `SKILL.md` inside `.agents/skills/` instead of vendoring via `skills.packs`
+- Skipping `inspect`, `validate`, `apply --dry-run`, the interactive `prGate` question, or Update Mode `check-updates`

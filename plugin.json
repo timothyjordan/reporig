@@ -1,0 +1,13 @@
+{
+  "name": "reporig",
+  "displayName": "Reporig",
+  "version": "0.1.0",
+  "description": "Rig any software repository with a portable, zero-trust workflow, curated skills, and deterministic AGENTS.md rules across AI coding agents.",
+  "homepage": "https://reporig.dev",
+  "repository": "https://github.com/timothyjordan/reporig",
+  "suggestedPrompts": [
+    "Run /reporig to set up this repository for AI coding agents",
+    "Update our reporig workflow settings and check installed skills for upstream updates",
+    "Configure zero-trust testing and Linear issue tracking with /reporig"
+  ]
+}

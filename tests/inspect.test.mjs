@@ -1,0 +1,508 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
+import { inspectRepo } from '../skills/reporig/scripts/inspect.mjs';
+import { applyAgentsMd } from '../skills/reporig/scripts/render-agents-md.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+const EXPECTED_TOP_KEYS = [
+  'mode',
+  'configErrors',
+  'currentConfig',
+  'projectName',
+  'languages',
+  'hasFrontendUi',
+  'hasWebSurface',
+  'hasPlaywright',
+  'packageManager',
+  'commands',
+  'gitRemoteHost',
+  'ciProvider',
+  'existingFiles',
+  'installedSkills',
+];
+
+const EXPECTED_COMMAND_KEYS = [
+  'install',
+  'dev',
+  'build',
+  'lint',
+  'typecheck',
+  'testUnit',
+  'testE2e',
+];
+
+function withTempDir(prefix, fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  return Promise.resolve()
+    .then(() => fn(dir))
+    .finally(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+}
+
+function writeFiles(rootDir, files) {
+  for (const [relPath, content] of Object.entries(files)) {
+    const fullPath = path.join(rootDir, relPath);
+    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+    fs.writeFileSync(fullPath, content, 'utf8');
+  }
+}
+
+test('Fixture 1: inspects JS/TS + Vite + Playwright + pnpm + GitHub Actions repo in setup mode', async () => {
+  await withTempDir('reporig-inspect-jsts-', async (dir) => {
+    writeFiles(dir, {
+      'package.json': JSON.stringify(
+        {
+          name: 'web-dashboard',
+          version: '1.0.0',
+          scripts: {
+            dev: 'vite',
+            build: 'tsc && vite build',
+            lint: 'eslint .',
+            typecheck: 'tsc --noEmit',
+            'test:unit': 'vitest run',
+            'test:e2e': 'playwright test',
+          },
+          dependencies: {
+            react: '^19.0.0',
+            'react-dom': '^19.0.0',
+          },
+          devDependencies: {
+            vite: '^6.0.0',
+            '@playwright/test': '^1.50.0',
+          },
+        },
+        null,
+        2,
+      ),
+      'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
+      'vite.config.ts': 'export default {};\n',
+      'playwright.config.ts': 'export default {};\n',
+      'eslint.config.js': 'export default [];\n',
+      '.gitignore': 'node_modules/\n.env*\n!.env.example\n',
+      '.github/workflows/ci.yml': 'name: CI\non: [push]\n',
+      '.git/config': [
+        '[core]',
+        '\trepositoryformatversion = 0',
+        '[remote "origin"]',
+        '\turl = git@github.com:acme/web-dashboard.git',
+      ].join('\n'),
+    });
+
+    const result = await inspectRepo(dir);
+
+    assert.deepEqual(Object.keys(result), EXPECTED_TOP_KEYS);
+    assert.deepEqual(Object.keys(result.commands), EXPECTED_COMMAND_KEYS);
+    assert.equal(result.mode, 'setup');
+    assert.deepEqual(result.configErrors, []);
+    assert.equal(result.currentConfig, null);
+    assert.equal(result.projectName, 'web-dashboard');
+    assert.ok(result.languages.includes('js-ts'));
+    assert.equal(result.hasFrontendUi, true);
+    assert.equal(result.hasWebSurface, true);
+    assert.equal(result.hasPlaywright, true);
+    assert.equal(result.packageManager, 'pnpm');
+    assert.equal(result.gitRemoteHost, 'github');
+    assert.equal(result.ciProvider, 'github-actions');
+    assert.deepEqual(result.commands, {
+      install: 'pnpm install',
+      dev: 'pnpm dev',
+      build: 'pnpm build',
+      lint: 'pnpm lint',
+      typecheck: 'pnpm typecheck',
+      testUnit: 'pnpm test:unit',
+      testE2e: 'pnpm test:e2e',
+    });
+    assert.deepEqual(result.existingFiles, {
+      agentsMd: {
+        exists: false,
+        hasReporigFence: false,
+        lineCount: 0,
+      },
+      claudeMd: false,
+      reporigJson: false,
+      eslintConfig: 'eslint.config.js',
+      gitignore: true,
+    });
+    assert.deepEqual(result.installedSkills, []);
+  });
+});
+
+test('Fixture 2: inspects Python + uv.lock + pyproject.toml backend repo without leaking .agents JS files', async () => {
+  await withTempDir('reporig-inspect-py-', async (dir) => {
+    writeFiles(dir, {
+      'pyproject.toml': [
+        '[project]',
+        'name = "billing-service"',
+        'version = "0.2.0"',
+        'dependencies = ["fastapi>=0.115.0"]',
+        '',
+        '[tool.pytest.ini_options]',
+        'testpaths = ["tests"]',
+        '',
+        '[tool.ruff]',
+        'line-length = 100',
+      ].join('\n'),
+      'uv.lock': 'version = 1\n',
+      'src/billing/main.py': 'def health():\n    return {"ok": True}\n',
+      '.agents/skills/reporig/scripts/helper.mjs': 'export const ok = true;\n',
+    });
+
+    const result = await inspectRepo(dir);
+
+    assert.equal(result.mode, 'setup');
+    assert.equal(result.projectName, 'billing-service');
+    assert.deepEqual(result.languages, ['python']);
+    assert.equal(result.packageManager, 'uv');
+    assert.equal(result.hasFrontendUi, false);
+    assert.equal(result.hasWebSurface, false);
+    assert.equal(result.hasPlaywright, false);
+    assert.equal(result.gitRemoteHost, 'none');
+    assert.equal(result.ciProvider, 'none');
+    assert.deepEqual(Object.keys(result.commands), EXPECTED_COMMAND_KEYS);
+    assert.equal(result.commands.install, 'uv sync');
+    assert.equal(result.commands.testUnit, 'uv run pytest');
+    assert.equal(result.commands.lint, 'uv run ruff check .');
+    assert.equal(result.commands.testE2e, null);
+  });
+});
+
+test('Fixture 3: detects update mode, valid currentConfig, fenced AGENTS.md, CLAUDE.md, and installedSkills', async () => {
+  await withTempDir('reporig-inspect-update-', async (dir) => {
+    const validCfg = buildConfigFromPreset('adversarial-zero-trust', {
+      project: {
+        name: 'rigged-service',
+        description: 'Already rigged repo',
+        packageManager: 'pnpm',
+        commands: {
+          testUnit: 'pnpm test:unit',
+        },
+      },
+      harnesses: ['claude-code', 'antigravity'],
+    });
+
+    const agentsContent = [
+      '# AGENTS.md',
+      '',
+      '## This project',
+      'Human notes stay untouched.',
+      '',
+      '<!-- reporig:start -->',
+      '## Workflow rules',
+      '- Follow TDD.',
+      '<!-- reporig:end -->',
+      '',
+    ].join('\n');
+
+    writeFiles(dir, {
+      '.agents/reporig.json': JSON.stringify(validCfg, null, 2),
+      'AGENTS.md': agentsContent,
+      'CLAUDE.md': '@AGENTS.md\n',
+      '.agents/skills/reporig/SKILL.md': '---\nname: reporig\n---\n',
+      '.agents/skills/testbotpro/SKILL.md': '---\nname: testbotpro\n---\n',
+      '.agents/skills/not-a-skill/README.md': 'Missing SKILL.md\n',
+      '.agents/skills/.DS_Store': '',
+    });
+
+    const result = await inspectRepo(dir);
+
+    assert.equal(result.mode, 'update');
+    assert.deepEqual(result.configErrors, []);
+    assert.ok(result.currentConfig !== null);
+    assert.equal(result.currentConfig.project.name, 'rigged-service');
+    assert.deepEqual(result.existingFiles.agentsMd, {
+      exists: true,
+      hasReporigFence: true,
+      lineCount: 9,
+    });
+    assert.equal(result.existingFiles.claudeMd, true);
+    assert.equal(result.existingFiles.reporigJson, true);
+    assert.deepEqual(result.installedSkills, ['reporig', 'testbotpro']);
+  });
+});
+
+test('Fixture 4: detects invalid-config mode and populates configErrors when reporig.json is corrupted or invalid', async () => {
+  await withTempDir('reporig-inspect-corrupt-', async (dir) => {
+    writeFiles(dir, {
+      '.agents/reporig.json': '{corrupted json',
+    });
+
+    const corruptResult = await inspectRepo(dir);
+    assert.equal(corruptResult.mode, 'invalid-config');
+    assert.ok(corruptResult.configErrors.length > 0);
+    assert.match(corruptResult.configErrors[0], /Invalid JSON/);
+    assert.equal(corruptResult.currentConfig, null);
+    assert.equal(corruptResult.existingFiles.reporigJson, true);
+
+    writeFiles(dir, {
+      '.agents/reporig.json': JSON.stringify({ schemaVersion: 99 }),
+    });
+
+    const invalidSchemaResult = await inspectRepo(dir);
+    assert.equal(invalidSchemaResult.mode, 'invalid-config');
+    assert.ok(invalidSchemaResult.configErrors.length > 0);
+    assert.match(invalidSchemaResult.configErrors.join(' '), /schemaVersion/);
+    assert.equal(invalidSchemaResult.currentConfig, null);
+    assert.equal(invalidSchemaResult.existingFiles.reporigJson, true);
+  });
+});
+
+test('handles unfenced or reversed-fence AGENTS.md and isolates non-git child dirs from parent .git', async () => {
+  await withTempDir('reporig-inspect-parentgit-', async (parentDir) => {
+    writeFiles(parentDir, {
+      '.git/config': [
+        '[remote "origin"]',
+        '\turl = https://github.com/owner/parent-repo.git',
+      ].join('\n'),
+    });
+
+    const childNoGit = path.join(parentDir, 'nested-fixture');
+    fs.mkdirSync(childNoGit, { recursive: true });
+    writeFiles(childNoGit, {
+      'AGENTS.md': '<!-- reporig:end -->\nwrong order\n<!-- reporig:start -->\n',
+    });
+
+    const childResult = await inspectRepo(childNoGit);
+    assert.equal(childResult.gitRemoteHost, 'none');
+    assert.equal(childResult.projectName, 'nested-fixture');
+    assert.deepEqual(childResult.existingFiles.agentsMd, {
+      exists: true,
+      hasReporigFence: false,
+      lineCount: 3,
+    });
+
+    writeFiles(childNoGit, {
+      'AGENTS.md': '# Custom AGENTS\nOnly start marker\n<!-- reporig:start -->',
+    });
+    const unclosedResult = await inspectRepo(childNoGit);
+    assert.equal(unclosedResult.existingFiles.agentsMd.hasReporigFence, false);
+    assert.equal(unclosedResult.existingFiles.agentsMd.lineCount, 3);
+  });
+});
+
+test('reports hasReporigFence true for freshly scaffolded AGENTS.md and false for inline backtick prose mentions', async () => {
+  await withTempDir('reporig-inspect-scaffolded-fence-', async (dir) => {
+    const config = buildConfigFromPreset('spec-driven');
+    const scaffolded = applyAgentsMd({ existingContent: null, config });
+
+    writeFiles(dir, {
+      'AGENTS.md': scaffolded.content,
+    });
+
+    const scaffoldedInspect = await inspectRepo(dir);
+    assert.equal(scaffoldedInspect.existingFiles.agentsMd.exists, true);
+    assert.equal(scaffoldedInspect.existingFiles.agentsMd.hasReporigFence, true);
+    assert.equal(
+      scaffoldedInspect.existingFiles.agentsMd.lineCount,
+      scaffolded.totalLineCount,
+    );
+
+    writeFiles(dir, {
+      'AGENTS.md':
+        '# Human Guide\n\nKeep prose outside `<!-- reporig:start -->` and `<!-- reporig:end -->` untouched.\n',
+    });
+
+    const inlineOnlyInspect = await inspectRepo(dir);
+    assert.equal(inlineOnlyInspect.existingFiles.agentsMd.exists, true);
+    assert.equal(inlineOnlyInspect.existingFiles.agentsMd.hasReporigFence, false);
+  });
+});
+
+test('classifies git remotes (HTTPS and SSH), CI providers, and Go/Cargo/npm/Makefile stacks', async () => {
+  await withTempDir('reporig-inspect-remotes-', async (baseDir) => {
+    const cases = [
+      {
+        name: 'gitlab-ssh',
+        url: 'git@gitlab.com:acme/platform.git',
+        expectedHost: 'gitlab',
+        extraFiles: {
+          'go.mod': 'module github.com/acme/platform-api/v2\n\ngo 1.23\n',
+          '.gitlab-ci.yml': 'stages: [test]\n',
+        },
+        expectedPkgMgr: 'go',
+        expectedProjectName: 'platform-api',
+        expectedCi: 'gitlab-ci',
+        expectedTestUnit: 'go test ./...',
+      },
+      {
+        name: 'bitbucket-https',
+        url: 'https://x-token-auth@bitbucket.org/acme/rust-engine.git',
+        expectedHost: 'bitbucket',
+        extraFiles: {
+          'Cargo.toml': '[package]\nname = "rust-engine"\nversion = "0.1.0"\n',
+          'Cargo.lock': '# lock\n',
+          '.circleci/config.yml': 'version: 2.1\n',
+        },
+        expectedPkgMgr: 'cargo',
+        expectedProjectName: 'rust-engine',
+        expectedCi: 'circleci',
+        expectedTestUnit: 'cargo test',
+      },
+      {
+        name: 'self-hosted-other',
+        url: 'https://git.example.org/team/c-tool.git',
+        expectedHost: 'other',
+        extraFiles: {
+          Makefile: '.PHONY: build test\nbuild:\n\tcc main.c\ntest:\n\t./a.out\n',
+          'main.c': 'int main(void) { return 0; }\n',
+        },
+        expectedPkgMgr: 'make',
+        expectedProjectName: 'self-hosted-other',
+        expectedCi: 'none',
+        expectedTestUnit: 'make test',
+      },
+      {
+        name: 'npm-fallback-scripts',
+        url: 'https://github.com/acme/npm-service',
+        expectedHost: 'github',
+        extraFiles: {
+          'package.json': JSON.stringify({
+            name: 'npm-service',
+            scripts: {
+              start: 'node index.js',
+              'check-types': 'tsc --noEmit',
+              test: 'echo "Error: no test specified" && exit 1',
+              e2e: 'playwright test',
+            },
+          }),
+          'package-lock.json': '{"lockfileVersion":3}\n',
+        },
+        expectedPkgMgr: 'npm',
+        expectedProjectName: 'npm-service',
+        expectedCi: 'none',
+        expectedTestUnit: null,
+      },
+    ];
+
+    for (const tc of cases) {
+      const subDir = path.join(baseDir, tc.name);
+      fs.mkdirSync(subDir, { recursive: true });
+      writeFiles(subDir, {
+        '.git/config': `[remote "origin"]\n\turl = ${tc.url}\n`,
+        ...tc.extraFiles,
+      });
+
+      const res = await inspectRepo(subDir);
+      assert.equal(res.gitRemoteHost, tc.expectedHost, `${tc.name} remote host`);
+      assert.equal(res.packageManager, tc.expectedPkgMgr, `${tc.name} packageManager`);
+      assert.equal(res.projectName, tc.expectedProjectName, `${tc.name} projectName`);
+      assert.equal(res.ciProvider, tc.expectedCi, `${tc.name} ciProvider`);
+      assert.equal(res.commands.testUnit, tc.expectedTestUnit, `${tc.name} testUnit`);
+
+      if (tc.name === 'npm-fallback-scripts') {
+        assert.equal(res.commands.install, 'npm install');
+        assert.equal(res.commands.dev, 'npm start');
+        assert.equal(res.commands.typecheck, 'npm run check-types');
+        assert.equal(res.commands.testE2e, 'npm run e2e');
+        assert.equal(res.hasPlaywright, true);
+      } else {
+        assert.equal(res.hasPlaywright, false, `${tc.name} hasPlaywright`);
+      }
+    }
+  });
+});
+
+test('detects hasPlaywright across config files, package.json deps, raw scripts, and pyproject.toml', async () => {
+  await withTempDir('reporig-inspect-playwright-', async (baseDir) => {
+    const configOnlyDir = path.join(baseDir, 'config-only');
+    writeFiles(configOnlyDir, {
+      'playwright.config.mts': 'export default {};\n',
+    });
+    assert.equal((await inspectRepo(configOnlyDir)).hasPlaywright, true);
+
+    const depOnlyDir = path.join(baseDir, 'dep-only');
+    writeFiles(depOnlyDir, {
+      'package.json': JSON.stringify({
+        name: 'dep-only-app',
+        devDependencies: { '@playwright/test': '^1.50.0' },
+      }),
+    });
+    assert.equal((await inspectRepo(depOnlyDir)).hasPlaywright, true);
+
+    const scriptOnlyDir = path.join(baseDir, 'script-only');
+    writeFiles(scriptOnlyDir, {
+      'package.json': JSON.stringify({
+        name: 'script-only-app',
+        scripts: { 'test:e2e': 'playwright test' },
+      }),
+      'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
+    });
+    const scriptOnlyInspect = await inspectRepo(scriptOnlyDir);
+    assert.equal(scriptOnlyInspect.commands.testE2e, 'pnpm test:e2e');
+    assert.equal(scriptOnlyInspect.hasPlaywright, true);
+
+    const pyPlaywrightDir = path.join(baseDir, 'py-playwright');
+    writeFiles(pyPlaywrightDir, {
+      'pyproject.toml': [
+        '[project]',
+        'name = "py-e2e"',
+        'dependencies = ["pytest-playwright>=0.6.0"]',
+      ].join('\n'),
+    });
+    assert.equal((await inspectRepo(pyPlaywrightDir)).hasPlaywright, true);
+
+    const reactNoPwDir = path.join(baseDir, 'react-no-pw');
+    writeFiles(reactNoPwDir, {
+      'package.json': JSON.stringify({
+        name: 'react-no-pw',
+        dependencies: { react: '^19.0.0' },
+      }),
+      'vite.config.ts': 'export default {};\n',
+    });
+    const reactNoPwInspect = await inspectRepo(reactNoPwDir);
+    assert.equal(reactNoPwInspect.hasFrontendUi, true);
+    assert.equal(reactNoPwInspect.hasPlaywright, false);
+  });
+});
+
+test('resolves git worktree commondir remotes, ignores dot-directory scripts in non-JS repos, and rejects missing cwd', async () => {
+  await withTempDir('reporig-inspect-worktree-', async (baseDir) => {
+    const mainGitDir = path.join(baseDir, 'main-repo', '.git');
+    const worktreeGitDir = path.join(mainGitDir, 'worktrees', 'feature-wt');
+    const worktreeCheckout = path.join(baseDir, 'wt-checkout');
+
+    writeFiles(baseDir, {
+      'main-repo/.git/config': [
+        '[core]',
+        '\trepositoryformatversion = 0',
+        '[remote "origin"]',
+        '\turl = https://github.com/acme/worktree-app.git',
+      ].join('\n'),
+      'main-repo/.git/worktrees/feature-wt/config': '[worktree]\n\tbare = false\n',
+      'main-repo/.git/worktrees/feature-wt/commondir': '../..\n',
+      'wt-checkout/.git': `gitdir: ${worktreeGitDir}\n`,
+      'wt-checkout/pyproject.toml': '[project]\nname = "worktree-py"\n',
+      'wt-checkout/.github/scripts/release-helper.js': 'console.log("ci helper");\n',
+    });
+
+    const wtResult = await inspectRepo(worktreeCheckout);
+    assert.equal(wtResult.gitRemoteHost, 'github');
+    assert.equal(wtResult.projectName, 'worktree-py');
+    assert.deepEqual(wtResult.languages, ['python']);
+    assert.equal(wtResult.hasFrontendUi, false);
+
+    await assert.rejects(
+      () => inspectRepo(path.join(baseDir, 'does-not-exist')),
+      /does not exist/,
+    );
+    await assert.rejects(() => inspectRepo(''), /non-empty cwd/);
+  });
+});
+
+test('inspect.mjs and inspect.test.mjs contain zero em dashes and zero spaced hyphens', () => {
+  const files = [
+    path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'inspect.mjs'),
+    path.join(REPO_ROOT, 'tests', 'inspect.test.mjs'),
+  ];
+  for (const filePath of files) {
+    const text = fs.readFileSync(filePath, 'utf8');
+    assert.equal(text.includes('\u2014'), false, `Found em dash in ${filePath}`);
+    assert.equal(/ --? /.test(text), false, `Found spaced hyphen in ${filePath}`);
+  }
+});

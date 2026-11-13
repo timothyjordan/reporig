@@ -1,0 +1,672 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  CURATED_SPINES,
+  CURATED_SKILLS,
+  SDLC_PRESETS,
+  PR_GATES,
+} from '../skills/reporig/scripts/catalog.mjs';
+import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
+import {
+  FENCE_START,
+  FENCE_END,
+  scanFenceMarkers,
+  hasValidReporigFence,
+  computeReferenceFlags,
+  renderManagedBlock,
+  applyAgentsMd,
+  applyClaudeMd,
+} from '../skills/reporig/scripts/render-agents-md.mjs';
+
+function buildMaximalConfig() {
+  return buildConfigFromPreset('adversarial-zero-trust', {
+    project: {
+      name: 'maximal-platform',
+      description: 'Full-stack TypeScript web application with strict agent gates.',
+      packageManager: 'pnpm',
+      commands: {
+        install: 'pnpm install',
+        dev: 'pnpm dev',
+        build: 'pnpm build',
+        lint: 'pnpm lint',
+        typecheck: 'pnpm typecheck',
+        testUnit: 'pnpm test:unit',
+        testE2e: 'pnpm test:e2e',
+      },
+    },
+    harnesses: ['claude-code', 'antigravity', 'codex', 'cursor', 'github-copilot'],
+    customHarnesses: [
+      {
+        id: 'custom',
+        name: 'aider',
+        notes: 'Loads conventions via AGENTS.md read flag',
+      },
+    ],
+    sdlc: {
+      preset: 'adversarial-zero-trust',
+      e2eTool: 'playwright',
+      prGate: 'local-test-before-pr',
+      issueCadence: 'all-work',
+      autonomy: {
+        askFirst: [
+          'new-dependencies',
+          'existing-migrations-and-contracts',
+          'ci-and-deploy-configs',
+          'other-repositories',
+        ],
+        never: [
+          'secrets-and-env-files',
+          'hand-edit-lockfiles-or-generated',
+          'weaken-spec-tests-without-triage',
+          'commit-or-force-push-main',
+        ],
+        protectedPaths: ['drizzle/migrations/**', 'src/generated/**'],
+      },
+      writingStyle: {
+        plainEnglish: true,
+        noEmDashes: true,
+      },
+    },
+    providers: {
+      source: { id: 'github', customName: null, notes: null },
+      issues: {
+        id: 'linear',
+        projectHint: 'Platform Core',
+        customName: null,
+        notes: null,
+      },
+      ci: { id: 'github-actions', customName: null, notes: null },
+      specs: {
+        id: 'in-repo',
+        specsDir: 'docs/superpowers/specs',
+        plansDir: 'docs/superpowers/plans',
+        customName: null,
+      },
+    },
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: CURATED_SPINES['obra/superpowers'].url,
+          kind: 'spine',
+          installedDirs: ['brainstorming', 'test-driven-development'],
+          commitSha: '1111111',
+          installedAt: '2026-11-12T12:00:00.000Z',
+        },
+        {
+          source: 'mattpocock/skills',
+          url: CURATED_SPINES['mattpocock/skills'].url,
+          kind: 'spine',
+          installedDirs: ['to-tickets'],
+          commitSha: '2222222',
+          installedAt: '2026-11-12T12:00:00.000Z',
+        },
+        {
+          source: 'addyosmani/agent-skills',
+          url: CURATED_SPINES['addyosmani/agent-skills'].url,
+          kind: 'spine',
+          installedDirs: ['code-review-and-quality', 'security-hardening'],
+          commitSha: '3333333',
+          installedAt: '2026-11-12T12:00:00.000Z',
+        },
+        {
+          source: 'timothyjordan/testbotpro',
+          url: CURATED_SKILLS['timothyjordan/testbotpro'].url,
+          kind: 'verification',
+          installedDirs: ['testbotpro'],
+          commitSha: '4444444',
+          installedAt: '2026-11-12T12:00:00.000Z',
+        },
+        {
+          source: 'pbakaus/impeccable',
+          url: CURATED_SKILLS['pbakaus/impeccable'].url,
+          kind: 'craft',
+          installedDirs: ['impeccable'],
+          commitSha: '5555555',
+          installedAt: '2026-11-12T12:00:00.000Z',
+        },
+        {
+          source: 'timothyjordan/a14y',
+          url: CURATED_SKILLS['timothyjordan/a14y'].url,
+          kind: 'craft',
+          installedDirs: ['a14y'],
+          commitSha: '6666666',
+          installedAt: '2026-11-12T12:00:00.000Z',
+        },
+      ],
+      spinePrecedence: {
+        discoverySpec: 'obra/superpowers',
+        taskBreakdown: 'mattpocock/skills',
+        implementation: 'obra/superpowers',
+        codeReview: 'addyosmani/agent-skills',
+      },
+    },
+  });
+}
+
+const REPO_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '..',
+);
+
+function assertCleanStyle(text, label) {
+  assert.equal(
+    text.includes('\u2014'),
+    false,
+    `${label} must not contain em dashes`,
+  );
+  assert.equal(
+    /\x20--?\x20/.test(text),
+    false,
+    `${label} must not contain spaced hyphen punctuation`,
+  );
+}
+
+test('exports exact fence constants', () => {
+  assert.equal(FENCE_START, '<!-- reporig:start -->');
+  assert.equal(FENCE_END, '<!-- reporig:end -->');
+});
+
+test('scaffolds fresh AGENTS.md when existingContent is null and stays idempotent', () => {
+  const config = buildConfigFromPreset('spec-driven', {
+    project: {
+      name: 'billing-service',
+      description: 'Stripe webhook and invoice worker.',
+      packageManager: 'pnpm',
+      commands: {
+        install: 'pnpm install',
+        build: 'pnpm build',
+        lint: 'pnpm lint',
+        typecheck: 'pnpm typecheck',
+        testUnit: 'pnpm test',
+      },
+    },
+    sdlc: {
+      autonomy: {
+        protectedPaths: ['db/migrations/**'],
+      },
+    },
+  });
+
+  const first = applyAgentsMd({ existingContent: null, config });
+
+  assert.equal(first.appendedToUnfencedFile, false);
+  assert.deepEqual(first.warnings, []);
+  assert.match(first.content, /^# AGENTS\.md/m);
+  assert.match(first.content, /^## This project$/m);
+  assert.match(first.content, /\| Action \| Command \|/);
+  assert.match(first.content, /`pnpm test`/);
+  assert.match(first.content, /^## Repo boundaries$/m);
+  assert.match(first.content, /`db\/migrations\/\*\*`/);
+  assert.match(first.content, /^<!-- reporig:start -->$/m);
+  assert.match(first.content, /^<!-- reporig:end -->$/m);
+  assert.ok(first.managedLineCount <= 110);
+  assert.ok(first.totalLineCount <= 160);
+  assertCleanStyle(first.content, 'fresh scaffolded AGENTS.md');
+
+  const second = applyAgentsMd({ existingContent: first.content, config });
+  assert.equal(second.content, first.content);
+  assert.equal(second.appendedToUnfencedFile, false);
+});
+
+test('renders worst-case maximal config within <= 110 managed lines with required pointers and clean style', () => {
+  const config = buildMaximalConfig();
+  const managed = renderManagedBlock(config);
+
+  assert.ok(
+    managed.lineCount <= 110,
+    `Expected managed lineCount <= 110, received ${managed.lineCount}`,
+  );
+  assert.ok(
+    managed.lineCount >= 60 && managed.lineCount <= 95,
+    `Expected maximal managed lineCount in target 60..95 range, received ${managed.lineCount}`,
+  );
+  assert.deepEqual(managed.warnings, []);
+  assert.ok(managed.markdown.startsWith(`${FENCE_START}\n`));
+  assert.ok(managed.markdown.endsWith(`\n${FENCE_END}`));
+
+  // Required section headings
+  assert.match(managed.markdown, /^## Workflow rules$/m);
+  assert.match(managed.markdown, /^## Autonomy boundaries$/m);
+  assert.match(managed.markdown, /^## Tooling & references$/m);
+  assert.match(managed.markdown, /^## Writing style$/m);
+
+  // Required reference pointers
+  assert.ok(
+    managed.markdown.includes('.agents/references/linear-antigravity-shim.md'),
+  );
+  assert.ok(
+    managed.markdown.includes('.agents/references/linear-cli.mjs'),
+  );
+  assert.ok(
+    managed.markdown.includes('.agents/references/testbotpro-workflow.md'),
+  );
+  assert.ok(
+    managed.markdown.includes('.agents/references/spine-precedence.md'),
+  );
+  assert.ok(managed.markdown.includes('.agents/references/playwright-e2e.md'));
+  assert.ok(managed.markdown.includes('.agents/skills/'));
+
+  // Local-test-before-PR gate semantics
+  assert.match(managed.markdown, /local test/i);
+  assert.match(managed.markdown, /sign-off|approval/i);
+
+  // Zero em dashes and zero spaced hyphen prose punctuation
+  assertCleanStyle(managed.markdown, 'maximal managed block');
+
+  const full = applyAgentsMd({ existingContent: null, config });
+  assert.equal(full.managedLineCount, managed.lineCount);
+  assert.ok(full.totalLineCount <= 160);
+  assert.deepEqual(full.warnings, []);
+  assertCleanStyle(full.content, 'maximal full AGENTS.md');
+});
+
+test('preserves every byte before start fence and after end fence including CRLF and inline backtick mentions', () => {
+  const config = buildConfigFromPreset('test-driven');
+  const beforeFence =
+    '# Custom Header\r\n\r\n' +
+    'Maintainer note: never delete `<!-- reporig:start -->` or `<!-- reporig:end -->` markers manually.\r\n' +
+    'Keep trailing spaces on next line:   \r\n\r\n';
+  const oldManaged =
+    '<!-- reporig:start -->\r\n' +
+    '## Workflow rules\r\n' +
+    'Old stale content\r\n' +
+    '<!-- reporig:end -->';
+  const afterFence =
+    '\r\n\r\n## Team Runbook\r\n\r\n' +
+    'Custom footer with CRLF and inline `<!-- reporig:end -->` text.\r\n' +
+    'Final line without trailing newline';
+
+  const existingContent = `${beforeFence}${oldManaged}${afterFence}`;
+  const result = applyAgentsMd({ existingContent, config });
+
+  assert.equal(result.appendedToUnfencedFile, false);
+
+  const expectedManaged = renderManagedBlock(config).markdown;
+  assert.equal(result.content, `${beforeFence}${expectedManaged}${afterFence}`);
+  assert.equal(result.content.slice(0, beforeFence.length), beforeFence);
+  assert.equal(
+    result.content.slice(beforeFence.length + expectedManaged.length),
+    afterFence,
+  );
+});
+
+test('appends fenced block to existing unfenced AGENTS.md while preserving 100% of original text at top', () => {
+  const config = buildConfigFromPreset('lightweight');
+  const existingContent =
+    '# Legacy Project Rules\n\n' +
+    'Run `make check` before opening PRs.\n' +
+    'Note: `/reporig` uses `<!-- reporig:start -->` fences when configured.\n';
+
+  const result = applyAgentsMd({ existingContent, config });
+
+  assert.equal(result.appendedToUnfencedFile, true);
+  assert.equal(
+    result.content.slice(0, existingContent.length),
+    existingContent,
+  );
+  assert.ok(result.content.includes(`\n\n${FENCE_START}\n`));
+  assert.ok(result.content.endsWith(`${FENCE_END}\n`));
+});
+
+test('rejects malformed fences with descriptive Malformed reporig fence error', () => {
+  const config = buildConfigFromPreset('spec-driven');
+
+  const malformedCases = [
+    {
+      name: 'only start marker',
+      text: '# Header\n\n<!-- reporig:start -->\nBody without end\n',
+    },
+    {
+      name: 'only end marker',
+      text: '# Header\n\n<!-- reporig:end -->\nFooter\n',
+    },
+    {
+      name: 'end marker before start marker',
+      text: '# Header\n<!-- reporig:end -->\nMiddle\n<!-- reporig:start -->\n',
+    },
+    {
+      name: 'two start markers',
+      text:
+        '<!-- reporig:start -->\nFirst\n<!-- reporig:start -->\nSecond\n<!-- reporig:end -->\n',
+    },
+    {
+      name: 'two end markers',
+      text:
+        '<!-- reporig:start -->\nFirst\n<!-- reporig:end -->\nSecond\n<!-- reporig:end -->\n',
+    },
+  ];
+
+  for (const { name, text } of malformedCases) {
+    assert.throws(
+      () => applyAgentsMd({ existingContent: text, config }),
+      /Malformed reporig fence/,
+      `Expected Malformed reporig fence error for case: ${name}`,
+    );
+  }
+});
+
+test('emits budget warnings when total length > 160 lines, > 20000 bytes, or managed block > 110 lines', () => {
+  const config = buildConfigFromPreset('spec-driven');
+  const longHumanSection = Array.from(
+    { length: 130 },
+    (_, idx) => `Human project note line ${idx + 1}`,
+  ).join('\n');
+
+  const lineBudgetResult = applyAgentsMd({
+    existingContent: `# Large AGENTS.md\n\n${longHumanSection}\n`,
+    config,
+  });
+
+  assert.ok(lineBudgetResult.totalLineCount > 160);
+  assert.ok(
+    lineBudgetResult.warnings.some((w) => /160 lines/.test(w)),
+    `Expected > 160 lines warning, got: ${JSON.stringify(lineBudgetResult.warnings)}`,
+  );
+
+  const hugeSingleLineSection = `# Huge Byte File\n\n${'x'.repeat(21_000)}\n`;
+  const byteBudgetResult = applyAgentsMd({
+    existingContent: hugeSingleLineSection,
+    config,
+  });
+  assert.ok(
+    byteBudgetResult.warnings.some((w) => /20000 bytes/.test(w)),
+    `Expected > 20000 bytes warning, got: ${JSON.stringify(byteBudgetResult.warnings)}`,
+  );
+
+  const oversizedManagedConfig = buildConfigFromPreset('adversarial-zero-trust', {
+    sdlc: {
+      autonomy: {
+        askFirst: Array.from(
+          { length: 85 },
+          (_, idx) => `custom human approval gate number ${idx + 1}`,
+        ),
+      },
+    },
+  });
+  const oversizedManaged = renderManagedBlock(oversizedManagedConfig);
+  assert.ok(oversizedManaged.lineCount > 110);
+  assert.ok(
+    oversizedManaged.warnings.some((w) => /110 lines/.test(w)),
+    `Expected > 110 managed lines warning, got: ${JSON.stringify(oversizedManaged.warnings)}`,
+  );
+});
+
+test('renders all 4 SDLC presets, all PR gates, and optional writingStyle toggle cleanly', () => {
+  for (const presetId of Object.keys(SDLC_PRESETS)) {
+    for (const prGate of PR_GATES) {
+      const config = buildConfigFromPreset(presetId, {
+        sdlc: {
+          prGate,
+          prGateCustom:
+            prGate === 'custom'
+              ? 'Open draft PR and request architecture review before marking ready'
+              : null,
+        },
+      });
+      const managed = renderManagedBlock(config);
+      assert.ok(
+        managed.lineCount <= 110,
+        `${presetId} + ${prGate} exceeded 110 lines (${managed.lineCount})`,
+      );
+      assertCleanStyle(managed.markdown, `${presetId} + ${prGate}`);
+    }
+  }
+
+  const noWritingStyleConfig = buildConfigFromPreset('lightweight', {
+    sdlc: {
+      writingStyle: {
+        plainEnglish: false,
+        noEmDashes: false,
+      },
+    },
+  });
+  const noWritingManaged = renderManagedBlock(noWritingStyleConfig);
+  assert.doesNotMatch(noWritingManaged.markdown, /^## Writing style$/m);
+});
+
+test('applyClaudeMd handles disabled bridge, missing file, existing without @AGENTS.md, and existing with @AGENTS.md', () => {
+  assert.deepEqual(
+    applyClaudeMd({ existingContent: null, includeClaudeBridge: false }),
+    { shouldWrite: false, content: null },
+  );
+  assert.deepEqual(
+    applyClaudeMd({
+      existingContent: '# Existing Claude notes\n',
+      includeClaudeBridge: false,
+    }),
+    { shouldWrite: false, content: null },
+  );
+
+  assert.deepEqual(
+    applyClaudeMd({ existingContent: null, includeClaudeBridge: true }),
+    { shouldWrite: true, content: '@AGENTS.md\n' },
+  );
+
+  const existingWithoutBridge = '# Claude Code Local Tips\n\nPrefer concise diffs.\n';
+  assert.deepEqual(
+    applyClaudeMd({
+      existingContent: existingWithoutBridge,
+      includeClaudeBridge: true,
+    }),
+    {
+      shouldWrite: true,
+      content: `@AGENTS.md\n\n${existingWithoutBridge}`,
+    },
+  );
+
+  const existingWithBridge = '@AGENTS.md\n\n# Extra Claude Notes\n';
+  assert.deepEqual(
+    applyClaudeMd({
+      existingContent: existingWithBridge,
+      includeClaudeBridge: true,
+    }),
+    {
+      shouldWrite: false,
+      content: existingWithBridge,
+    },
+  );
+
+  const existingWithDotSlashBridge = 'See @./AGENTS.md for core rules.\n';
+  assert.deepEqual(
+    applyClaudeMd({
+      existingContent: existingWithDotSlashBridge,
+      includeClaudeBridge: true,
+    }),
+    {
+      shouldWrite: false,
+      content: existingWithDotSlashBridge,
+    },
+  );
+});
+
+test('omits inactive reference pointers so dead reference links are never rendered', () => {
+  const linearWithoutAntigravity = buildConfigFromPreset('spec-driven', {
+    harnesses: ['claude-code'],
+    sdlc: {
+      e2eTool: 'none',
+    },
+    providers: {
+      issues: { id: 'linear', projectHint: null, customName: null, notes: null },
+    },
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: CURATED_SPINES['obra/superpowers'].url,
+          kind: 'spine',
+          installedDirs: ['brainstorming'],
+          commitSha: '1111111',
+          installedAt: '2026-11-12T12:00:00.000Z',
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+
+  const managed = renderManagedBlock(linearWithoutAntigravity);
+  assert.equal(
+    managed.markdown.includes('.agents/references/linear-antigravity-shim.md'),
+    false,
+  );
+  assert.equal(
+    managed.markdown.includes('.agents/references/linear-cli.mjs'),
+    false,
+  );
+  assert.equal(
+    managed.markdown.includes('.agents/references/testbotpro-workflow.md'),
+    false,
+  );
+  assert.equal(
+    managed.markdown.includes('.agents/references/spine-precedence.md'),
+    false,
+  );
+  assert.equal(
+    managed.markdown.includes('.agents/references/playwright-e2e.md'),
+    false,
+  );
+});
+
+test('handles greenfield null commands, unfenced files without trailing newline, indented fences, and invalid configs', () => {
+  const greenfieldConfig = buildConfigFromPreset('lightweight');
+  const greenfield = applyAgentsMd({
+    existingContent: null,
+    config: greenfieldConfig,
+  });
+  assert.match(greenfield.content, /_not configured_/);
+  assertCleanStyle(greenfield.content, 'greenfield AGENTS.md');
+
+  const noTrailingNewline = '# Existing Rules\nDo not break tests';
+  const appended = applyAgentsMd({
+    existingContent: noTrailingNewline,
+    config: greenfieldConfig,
+  });
+  assert.equal(appended.appendedToUnfencedFile, true);
+  assert.equal(
+    appended.content.slice(0, noTrailingNewline.length),
+    noTrailingNewline,
+  );
+  assert.ok(appended.content.startsWith(`${noTrailingNewline}\n\n${FENCE_START}\n`));
+
+  const indentedExisting =
+    'Top\n  <!-- reporig:start -->  \nold\n\t<!-- reporig:end -->\t\nBottom';
+  const indentedUpdated = applyAgentsMd({
+    existingContent: indentedExisting,
+    config: greenfieldConfig,
+  });
+  assert.ok(indentedUpdated.content.startsWith(`Top\n  ${FENCE_START}\n`));
+  assert.ok(indentedUpdated.content.endsWith(`${FENCE_END}\t\nBottom`));
+
+  assert.throws(
+    () => renderManagedBlock({ schemaVersion: 999 }),
+    /Invalid reporig config/,
+  );
+});
+
+test('computeReferenceFlags and renderManagedBlock detect Playwright via commands.testE2e even when e2eTool is none', () => {
+  assert.deepEqual(computeReferenceFlags(buildMaximalConfig()), {
+    hasMultipleSpines: true,
+    hasTestbotpro: true,
+    hasImpeccable: true,
+    hasA14y: true,
+    hasPlaywright: true,
+    hasLinearAntigravity: true,
+  });
+
+  const cmdDetectedPlaywright = buildConfigFromPreset('spec-driven', {
+    harnesses: ['claude-code'],
+    project: {
+      commands: {
+        lint: 'npm run lint',
+        testUnit: 'npm test',
+        testE2e: 'npx playwright test',
+      },
+    },
+    sdlc: {
+      e2eTool: 'none',
+    },
+  });
+
+  const flags = computeReferenceFlags(cmdDetectedPlaywright);
+  assert.equal(flags.hasPlaywright, true);
+  assert.equal(flags.hasLinearAntigravity, false);
+
+  const managed = renderManagedBlock(cmdDetectedPlaywright);
+  assert.match(
+    managed.markdown,
+    /4\. \*\*Verification oracle:\*\* .*\.agents\/references\/playwright-e2e\.md/,
+  );
+  assert.match(managed.markdown, /`npx playwright test`/);
+  assert.match(
+    managed.markdown,
+    /^- \*\*Playwright E2E:\*\* Follow `\.agents\/references\/playwright-e2e\.md`/m,
+  );
+
+  const scaffolded = applyAgentsMd({
+    existingContent: null,
+    config: cmdDetectedPlaywright,
+  });
+  assert.equal(hasValidReporigFence(scaffolded.content), true);
+  assert.equal(scanFenceMarkers(scaffolded.content).startMatches.length, 1);
+  assert.equal(
+    hasValidReporigFence(
+      'Inline only: `<!-- reporig:start -->` and `<!-- reporig:end -->`\n',
+    ),
+    false,
+  );
+});
+
+test('trims trailing periods on custom commitCadence and mergeGate prose across all PR gates', () => {
+  for (const prGate of PR_GATES) {
+    const config = buildConfigFromPreset('spec-driven', {
+      sdlc: {
+        prGate,
+        prGateCustom:
+          prGate === 'custom'
+            ? 'Open a draft PR with architecture notes.'
+            : null,
+        commitCadence: 'Commit after every verified vertical slice.',
+        pushCadence: 'push once integration checks pass.',
+        mergeGate: 'require two maintainer approvals before merge.',
+      },
+    });
+    const { markdown } = renderManagedBlock(config);
+    assert.equal(
+      markdown.includes('.;'),
+      false,
+      `Expected no ".;" in custom commitCadence for prGate=${prGate}`,
+    );
+    assert.equal(
+      markdown.includes('..'),
+      false,
+      `Expected no ".." in custom mergeGate for prGate=${prGate}`,
+    );
+    assert.match(
+      markdown,
+      /6\. \*\*Commit and push cadence:\*\* Commit after every verified vertical slice; push once integration checks pass\./,
+    );
+    assert.match(markdown, /require two maintainer approvals before merge\./);
+  }
+});
+
+test('render-agents-md.mjs and render-agents-md.test.mjs contain zero em dashes and zero spaced hyphens', () => {
+  const files = [
+    path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'render-agents-md.mjs'),
+    path.join(REPO_ROOT, 'tests', 'render-agents-md.test.mjs'),
+  ];
+  for (const filePath of files) {
+    const text = fs.readFileSync(filePath, 'utf8');
+    assert.equal(text.includes('\u2014'), false, `Found em dash in ${filePath}`);
+    assert.equal(
+      /\x20--?\x20/.test(text),
+      false,
+      `Found spaced hyphen in ${filePath}`,
+    );
+  }
+});
+
+
