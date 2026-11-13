@@ -19,6 +19,10 @@ import {
   hasValidReporigFence,
   applyAgentsMd,
 } from '../skills/reporig/scripts/render-agents-md.mjs';
+import {
+  MANAGED_REFERENCE_FILES,
+  renderReferenceFiles,
+} from '../skills/reporig/scripts/render-references.mjs';
 
 const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -216,7 +220,39 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
     'Expected Update Mode Step 3 to key --skip-skills on unchanged skills.packs and skills.spinePrecedence',
   );
 
-  // Both Setup Mode Stage 4 and Update Mode Step 3 must require writing <draft-json> outside <repo>/.agents/reporig.json and forbid editing .agents/reporig.json in place before apply
+  // Core Rules, Setup Mode Stage 4, and Update Mode Step 3 must all require writing <draft-json> outside <repo>/.agents/reporig.json and forbid editing .agents/reporig.json directly before apply
+  const coreRulesMatch = content.match(
+    /## Core Rules[\s\S]*?(?=\n## |\s*$)/,
+  );
+  assert.ok(coreRulesMatch, 'Expected ## Core Rules section in SKILL.md');
+  const coreRulesSection = coreRulesMatch[0];
+  assert.match(
+    coreRulesSection,
+    /outside\s+`<repo>\/\.agents\/reporig\.json`/,
+    'Expected ## Core Rules to require temporary scratch <draft-json> outside <repo>/.agents/reporig.json',
+  );
+  assert.match(
+    coreRulesSection,
+    /--config\s+<draft-json>/,
+    'Expected ## Core Rules to require passing --config <draft-json>',
+  );
+  assert.match(
+    coreRulesSection,
+    /never\s+edit\s+`<repo>\/\.agents\/reporig\.json`/i,
+    'Expected ## Core Rules to forbid editing <repo>/.agents/reporig.json directly before apply',
+  );
+  assert.equal(
+    /Write\s+`\.agents\/reporig\.json`/i.test(coreRulesSection),
+    false,
+    '## Core Rules must not instruct writing .agents/reporig.json directly before apply',
+  );
+
+  assert.match(
+    updateModeSection,
+    /timothyjordan\/reporig[\s\S]{0,160}--packs|--packs[\s\S]{0,160}timothyjordan\/reporig/,
+    'Expected Update Mode Step 5 to note including timothyjordan/reporig in selective --packs',
+  );
+
   const stage4Match = content.match(
     /### Stage 4:[\s\S]*?(?=\n## |\s*$)/,
   );
@@ -335,6 +371,30 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
 
   assert.equal(fs.readFileSync(CLAUDE_MD_PATH, 'utf8'), '@AGENTS.md\n');
 
+  const expectedRefs = renderReferenceFiles(cfg);
+  const refsDir = path.join(REPO_ROOT, '.agents', 'references');
+  for (const managedRefName of MANAGED_REFERENCE_FILES) {
+    const refPath = path.join(refsDir, managedRefName);
+    if (expectedRefs.has(managedRefName)) {
+      assert.equal(
+        fs.existsSync(refPath),
+        true,
+        `Expected active dogfooded reference file to exist: ${refPath}`,
+      );
+      assert.equal(
+        fs.readFileSync(refPath, 'utf8'),
+        expectedRefs.get(managedRefName),
+        `Expected dogfooded .agents/references/${managedRefName} to match renderReferenceFiles(cfg) byte-for-byte`,
+      );
+    } else {
+      assert.equal(
+        fs.existsSync(refPath),
+        false,
+        `Expected inactive managed reference file not to exist: ${refPath}`,
+      );
+    }
+  }
+
   const readme = fs.readFileSync(README_MD_PATH, 'utf8');
   assert.match(readme, /npx skills add timothyjordan\/reporig/);
   assert.match(readme, /\.claude-plugin\/plugin\.json/);
@@ -368,6 +428,7 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
     CLAUDE_MD_PATH,
     REPORIG_JSON_PATH,
     path.join(REPO_ROOT, '.agents', 'references', 'linear-antigravity-shim.md'),
+    path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
     path.join(REPO_ROOT, '.agents', 'references', 'testbotpro-workflow.md'),
     SELF_TEST_PATH,
   ];

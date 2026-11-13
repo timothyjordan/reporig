@@ -30,7 +30,7 @@ const viewer = {
   email: 'ada@example.com',
 };
 
-const teams = [
+const defaultTeams = [
   {
     id: 'team-tj',
     key: 'TJ',
@@ -58,6 +58,31 @@ const teams = [
   },
 ];
 
+const manyTeams = Array.from({ length: 60 }, (_, idx) => {
+  const num = idx + 1;
+  const padded = String(num).padStart(2, '0');
+  const isOmega = num === 60;
+  const id = 'team-' + num;
+  const key = isOmega ? 'OMEGA' : 'T' + padded;
+  const name = isOmega ? 'Omega Propulsion' : 'Squad ' + padded;
+  return {
+    id,
+    key,
+    name,
+    states: {
+      nodes: [
+        { id: 'state-' + num + '-backlog', name: 'Backlog', type: 'backlog' },
+        { id: 'state-' + num + '-todo', name: 'Todo', type: 'unstarted' },
+        { id: 'state-' + num + '-in-progress', name: 'In Progress', type: 'started' },
+        { id: 'state-' + num + '-in-review', name: 'In Review', type: 'started' },
+        { id: 'state-' + num + '-done', name: 'Done', type: 'completed' },
+      ],
+    },
+  };
+});
+
+const teams = workerData.mode === 'many-teams' ? manyTeams : defaultTeams;
+
 const workflowStates = teams.flatMap((team) =>
   team.states.nodes.map((st) => ({
     ...st,
@@ -65,7 +90,7 @@ const workflowStates = teams.flatMap((team) =>
   })),
 );
 
-const projects = [
+const defaultProjects = [
   {
     id: 'proj-sw',
     name: 'Space Wars',
@@ -76,6 +101,43 @@ const projects = [
     },
   },
 ];
+
+const manyProjects = Array.from({ length: 55 }, (_, idx) => {
+  const num = idx + 1;
+  const targetTeam = num === 55 ? manyTeams[59] : manyTeams[idx];
+  return {
+    id: 'proj-' + num,
+    name: 'Project ' + num,
+    state: 'started',
+    slugId: 'project-' + num,
+    teams: {
+      nodes: [{ id: targetTeam.id, key: targetTeam.key, name: targetTeam.name }],
+    },
+  };
+});
+
+const projects = workerData.mode === 'many-teams' ? manyProjects : defaultProjects;
+
+const users =
+  workerData.mode === 'many-teams'
+    ? [
+        viewer,
+        ...Array.from({ length: 55 }, (_, idx) => {
+          const num = idx + 1;
+          return {
+            id: 'user-' + num,
+            name: 'Engineer ' + num,
+            email: num === 55 ? 'omega@example.com' : 'eng' + num + '@example.com',
+          };
+        }),
+      ]
+    : [viewer];
+
+function parseFirstLimit(query, fieldName, defaultLimit = 50) {
+  const re = new RegExp('\\\\b' + fieldName + '\\\\s*\\\\([^)]*\\\\bfirst\\\\s*:\\\\s*(\\\\d+)');
+  const m = query.match(re);
+  return m ? Math.min(Number(m[1]), 250) : defaultLimit;
+}
 
 const sampleIssue = {
   id: 'issue-uuid-42',
@@ -190,20 +252,33 @@ function handleRequest(record, res) {
   }
 
   if (/\\bworkflowStates\\b/.test(query)) {
-    sendJson({ data: { workflowStates: { nodes: workflowStates } } });
+    const teamEq = variables.filter?.team?.id?.eq;
+    const filtered = teamEq
+      ? workflowStates.filter((st) => st.team.id === teamEq)
+      : workflowStates;
+    const limit = parseFirstLimit(query, 'workflowStates', 50);
+    sendJson({ data: { workflowStates: { nodes: filtered.slice(0, limit) } } });
+    return;
+  }
+
+  if (/\\busers\\b/.test(query)) {
+    const limit = parseFirstLimit(query, 'users', 50);
+    sendJson({ data: { users: { nodes: users.slice(0, limit) } } });
     return;
   }
 
   if (/\\bprojects\\b/.test(query) && !/\\bissue\\s*\\(/.test(query) && !/\\bissues\\b/.test(query)) {
-    sendJson({ data: { projects: { nodes: projects } } });
+    const limit = parseFirstLimit(query, 'projects', 50);
+    sendJson({ data: { projects: { nodes: projects.slice(0, limit) } } });
     return;
   }
 
   if (/\\bteams\\b/.test(query) && !/\\bprojects\\b/.test(query) && !/\\bissue\\s*\\(/.test(query)) {
+    const limit = parseFirstLimit(query, 'teams', 50);
     sendJson({
       data: {
         teams: {
-          nodes: teams.map(({ id, key, name, states }) => ({
+          nodes: teams.slice(0, limit).map(({ id, key, name, states }) => ({
             id,
             key,
             name,
@@ -612,6 +687,89 @@ test('teams, projects, states, issues/list, view, update, comment, and graphql s
   assert.equal(gqlRes.status, 0, `stderr: ${gqlRes.stderr}`);
   const gqlPayload = JSON.parse(gqlRes.stdout);
   assert.equal(gqlPayload.data.issue.identifier, 'TJ-42');
+});
+
+test('multi-team workspace (>50 teams and 300 workflow states) resolves team-scoped states and paginated teams/projects/users past index 50', async (t) => {
+  const appDataDir = createTempDir('linear-cli-many-teams-');
+  const server = await startMockLinearServer('many-teams');
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  const opts = {
+    apiUrl: server.url,
+    appDataDir,
+    apiKey: 'lin_test_123',
+  };
+
+  // Team OMEGA is team #60 (states 295..299 out of 300 total workspace states)
+  const statesRes = runLinearCli(['states', '--team', 'omega', '--json'], opts);
+  assert.equal(statesRes.status, 0, `stderr: ${statesRes.stderr}`);
+  const omegaStates = JSON.parse(statesRes.stdout);
+  assert.equal(omegaStates.length, 5);
+  assert.ok(omegaStates.every((st) => st.team.key === 'OMEGA'));
+  assert.ok(omegaStates.some((st) => st.id === 'state-60-todo'));
+
+  // Create via Project 55 (past index 50) + email user #55 (past index 50) on Team #60 (states 295..299)
+  const createViaProject = runLinearCli(
+    [
+      'create',
+      '--title',
+      'Ignite Omega thruster',
+      '--project',
+      'Project 55',
+      '--assignee',
+      'omega@example.com',
+      '--json',
+    ],
+    opts,
+  );
+  assert.equal(createViaProject.status, 0, `stderr: ${createViaProject.stderr}`);
+
+  // Create via explicit --team OMEGA and --state "In Progress"
+  const createViaTeam = runLinearCli(
+    [
+      'create',
+      '--title',
+      'Verify Omega telemetry',
+      '--team',
+      'OMEGA',
+      '--state',
+      'in progress',
+      '--assignee',
+      'none',
+      '--json',
+    ],
+    opts,
+  );
+  assert.equal(createViaTeam.status, 0, `stderr: ${createViaTeam.stderr}`);
+
+  const requests = await server.getRequests();
+  const createReqs = requests.filter((r) =>
+    /issueCreate/.test(r.body?.query ?? ''),
+  );
+  assert.equal(createReqs.length, 2);
+  assert.deepEqual(createReqs[0].body.variables.input, {
+    title: 'Ignite Omega thruster',
+    projectId: 'proj-55',
+    teamId: 'team-60',
+    stateId: 'state-60-todo',
+    assigneeId: 'user-55',
+  });
+  assert.deepEqual(createReqs[1].body.variables.input, {
+    title: 'Verify Omega telemetry',
+    teamId: 'team-60',
+    stateId: 'state-60-in-progress',
+  });
+
+  const wfStateReqs = requests.filter((r) =>
+    /\bworkflowStates\b/.test(r.body?.query ?? ''),
+  );
+  assert.ok(wfStateReqs.length >= 3);
+  for (const wfReq of wfStateReqs) {
+    assert.equal(wfReq.body.variables?.filter?.team?.id?.eq, 'team-60');
+  }
 });
 
 test('exits non-zero and prints GraphQL error message to stderr on HTTP 200 with payload.errors, HTTP 502, or missing credentials', async (t) => {

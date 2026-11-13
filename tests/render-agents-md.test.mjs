@@ -240,6 +240,9 @@ test('renders worst-case maximal config within <= 110 managed lines with require
     managed.markdown.includes('.agents/references/linear-antigravity-shim.md'),
   );
   assert.ok(
+    managed.markdown.includes('.agents/references/linear-cli.mjs'),
+  );
+  assert.ok(
     managed.markdown.includes('.agents/references/testbotpro-workflow.md'),
   );
   assert.ok(
@@ -511,6 +514,10 @@ test('omits inactive reference pointers so dead reference links are never render
     false,
   );
   assert.equal(
+    managed.markdown.includes('.agents/references/linear-cli.mjs'),
+    false,
+  );
+  assert.equal(
     managed.markdown.includes('.agents/references/testbotpro-workflow.md'),
     false,
   );
@@ -611,6 +618,39 @@ test('computeReferenceFlags and renderManagedBlock detect Playwright via command
     ),
     false,
   );
+});
+
+test('trims trailing periods on custom commitCadence and mergeGate prose across all PR gates', () => {
+  for (const prGate of PR_GATES) {
+    const config = buildConfigFromPreset('spec-driven', {
+      sdlc: {
+        prGate,
+        prGateCustom:
+          prGate === 'custom'
+            ? 'Open a draft PR with architecture notes.'
+            : null,
+        commitCadence: 'Commit after every verified vertical slice.',
+        pushCadence: 'push once integration checks pass.',
+        mergeGate: 'require two maintainer approvals before merge.',
+      },
+    });
+    const { markdown } = renderManagedBlock(config);
+    assert.equal(
+      markdown.includes('.;'),
+      false,
+      `Expected no ".;" in custom commitCadence for prGate=${prGate}`,
+    );
+    assert.equal(
+      markdown.includes('..'),
+      false,
+      `Expected no ".." in custom mergeGate for prGate=${prGate}`,
+    );
+    assert.match(
+      markdown,
+      /6\. \*\*Commit and push cadence:\*\* Commit after every verified vertical slice; push once integration checks pass\./,
+    );
+    assert.match(markdown, /require two maintainer approvals before merge\./);
+  }
 });
 
 test('render-agents-md.mjs and render-agents-md.test.mjs contain zero em dashes and zero spaced hyphens', () => {

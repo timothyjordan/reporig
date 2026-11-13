@@ -689,7 +689,7 @@ async function cloneRepoShallow(url, cloneDir, label, timeoutMs = 30000) {
         timeout: 10000,
       },
     );
-    return stdout.trim();
+    return stdout.trim().toLowerCase();
   } catch (err) {
     throw new Error(formatGitError(err, actionLabel));
   }
@@ -1015,7 +1015,7 @@ export async function checkPackUpdates(options = {}) {
   for (const pack of packs) {
     const currentSha =
       typeof pack.commitSha === 'string' && pack.commitSha.trim().length > 0
-        ? pack.commitSha.trim()
+        ? pack.commitSha.trim().toLowerCase()
         : null;
 
     try {
@@ -1099,6 +1099,49 @@ function arraysEqual(arrA, arrB) {
   return true;
 }
 
+async function cloneAndVendorSelfFromRemote(remoteUrl, tempRoot, skillsRootDir) {
+  const selfCloneDir = path.join(tempRoot, 'reporig-self');
+  const selfCommitSha = await cloneRepoShallow(
+    remoteUrl.trim(),
+    selfCloneDir,
+    'timothyjordan/reporig',
+  );
+  const candidateSubdir = path.join(selfCloneDir, 'skills', 'reporig');
+  const sourceForSelf = isDirectory(candidateSubdir)
+    ? candidateSubdir
+    : selfCloneDir;
+  const targetReporigDir = resolveContainedSkillDir(skillsRootDir, 'reporig');
+  fs.mkdirSync(skillsRootDir, { recursive: true });
+  fs.rmSync(targetReporigDir, { recursive: true, force: true });
+  copyDirectoryFiltered(
+    sourceForSelf,
+    targetReporigDir,
+    selfCloneDir,
+    isSameDirectory(sourceForSelf, selfCloneDir)
+      ? ROOT_SKILL_COPY_EXCLUDES
+      : SUBDIR_SKILL_COPY_EXCLUDES,
+  );
+  fs.writeFileSync(
+    path.join(targetReporigDir, REPORIG_SHA_FILE),
+    `${selfCommitSha}\n`,
+    'utf8',
+  );
+  return selfCommitSha;
+}
+
+async function vendorSelfFromLocalFallback(selfSkillDir, skillsRootDir) {
+  if (typeof selfSkillDir !== 'string' || selfSkillDir.trim().length === 0) {
+    return false;
+  }
+  const resolvedSelf = path.resolve(selfSkillDir);
+  const targetReporigDir = resolveContainedSkillDir(skillsRootDir, 'reporig');
+  if (isDirectory(resolvedSelf) && !isSameDirectory(resolvedSelf, targetReporigDir)) {
+    await vendorSelfSkillDirectory(resolvedSelf, skillsRootDir);
+    return true;
+  }
+  return false;
+}
+
 export async function updateInstalledPacks(options = {}) {
   const {
     cwd,
@@ -1123,15 +1166,29 @@ export async function updateInstalledPacks(options = {}) {
     ? new Set(packSourcesToUpdate)
     : new Set(configuredPacks.map((p) => p.source));
 
+  const defaultSelfUrl =
+    typeof options.defaultSelfRepoUrl === 'string' &&
+    options.defaultSelfRepoUrl.trim().length > 0
+      ? options.defaultSelfRepoUrl.trim()
+      : REPORIG_REPO_URL;
+
   const hasExplicitSelfUrl = Object.prototype.hasOwnProperty.call(
     options,
     'selfRepoUrl',
   );
   const effectiveSelfRepoUrl = hasExplicitSelfUrl
     ? options.selfRepoUrl
-    : targetSourceSet.has('timothyjordan/reporig')
-      ? REPORIG_REPO_URL
+    : !hasExplicitFilter || targetSourceSet.has('timothyjordan/reporig')
+      ? defaultSelfUrl
       : null;
+  const trimmedSelfUrl =
+    typeof effectiveSelfRepoUrl === 'string'
+      ? effectiveSelfRepoUrl.trim()
+      : '';
+  const isCustomSelfUrl =
+    hasExplicitSelfUrl &&
+    trimmedSelfUrl.length > 0 &&
+    trimmedSelfUrl !== defaultSelfUrl;
 
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-update-'));
 
@@ -1158,48 +1215,47 @@ export async function updateInstalledPacks(options = {}) {
       stagedByIndex.set(i, { cloneDir, commitSha, keptSkills });
     }
 
-    // Optional self-update via selfSkillDir or selfRepoUrl
+    // Optional self-update via effectiveSelfRepoUrl (with local selfSkillDir fallback when offline)
     let selfUpdated = false;
-    if (typeof selfSkillDir === 'string' && selfSkillDir.trim().length > 0) {
-      const resolvedSelf = path.resolve(selfSkillDir);
-      const targetReporigDir = resolveContainedSkillDir(skillsRootDir, 'reporig');
-      if (isDirectory(resolvedSelf) && !isSameDirectory(resolvedSelf, targetReporigDir)) {
-        await vendorSelfSkillDirectory(resolvedSelf, skillsRootDir);
-        selfUpdated = true;
+    const vendoredReporigDir = resolveContainedSkillDir(skillsRootDir, 'reporig');
+    const hasVendoredReporig = isDirectory(vendoredReporigDir);
+
+    if (hasExplicitFilter) {
+      if (targetSourceSet.has('timothyjordan/reporig')) {
+        if (trimmedSelfUrl.length > 0) {
+          await cloneAndVendorSelfFromRemote(trimmedSelfUrl, tempRoot, skillsRootDir);
+          selfUpdated = true;
+        } else {
+          selfUpdated = await vendorSelfFromLocalFallback(selfSkillDir, skillsRootDir);
+        }
       }
-    } else if (
-      typeof effectiveSelfRepoUrl === 'string' &&
-      effectiveSelfRepoUrl.trim().length > 0 &&
-      (targetSourceSet.has('timothyjordan/reporig') ||
-        (!hasExplicitFilter && hasExplicitSelfUrl))
-    ) {
-      const selfCloneDir = path.join(tempRoot, 'reporig-self');
-      const selfCommitSha = await cloneRepoShallow(
-        effectiveSelfRepoUrl.trim(),
-        selfCloneDir,
-        'timothyjordan/reporig',
-      );
-      const candidateSubdir = path.join(selfCloneDir, 'skills', 'reporig');
-      const sourceForSelf = isDirectory(candidateSubdir)
-        ? candidateSubdir
-        : selfCloneDir;
-      const targetReporigDir = resolveContainedSkillDir(skillsRootDir, 'reporig');
-      fs.mkdirSync(skillsRootDir, { recursive: true });
-      fs.rmSync(targetReporigDir, { recursive: true, force: true });
-      copyDirectoryFiltered(
-        sourceForSelf,
-        targetReporigDir,
-        selfCloneDir,
-        isSameDirectory(sourceForSelf, selfCloneDir)
-          ? ROOT_SKILL_COPY_EXCLUDES
-          : SUBDIR_SKILL_COPY_EXCLUDES,
-      );
-      fs.writeFileSync(
-        path.join(targetReporigDir, REPORIG_SHA_FILE),
-        `${selfCommitSha}\n`,
-        'utf8',
-      );
-      selfUpdated = true;
+    } else if (trimmedSelfUrl.length === 0) {
+      // Explicit selfRepoUrl: null or --self-url none skips remote self-checks
+      selfUpdated = await vendorSelfFromLocalFallback(selfSkillDir, skillsRootDir);
+    } else if (hasVendoredReporig || isCustomSelfUrl) {
+      const currentSelfSha = readVendoredReporigSha(repoRoot);
+      try {
+        const remoteSelfSha = await queryRemoteHeadSha(trimmedSelfUrl, 5000);
+        if (
+          !hasVendoredReporig ||
+          (remoteSelfSha && remoteSelfSha !== currentSelfSha)
+        ) {
+          await cloneAndVendorSelfFromRemote(trimmedSelfUrl, tempRoot, skillsRootDir);
+          selfUpdated = true;
+        }
+      } catch (err) {
+        if (isCustomSelfUrl) {
+          if (err instanceof Error && err.message.startsWith('Failed to clone ')) {
+            throw err;
+          }
+          throw new Error(
+            formatGitError(err, 'Unable to update timothyjordan/reporig'),
+          );
+        }
+        selfUpdated = await vendorSelfFromLocalFallback(selfSkillDir, skillsRootDir);
+      }
+    } else {
+      selfUpdated = await vendorSelfFromLocalFallback(selfSkillDir, skillsRootDir);
     }
 
     // Stage 2: Remove old installedDirs ONLY for packs being refreshed, while preserving untouched packs and unmanaged user folders
@@ -1286,8 +1342,12 @@ export async function updateInstalledPacks(options = {}) {
       const prevDirs = [...(pack.installedDirs ?? [])].sort((a, b) =>
         a < b ? -1 : a > b ? 1 : 0,
       );
+      const prevCommitSha =
+        typeof pack.commitSha === 'string' && pack.commitSha.trim().length > 0
+          ? pack.commitSha.trim().toLowerCase()
+          : null;
       const changed =
-        staged.commitSha !== (pack.commitSha ?? null) ||
+        staged.commitSha !== prevCommitSha ||
         !arraysEqual(prevDirs, newInstalledDirs) ||
         missingBeforeRefresh.has(i) ||
         hasExplicitFilter;

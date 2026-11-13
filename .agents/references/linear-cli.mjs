@@ -180,7 +180,7 @@ async function fetchViewer(ctx) {
 async function fetchTeams(ctx) {
   const payload = await graphqlRequest({
     ...ctx,
-    query: 'query Teams { teams { nodes { id key name } } }',
+    query: 'query Teams { teams(first: 250) { nodes { id key name } } }',
   });
   return payload.data?.teams?.nodes ?? [];
 }
@@ -189,16 +189,30 @@ async function fetchProjects(ctx) {
   const payload = await graphqlRequest({
     ...ctx,
     query:
-      'query Projects { projects { nodes { id name state slugId teams { nodes { id key name } } } } }',
+      'query Projects { projects(first: 250) { nodes { id name state slugId teams(first: 50) { nodes { id key name } } } } }',
   });
   return payload.data?.projects?.nodes ?? [];
 }
 
-async function fetchWorkflowStates(ctx) {
+async function fetchWorkflowStates(ctx, teamId = null) {
+  const filter = teamId ? { team: { id: { eq: teamId } } } : undefined;
   const payload = await graphqlRequest({
     ...ctx,
-    query:
-      'query WorkflowStates { workflowStates { nodes { id name type team { id key name } } } }',
+    query: `query WorkflowStates($filter: WorkflowStateFilter) {
+      workflowStates(first: 250, filter: $filter) {
+        nodes {
+          id
+          name
+          type
+          team {
+            id
+            key
+            name
+          }
+        }
+      }
+    }`,
+    variables: filter ? { filter } : undefined,
   });
   return payload.data?.workflowStates?.nodes ?? [];
 }
@@ -240,8 +254,7 @@ async function resolveProject(ctx, projectRef) {
 async function resolveStateOnTeam(ctx, teamId, stateName, preloadedStates = null) {
   let teamStates = Array.isArray(preloadedStates) ? preloadedStates : null;
   if (!teamStates || teamStates.length === 0) {
-    const allStates = await fetchWorkflowStates(ctx);
-    teamStates = allStates.filter((s) => s.team?.id === teamId);
+    teamStates = await fetchWorkflowStates(ctx, teamId);
   }
   const target = stateName.trim().toLowerCase();
   const match = teamStates.find((s) => s.name?.trim().toLowerCase() === target);
@@ -267,7 +280,7 @@ async function resolveAssigneeId(ctx, assigneeRef, { allowNullForNone = false } 
   if (trimmed.includes('@')) {
     const payload = await graphqlRequest({
       ...ctx,
-      query: 'query Users { users { nodes { id name email } } }',
+      query: 'query Users { users(first: 250) { nodes { id name email } } }',
     });
     const users = payload.data?.users?.nodes ?? [];
     const match = users.find((u) => u.email?.toLowerCase() === lower);
@@ -319,7 +332,7 @@ async function resolveIssueWithTeam(ctx, issueRef) {
           id
           key
           name
-          states {
+          states(first: 100) {
             nodes {
               id
               name
@@ -420,16 +433,12 @@ async function run() {
   }
 
   if (command === 'states') {
-    let states = await fetchWorkflowStates(ctx);
+    let teamFilterId = null;
     if (flags.team !== undefined) {
-      const target = flags.team.trim().toLowerCase();
-      states = states.filter(
-        (s) =>
-          s.team?.key?.toLowerCase() === target ||
-          s.team?.id?.toLowerCase() === target ||
-          s.team?.name?.toLowerCase() === target,
-      );
+      const team = await resolveTeam(ctx, flags.team);
+      teamFilterId = team.id;
     }
+    const states = await fetchWorkflowStates(ctx, teamFilterId);
     if (flags.json) {
       writeJson(states);
     } else {

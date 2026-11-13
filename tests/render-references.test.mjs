@@ -343,12 +343,13 @@ test('maintains 100% parity between AGENTS.md reference links and syncReferences
     const { markdown } = renderManagedBlock(config);
     const { written } = syncReferences(repoDir, config);
 
-    const linkedMdFiles = [...markdown.matchAll(/\.agents\/references\/([a-z0-9.-]+\.md)/g)]
-      .map((m) => m[1]);
-    const uniqueLinkedMd = [...new Set(linkedMdFiles)].sort();
-    const writtenMd = written.filter((f) => f.endsWith('.md')).sort();
+    const linkedRefFiles = [
+      ...markdown.matchAll(/\.agents\/references\/([a-z0-9.-]+\.(?:md|mjs))/g),
+    ].map((m) => m[1]);
+    const uniqueLinkedRefs = [...new Set(linkedRefFiles)].sort();
+    const writtenRefs = [...written].sort();
 
-    assert.deepEqual(writtenMd, uniqueLinkedMd);
+    assert.deepEqual(writtenRefs, uniqueLinkedRefs);
   }
 
   assert.throws(

@@ -81,6 +81,10 @@ function ensureSentencePeriod(text) {
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
+function stripTrailingPeriod(text) {
+  return text.trim().replace(/\.+$/, '');
+}
+
 function describeSourceProvider(sourceSlot) {
   if (sourceSlot.id === 'custom') {
     return sourceSlot.customName || 'custom Git host';
@@ -256,7 +260,8 @@ function buildWorkflowRulesSection(cfg, flags) {
       'push the feature branch once all planned tasks and local checks pass',
     'ask-before-push': 'ask the user before pushing to the remote repository',
   };
-  const commitText = commitMap[sdlc.commitCadence] ?? sdlc.commitCadence.trim();
+  const commitText =
+    commitMap[sdlc.commitCadence] ?? stripTrailingPeriod(sdlc.commitCadence);
   const pushText = pushMap[sdlc.pushCadence] ?? sdlc.pushCadence.trim();
   numberedRules.push(
     `6. **Commit and push cadence:** ${commitText}; ${ensureSentencePeriod(pushText)}`,
@@ -268,7 +273,8 @@ function buildWorkflowRulesSection(cfg, flags) {
     'ask-before-merge-or-push-main':
       'always ask before merging or pushing to `main`',
   };
-  const mergeText = mergeMap[sdlc.mergeGate] ?? sdlc.mergeGate.trim();
+  const mergeText =
+    mergeMap[sdlc.mergeGate] ?? stripTrailingPeriod(sdlc.mergeGate);
   const prChannel = describePrChannel(providers.source);
   const ciCheckClause =
     providers.ci.id !== 'none' && providers.ci.id !== 'local-only'

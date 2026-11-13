@@ -4,7 +4,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { CURATED_SKILLS, CURATED_SPINES } from './catalog.mjs';
+import {
+  CURATED_SKILLS,
+  CURATED_SPINES,
+  REPORIG_REPO_URL,
+} from './catalog.mjs';
 import { inspectRepo } from './inspect.mjs';
 import { applyAgentsMd, applyClaudeMd } from './render-agents-md.mjs';
 import {
@@ -296,9 +300,12 @@ async function handlePreset(restArgs) {
     ? inspection.ciProvider
     : 'local-only';
 
-  const sdlcOverrides = /playwright/i.test(inspection.commands.testE2e ?? '')
-    ? { e2eTool: 'playwright' }
-    : {};
+  let sdlcOverrides = {};
+  if (inspection.hasPlaywright) {
+    sdlcOverrides = { e2eTool: 'playwright' };
+  } else if (!inspection.hasFrontendUi) {
+    sdlcOverrides = { e2eTool: 'none' };
+  }
 
   const draft = buildConfigFromPreset(presetId, {
     project: {
@@ -488,9 +495,16 @@ async function handleApply(restArgs) {
   });
 
   const cwd = resolveExistingCwd(values.cwd);
+  if (
+    values.config !== undefined &&
+    (typeof values.config !== 'string' || values.config.trim().length === 0)
+  ) {
+    throw new CliError('Flag --config must be a non-empty file path.');
+  }
+
   const targetReporigJsonPath = path.join(cwd, '.agents', 'reporig.json');
   const configPath =
-    typeof values.config === 'string' && values.config.trim().length > 0
+    values.config !== undefined
       ? path.resolve(values.config)
       : targetReporigJsonPath;
 
@@ -730,7 +744,7 @@ async function handleUpdateSkills(restArgs) {
   const hasSelfUrlFlag =
     Object.prototype.hasOwnProperty.call(values, 'self-url') &&
     values['self-url'] !== undefined;
-  const shouldUseLocalSelfSkillDir =
+  const shouldUseLocalSelfSkillFallback =
     !hasSelfUrlFlag && packSourcesToUpdate === undefined;
 
   const updateResult = await updateInstalledPacks({
@@ -739,8 +753,10 @@ async function handleUpdateSkills(restArgs) {
     ...(packSourcesToUpdate !== undefined ? { packSourcesToUpdate } : {}),
     ...(hasSelfUrlFlag
       ? { selfRepoUrl: normalizeOptionalSelfUrl(values['self-url']) }
-      : {}),
-    ...(shouldUseLocalSelfSkillDir ? { selfSkillDir: SELF_SKILL_DIR } : {}),
+      : packSourcesToUpdate === undefined
+        ? { selfRepoUrl: REPORIG_REPO_URL }
+        : {}),
+    ...(shouldUseLocalSelfSkillFallback ? { selfSkillDir: SELF_SKILL_DIR } : {}),
   });
 
   const updatedAt = new Date().toISOString();

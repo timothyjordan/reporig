@@ -67,12 +67,10 @@ function runCli(args, options = {}) {
   });
 
   const rawOut = (result.stdout || '').trim();
-  const rawErr = (result.stderr || '').trim();
   let json = null;
-  const parseSource = rawOut || rawErr;
-  if (parseSource.length > 0) {
+  if (rawOut.length > 0) {
     try {
-      json = JSON.parse(parseSource);
+      json = JSON.parse(rawOut);
     } catch {
       json = null;
     }
@@ -574,20 +572,128 @@ test('preset smart defaults adapt to non-JS backend repos and Playwright script 
   const mergedAgents = fs.readFileSync(path.join(pyRepo, 'AGENTS.md'), 'utf8');
   assert.match(mergedAgents, /^# Team Handbook\n\nExisting rules stay at the top\.\n\n<!-- reporig:start -->/);
 
-  // Verify Playwright command name triggers sdlc.e2eTool = 'playwright' even on spec-driven preset
+  // Pure backend/CLI repo picking adversarial-zero-trust gets e2eTool: 'none' (no spurious playwright-e2e.md)
+  const pyAzPreset = runCli([
+    'preset',
+    '--id',
+    'adversarial-zero-trust',
+    '--cwd',
+    pyRepo,
+  ]);
+  assert.equal(pyAzPreset.status, 0);
+  assert.equal(pyAzPreset.json.sdlc.e2eTool, 'none');
+
+  // Verify Playwright script command triggers sdlc.e2eTool = 'playwright' even when commands.testE2e is 'pnpm test:e2e'
   const pwRepo = createTempDir(t, 'reporig-e2e-pw-cmd-');
   writeFiles(pwRepo, {
     'package.json': JSON.stringify({
       name: 'pw-site',
+      dependencies: {
+        react: '^19.0.0',
+      },
       scripts: {
-        playwright: 'playwright test',
+        'test:e2e': 'playwright test',
       },
     }),
+    'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
   });
   const pwPreset = runCli(['preset', '--id', 'spec-driven', '--cwd', pwRepo]);
   assert.equal(pwPreset.status, 0);
-  assert.equal(pwPreset.json.project.commands.testE2e, 'npm run playwright');
+  assert.equal(pwPreset.json.project.commands.testE2e, 'pnpm test:e2e');
   assert.equal(pwPreset.json.sdlc.e2eTool, 'playwright');
+
+  const pwTddPreset = runCli(['preset', '--id', 'test-driven', '--cwd', pwRepo]);
+  assert.equal(pwTddPreset.status, 0);
+  assert.equal(pwTddPreset.json.sdlc.e2eTool, 'playwright');
+});
+
+test('vendored .agents/skills/reporig/scripts/cli.mjs update-skills without --packs updates self-vendored reporig skill and .reporig-sha', (t) => {
+  const targetRepo = createTempDir(t, 'reporig-e2e-self-update-all-');
+  const scratchDir = createTempDir(t, 'reporig-e2e-self-update-cfg-');
+
+  const packRepo = createGitFixtureRepo(t, 'core-pack', {
+    'skills/core-skill/SKILL.md': '---\nname: core-skill\n---\n# Core v1\n',
+  });
+  const selfUpstream = createGitFixtureRepo(t, 'reporig-upstream-self', {
+    'skills/reporig/SKILL.md': '---\nname: reporig\n---\n# Reporig Upstream v2\n',
+    'skills/reporig/scripts/upstream-marker.txt': 'upstream-v2\n',
+  });
+
+  const presetRes = runCli(['preset', '--id', 'lightweight', '--cwd', targetRepo]);
+  assert.equal(presetRes.status, 0);
+  const draft = {
+    ...presetRes.json,
+    skills: {
+      packs: [
+        {
+          source: 'acme/core-pack',
+          url: packRepo.url,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  };
+  const draftPath = path.join(scratchDir, 'draft.json');
+  fs.writeFileSync(draftPath, JSON.stringify(draft, null, 2), 'utf8');
+
+  const applyRes = runCli(['apply', '--cwd', targetRepo, '--config', draftPath]);
+  assert.equal(applyRes.status, 0, applyRes.stderr);
+
+  const vendoredSkillDir = path.join(targetRepo, '.agents', 'skills', 'reporig');
+  const vendoredCliPath = path.join(vendoredSkillDir, 'scripts', 'cli.mjs');
+  assert.equal(fs.existsSync(vendoredCliPath), true);
+
+  // Advance packRepo to v2 as well, then invoke the VENDORED cli.mjs WITHOUT --packs!
+  writeFiles(packRepo.repoDir, {
+    'skills/core-skill/SKILL.md': '---\nname: core-skill\n---\n# Core v2\n',
+  });
+  gitRun(packRepo.repoDir, ['add', '-A']);
+  gitRun(packRepo.repoDir, ['commit', '-m', 'core v2']);
+  const packV2Sha = gitRun(packRepo.repoDir, ['rev-parse', 'HEAD']);
+
+  const vendoredUpdateRaw = spawnSync(
+    process.execPath,
+    [
+      vendoredCliPath,
+      'update-skills',
+      '--cwd',
+      targetRepo,
+      '--self-url',
+      selfUpstream.url,
+    ],
+    {
+      cwd: targetRepo,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      encoding: 'utf8',
+      timeout: 30000,
+    },
+  );
+  assert.equal(vendoredUpdateRaw.status, 0, vendoredUpdateRaw.stderr);
+  const vendoredUpdateJson = JSON.parse(vendoredUpdateRaw.stdout.trim());
+  assert.equal(vendoredUpdateJson.ok, true);
+  assert.deepEqual(vendoredUpdateJson.updatedSources, ['acme/core-pack']);
+  assert.equal(vendoredUpdateJson.selfUpdated, true);
+  assert.equal(vendoredUpdateJson.packs[0].commitSha, packV2Sha);
+
+  assert.equal(
+    fs.readFileSync(path.join(vendoredSkillDir, '.reporig-sha'), 'utf8').trim(),
+    selfUpstream.headSha,
+  );
+  assert.match(
+    fs.readFileSync(path.join(vendoredSkillDir, 'SKILL.md'), 'utf8'),
+    /Reporig Upstream v2/,
+  );
+  assert.equal(
+    fs.readFileSync(
+      path.join(vendoredSkillDir, 'scripts', 'upstream-marker.txt'),
+      'utf8',
+    ),
+    'upstream-v2\n',
+  );
 });
 
 test('CLI error handling returns structured JSON and exits 1 on invalid usage, invalid configs, or malformed fences', (t) => {
@@ -661,6 +767,29 @@ test('CLI error handling returns structured JSON and exits 1 on invalid usage, i
     fs.existsSync(path.join(malformedRepo, '.agents', 'reporig.json')),
     false,
   );
+
+  // Explicit empty or whitespace --config must fail with CliError rather than falling back to <cwd>/.agents/reporig.json
+  const seededRepo = createTempDir(t, 'reporig-e2e-empty-config-flag-');
+  fs.mkdirSync(path.join(seededRepo, '.agents'), { recursive: true });
+  fs.writeFileSync(
+    path.join(seededRepo, '.agents', 'reporig.json'),
+    JSON.stringify(validPreset.json, null, 2),
+    'utf8',
+  );
+
+  for (const blankCfg of ['', '   ']) {
+    const emptyCfgApply = runCli([
+      'apply',
+      '--cwd',
+      seededRepo,
+      '--config',
+      blankCfg,
+      '--skip-skills',
+    ]);
+    assert.equal(emptyCfgApply.status, 1);
+    assert.equal(emptyCfgApply.json?.ok, false);
+    assert.match(emptyCfgApply.json?.error ?? '', /--config/i);
+  }
 });
 
 test('apply writes AGENTS.md before syncing skills so an AGENTS.md write error never leaves unrecorded orphaned skills that collision-prefix on retry', (t) => {

@@ -41,6 +41,15 @@ const ESLINT_CONFIG_CANDIDATES = [
   '.eslintignore',
 ];
 
+const PLAYWRIGHT_CONFIG_FILES = [
+  'playwright.config.js',
+  'playwright.config.ts',
+  'playwright.config.mjs',
+  'playwright.config.cjs',
+  'playwright.config.mts',
+  'playwright.config.cts',
+];
+
 const JS_TS_EXTENSIONS = new Set([
   '.js',
   '.mjs',
@@ -457,6 +466,33 @@ function detectSurfaces(signals, jsDeps) {
     hasFrontendUi: hasWebUi || hasMobileUi,
     hasWebSurface: hasWebUi || hasPublicDocsOrE2eWeb,
   };
+}
+
+function detectPlaywright(signals, jsDeps, pkgJson, pyprojectText, commands) {
+  if (PLAYWRIGHT_CONFIG_FILES.some((name) => signals.rootEntries.has(name))) {
+    return true;
+  }
+  if (jsDeps.has('@playwright/test') || jsDeps.has('playwright')) {
+    return true;
+  }
+  const scripts =
+    typeof pkgJson?.scripts === 'object' &&
+    pkgJson.scripts !== null &&
+    !Array.isArray(pkgJson.scripts)
+      ? pkgJson.scripts
+      : {};
+  for (const scriptVal of Object.values(scripts)) {
+    if (typeof scriptVal === 'string' && /playwright/i.test(scriptVal)) {
+      return true;
+    }
+  }
+  if (typeof pyprojectText === 'string' && /playwright/i.test(pyprojectText)) {
+    return true;
+  }
+  if (/playwright/i.test(commands?.testE2e ?? '')) {
+    return true;
+  }
+  return false;
 }
 
 function detectPackageManager(rootEntries, pkgJson, pyprojectText) {
@@ -940,6 +976,13 @@ export async function inspectRepo(cwd) {
   const { hasFrontendUi, hasWebSurface } = detectSurfaces(signals, jsDeps);
   const packageManager = detectPackageManager(signals.rootEntries, pkgJson, pyprojectText);
   const commands = detectCommands(rootDir, signals, packageManager, pkgJson, pyprojectText);
+  const hasPlaywright = detectPlaywright(
+    signals,
+    jsDeps,
+    pkgJson,
+    pyprojectText,
+    commands,
+  );
   const gitRemoteHost = detectGitRemoteHost(rootDir);
   const ciProvider = detectCiProvider(rootDir);
 
@@ -961,6 +1004,7 @@ export async function inspectRepo(cwd) {
     languages,
     hasFrontendUi,
     hasWebSurface,
+    hasPlaywright,
     packageManager,
     commands,
     gitRemoteHost,

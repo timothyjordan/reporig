@@ -793,6 +793,140 @@ test('Fix Round 1 regressions: cyclic in-clone symlinks, leading-dash git URL in
   assert.equal(fs.existsSync(pwnMarker), false);
 });
 
+test('updateInstalledPacks without packSourcesToUpdate updates self-vendored reporig via defaultSelfRepoUrl, falls back offline, and normalizes uppercase commitSha', async (t) => {
+  const packRepo = createGitFixtureRepo(t, 'alpha-pack', {
+    'skills/alpha-skill/SKILL.md': '---\nname: alpha-skill\n---\n# Alpha v1\n',
+  });
+  const selfUpstream = createGitFixtureRepo(t, 'reporig-self-default', {
+    'skills/reporig/SKILL.md': '---\nname: reporig\n---\n# Self v1\n',
+    'skills/reporig/scripts/marker.txt': 'v1\n',
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-self-unfiltered-');
+  const baseConfig = buildConfigFromPreset('lightweight', {
+    skills: {
+      packs: [
+        {
+          source: 'acme/alpha-pack',
+          url: packRepo.url,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+    },
+  });
+
+  const synced = await syncSkillPacks({
+    cwd: targetRepo,
+    config: baseConfig,
+    selfSkillDir: path.join(selfUpstream.repoDir, 'skills', 'reporig'),
+  });
+  assert.equal(synced.vendoredSelf, true);
+
+  const vendoredReporigDir = path.join(targetRepo, '.agents', 'skills', 'reporig');
+  const shaFilePath = path.join(vendoredReporigDir, '.reporig-sha');
+  assert.equal(fs.readFileSync(shaFilePath, 'utf8').trim(), selfUpstream.headSha);
+
+  // Store uppercase commitSha in config to verify lowercase normalization in checkPackUpdates and updateInstalledPacks
+  const configWithUpperSha = {
+    ...baseConfig,
+    skills: {
+      ...baseConfig.skills,
+      packs: [
+        {
+          ...synced.packs[0],
+          commitSha: `  ${synced.packs[0].commitSha.toUpperCase()}  `,
+        },
+      ],
+    },
+  };
+
+  const checkUpper = await checkPackUpdates({
+    cwd: targetRepo,
+    config: configWithUpperSha,
+    selfRepoUrl: selfUpstream.url,
+  });
+  assert.equal(checkUpper.updates[0].hasUpdate, false);
+  assert.equal(checkUpper.updates[1].source, 'timothyjordan/reporig');
+  assert.equal(checkUpper.updates[1].hasUpdate, false);
+
+  // Advance selfUpstream to v2 while keeping packRepo at v1
+  writeFiles(selfUpstream.repoDir, {
+    'skills/reporig/SKILL.md': '---\nname: reporig\n---\n# Self v2\n',
+    'skills/reporig/scripts/marker.txt': 'v2\n',
+  });
+  gitRun(selfUpstream.repoDir, ['add', '-A']);
+  gitRun(selfUpstream.repoDir, ['commit', '-m', 'self v2']);
+  const selfV2Sha = gitRun(selfUpstream.repoDir, ['rev-parse', 'HEAD']);
+
+  // Call updateInstalledPacks WITHOUT packSourcesToUpdate and WITHOUT selfRepoUrl, passing selfSkillDir === vendoredReporigDir (isSameDirectory === true) and defaultSelfRepoUrl override
+  const unfilteredUpdate = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: configWithUpperSha,
+    selfSkillDir: vendoredReporigDir,
+    defaultSelfRepoUrl: selfUpstream.url,
+  });
+  assert.deepEqual(
+    unfilteredUpdate.updatedSources,
+    [],
+    'Expected uppercase pack commitSha matching HEAD not to report false change',
+  );
+  assert.equal(unfilteredUpdate.selfUpdated, true);
+  assert.equal(fs.readFileSync(shaFilePath, 'utf8').trim(), selfV2Sha);
+  assert.match(
+    fs.readFileSync(path.join(vendoredReporigDir, 'SKILL.md'), 'utf8'),
+    /Self v2/,
+  );
+
+  // Running again when already at selfV2Sha is a clean no-op
+  const repeatUpdate = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: {
+      ...baseConfig,
+      skills: { ...baseConfig.skills, packs: unfilteredUpdate.packs },
+    },
+    selfSkillDir: vendoredReporigDir,
+    defaultSelfRepoUrl: selfUpstream.url,
+  });
+  assert.equal(repeatUpdate.selfUpdated, false);
+
+  // When defaultSelfRepoUrl is unreachable offline, fallback handles both same-dir (no-op) and external selfSkillDir cleanly
+  const unreachableUrl = pathToFileURL(
+    path.join(targetRepo, 'offline-missing-self.git'),
+  ).href;
+  const offlineSameDir = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: {
+      ...baseConfig,
+      skills: { ...baseConfig.skills, packs: unfilteredUpdate.packs },
+    },
+    selfSkillDir: vendoredReporigDir,
+    defaultSelfRepoUrl: unreachableUrl,
+  });
+  assert.equal(offlineSameDir.selfUpdated, false);
+
+  const externalFallbackDir = createTempDir(t, 'reporig-external-self-fallback-');
+  writeFiles(externalFallbackDir, {
+    'SKILL.md': '---\nname: reporig\n---\n# Offline Fallback Self\n',
+  });
+  const offlineFallbackUpdate = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: {
+      ...baseConfig,
+      skills: { ...baseConfig.skills, packs: unfilteredUpdate.packs },
+    },
+    selfSkillDir: externalFallbackDir,
+    defaultSelfRepoUrl: unreachableUrl,
+  });
+  assert.equal(offlineFallbackUpdate.selfUpdated, true);
+  assert.match(
+    fs.readFileSync(path.join(vendoredReporigDir, 'SKILL.md'), 'utf8'),
+    /Offline Fallback Self/,
+  );
+});
+
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'skills-manager.mjs'),

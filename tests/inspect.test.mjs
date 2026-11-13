@@ -18,6 +18,7 @@ const EXPECTED_TOP_KEYS = [
   'languages',
   'hasFrontendUi',
   'hasWebSurface',
+  'hasPlaywright',
   'packageManager',
   'commands',
   'gitRemoteHost',
@@ -105,6 +106,7 @@ test('Fixture 1: inspects JS/TS + Vite + Playwright + pnpm + GitHub Actions repo
     assert.ok(result.languages.includes('js-ts'));
     assert.equal(result.hasFrontendUi, true);
     assert.equal(result.hasWebSurface, true);
+    assert.equal(result.hasPlaywright, true);
     assert.equal(result.packageManager, 'pnpm');
     assert.equal(result.gitRemoteHost, 'github');
     assert.equal(result.ciProvider, 'github-actions');
@@ -160,6 +162,7 @@ test('Fixture 2: inspects Python + uv.lock + pyproject.toml backend repo without
     assert.equal(result.packageManager, 'uv');
     assert.equal(result.hasFrontendUi, false);
     assert.equal(result.hasWebSurface, false);
+    assert.equal(result.hasPlaywright, false);
     assert.equal(result.gitRemoteHost, 'none');
     assert.equal(result.ciProvider, 'none');
     assert.deepEqual(Object.keys(result.commands), EXPECTED_COMMAND_KEYS);
@@ -397,8 +400,64 @@ test('classifies git remotes (HTTPS and SSH), CI providers, and Go/Cargo/npm/Mak
         assert.equal(res.commands.dev, 'npm start');
         assert.equal(res.commands.typecheck, 'npm run check-types');
         assert.equal(res.commands.testE2e, 'npm run e2e');
+        assert.equal(res.hasPlaywright, true);
+      } else {
+        assert.equal(res.hasPlaywright, false, `${tc.name} hasPlaywright`);
       }
     }
+  });
+});
+
+test('detects hasPlaywright across config files, package.json deps, raw scripts, and pyproject.toml', async () => {
+  await withTempDir('reporig-inspect-playwright-', async (baseDir) => {
+    const configOnlyDir = path.join(baseDir, 'config-only');
+    writeFiles(configOnlyDir, {
+      'playwright.config.mts': 'export default {};\n',
+    });
+    assert.equal((await inspectRepo(configOnlyDir)).hasPlaywright, true);
+
+    const depOnlyDir = path.join(baseDir, 'dep-only');
+    writeFiles(depOnlyDir, {
+      'package.json': JSON.stringify({
+        name: 'dep-only-app',
+        devDependencies: { '@playwright/test': '^1.50.0' },
+      }),
+    });
+    assert.equal((await inspectRepo(depOnlyDir)).hasPlaywright, true);
+
+    const scriptOnlyDir = path.join(baseDir, 'script-only');
+    writeFiles(scriptOnlyDir, {
+      'package.json': JSON.stringify({
+        name: 'script-only-app',
+        scripts: { 'test:e2e': 'playwright test' },
+      }),
+      'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
+    });
+    const scriptOnlyInspect = await inspectRepo(scriptOnlyDir);
+    assert.equal(scriptOnlyInspect.commands.testE2e, 'pnpm test:e2e');
+    assert.equal(scriptOnlyInspect.hasPlaywright, true);
+
+    const pyPlaywrightDir = path.join(baseDir, 'py-playwright');
+    writeFiles(pyPlaywrightDir, {
+      'pyproject.toml': [
+        '[project]',
+        'name = "py-e2e"',
+        'dependencies = ["pytest-playwright>=0.6.0"]',
+      ].join('\n'),
+    });
+    assert.equal((await inspectRepo(pyPlaywrightDir)).hasPlaywright, true);
+
+    const reactNoPwDir = path.join(baseDir, 'react-no-pw');
+    writeFiles(reactNoPwDir, {
+      'package.json': JSON.stringify({
+        name: 'react-no-pw',
+        dependencies: { react: '^19.0.0' },
+      }),
+      'vite.config.ts': 'export default {};\n',
+    });
+    const reactNoPwInspect = await inspectRepo(reactNoPwDir);
+    assert.equal(reactNoPwInspect.hasFrontendUi, true);
+    assert.equal(reactNoPwInspect.hasPlaywright, false);
   });
 });
 
