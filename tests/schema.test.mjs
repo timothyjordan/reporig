@@ -98,7 +98,7 @@ test('workspace manifests obey zero-dependency, plugin schema, and prose punctua
   assert.equal(pkg.private, undefined);
   assert.equal(pkg.license, 'Apache-2.0');
   assert.deepEqual(pkg.publishConfig, { access: 'public' });
-  assert.deepEqual(pkg.bin, { reporig: './skills/reporig/scripts/cli.mjs' });
+  assert.deepEqual(pkg.bin, { reporig: 'skills/reporig/scripts/cli.mjs' });
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
   assert.equal(REPORIG_VERSION, pkg.version);
   assert.equal(pkg.dependencies, undefined);

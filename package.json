@@ -17,7 +17,7 @@
   },
   "type": "module",
   "bin": {
-    "reporig": "./skills/reporig/scripts/cli.mjs"
+    "reporig": "skills/reporig/scripts/cli.mjs"
   },
   "files": [
     "skills",

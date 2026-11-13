@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -58,8 +59,30 @@ test('npm pack --dry-run includes exact public files and excludes repo-internal 
 });
 
 test('bin.reporig points to an executable Node ESM entrypoint documented in README.md', () => {
-  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  const pkgRaw = fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8');
+  const pkg = JSON.parse(pkgRaw);
   assert.ok(pkg.bin && typeof pkg.bin.reporig === 'string', 'Expected package.json bin.reporig');
+  assert.equal(
+    pkg.bin.reporig.startsWith('./'),
+    false,
+    'bin.reporig must omit leading ./ so npm publish does not emit normalization warnings',
+  );
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-pkg-fix-'));
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'package.json'), pkgRaw, 'utf8');
+    const stubBin = path.join(tmpDir, pkg.bin.reporig);
+    fs.mkdirSync(path.dirname(stubBin), { recursive: true });
+    fs.writeFileSync(stubBin, '#!/usr/bin/env node\n', { mode: 0o755 });
+    execFileSync('npm', ['pkg', 'fix'], { cwd: tmpDir, encoding: 'utf8', timeout: 15000 });
+    assert.equal(
+      fs.readFileSync(path.join(tmpDir, 'package.json'), 'utf8'),
+      pkgRaw,
+      'Expected npm pkg fix to make zero modifications to package.json',
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 
   const normalizedBinRel = pkg.bin.reporig.replace(/^\.\//, '');
   assert.ok(
