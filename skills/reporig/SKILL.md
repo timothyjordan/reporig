@@ -14,6 +14,7 @@ Rig a repository with portable, zero-trust agent rules, curated vendored skills,
 3. **Deterministic rendering only:** Never hand-edit content inside `<!-- reporig:start -->` and `<!-- reporig:end -->`, never invent bespoke `.harness/` manifests or custom hook scripts, and never hand-write stub skills in `.agents/skills/` for upstream packs. Always write configuration drafts to a temporary scratch `<draft-json>` file outside `<repo>/.agents/reporig.json` (never edit `<repo>/.agents/reporig.json` directly prior to `cli.mjs apply`), and pass `--config <draft-json>` to `validate`, `apply --dry-run`, and `apply` so `node <skill-dir>/scripts/cli.mjs apply` generates `AGENTS.md`, `CLAUDE.md`, `.agents/references/*`, `.gitignore` hygiene, `.agents/skills/*`, and normalized `.agents/reporig.json`.
 4. **Preserve human repo notes:** Content outside `<!-- reporig:start -->` and `<!-- reporig:end -->` belongs to maintainers. Never delete or overwrite existing custom sections in `AGENTS.md` or `CLAUDE.md`.
 5. **Zero secrets in tracked files:** Never write API keys, tokens, or `.env` values into `.agents/reporig.json`, `AGENTS.md`, or `.agents/references/`.
+6. **Neutral presets, explicit runtime recommendations:** Present `SDLC_PRESETS`, `CURATED_SPINES`, and `CURATED_SKILLS` strictly from their neutral definitions in `<skill-dir>/scripts/catalog.mjs`. Never bake personal prose rules or unconfigured tools into preset descriptions; propose user-specific overrides only when backed by existing repository files, global rules already loaded in session context, or an opt-in local file scan.
 
 ## Step 0: Inspect Repository and Route Mode
 
@@ -40,7 +41,9 @@ If `cli.mjs apply` fails solely because `github.com` is unreachable in an offlin
 
 ## Setup Mode (`mode === "setup"`)
 
-Share a concise summary of detected signals from `inspect` (`projectName`, `languages`, `packageManager`, `commands`, `gitRemoteHost`, `ciProvider`, and whether `AGENTS.md` already exists), then walk through the 3-stage funnel.
+Share a concise summary of detected signals from `inspect` (`projectName`, `languages`, `packageManager`, `commands`, `gitRemoteHost`, `ciProvider`, and whether `AGENTS.md` already exists).
+
+Before Stage 1 in interactive runs, offer an **Optional Local Scan**: ask whether the user wants `/reporig` to scan local agent configuration and rule files (`~/.claude/`, `~/.gemini/`, `~/.agents/`, `~/.codex/`, `~/.cursor/`, and local repository docs) to recommend active harnesses, custom `<owner>/<repo>` skill packs, SDLC providers, or workflow overrides. Only read files outside `<repo>` when the user opts in; if they decline (or in headless runs without explicit permission), stay strictly inside `<repo>` and rely only on repository files and any global instructions already loaded in session context. Then walk through the 3-stage funnel.
 
 ### Stage 1: Curated Skill Packs and Multi-Spine Precedence
 
@@ -58,15 +61,14 @@ Present two skill buckets using smart defaults from `inspect`:
   4. `codeReview`: Code Review and Pre-Ship Audit
   When 0 or 1 spine is selected, set `skills.spinePrecedence` to `null`.
 - **Bucket B: Verification and Craft Skills (multi-select, plus custom `<owner>/<repo>` write-ins):**
-  1. `timothyjordan/testbotpro` (`kind: "verification"`, default ON when `languages` includes `js-ts`): Spec-only black-box adversarial, property, and E2E test oracle.
-  2. `pbakaus/impeccable` (`kind: "craft"`, default ON when `hasFrontendUi` is `true`): UI/UX layout, typography, accessibility, and design polish.
-  3. `timothyjordan/a14y` (`kind: "craft"`, default ON when `hasWebSurface` is `true`): Web agent-readability (`llms.txt`, semantic HTML, markdown mirrors).
-  4. Custom GitHub `<owner>/<repo>` or git URL write-in (`kind: "custom"`).
+  1. `pbakaus/impeccable` (`kind: "craft"`, default ON when `hasFrontendUi` is `true`): UI/UX layout, typography, accessibility, and design polish.
+  2. `timothyjordan/a14y` (`kind: "craft"`, default ON when `hasWebSurface` is `true`): Web agent-readability (`llms.txt`, semantic HTML, markdown mirrors).
+  3. Custom GitHub `<owner>/<repo>` or git URL write-in (`kind: "verification"`, `"craft"`, or `"custom"`).
 
 ### Stage 2: SDLC Profile Preset and Mandatory PR Gate
 
 1. Ask the user to select one of the 4 presets:
-  1. `adversarial-zero-trust`: Written spec + plan before non-trivial code, black-box spec test oracle, full 3-tier autonomy boundaries, `all-work` issue lifecycle, plain English with no em dashes.
+  1. `adversarial-zero-trust`: Written spec + plan before non-trivial code, black-box spec test oracle, full 3-tier autonomy boundaries, `all-work` issue lifecycle.
   2. `spec-driven`: Written spec + plan before non-trivial code, unit + integration tests for spec acceptance criteria, full 3-tier autonomy boundaries, `features-and-bugs` issue tracking.
   3. `test-driven`: Failing test first, strict Red-Green-Refactor loop, small green commits, full 3-tier autonomy boundaries, `existing-only` ticket updates.
   4. `lightweight`: Direct implementation with brief plans on multi-component changes, project checks + core tests before commit, essential safety boundaries, `none` mandatory tickets.
@@ -75,7 +77,7 @@ Present two skill buckets using smart defaults from `inspect`:
   2. `local-test-before-pr`: Push branch, provide step-by-step local test instructions (starting dev server when applicable), wait for explicit human sign-off on that local test run before opening a PR, and wait for explicit approval before merge.
   3. `direct-or-fast`: Commit on branch and ask before pushing or merging without mandatory PR ceremony.
   4. `custom`: User write-in policy stored in `sdlc.prGateCustom`.
-3. Offer one-step acceptance of remaining preset defaults or targeted overrides (`commitCadence`, `pushCadence`, `e2eTool` such as `"playwright"`, `autonomy.askFirst`, `autonomy.never`, `autonomy.protectedPaths`, `writingStyle.noEmDashes`).
+3. Offer one-step acceptance of remaining preset defaults or targeted overrides (`commitCadence`, `pushCadence`, `e2eTool` such as `"playwright"`, `autonomy.askFirst`, `autonomy.never`, `autonomy.protectedPaths`, `writingStyle.plainEnglish`).
 
 ### Stage 3: Coding Harnesses and SDLC Providers
 
@@ -165,7 +167,7 @@ Start from `node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo
       "testE2e": "pnpm test:e2e"
     }
   },
-  "harnesses": ["claude-code", "antigravity"],
+  "harnesses": ["claude-code"],
   "customHarnesses": [],
   "sdlc": {
     "preset": "adversarial-zero-trust",
@@ -174,7 +176,7 @@ Start from `node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo
     "e2eTool": "playwright",
     "commitCadence": "per-task",
     "pushCadence": "when-all-tasks-complete",
-    "prGate": "local-test-before-pr",
+    "prGate": "pr-with-test-plan",
     "prGateCustom": null,
     "mergeGate": "explicit-user-approval",
     "issueCadence": "all-work",
@@ -183,18 +185,17 @@ Start from `node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo
       "never": ["secrets-and-env-files", "hand-edit-lockfiles-or-generated", "weaken-spec-tests-without-triage", "commit-or-force-push-main"],
       "protectedPaths": ["src/generated/**"]
     },
-    "writingStyle": { "plainEnglish": true, "noEmDashes": true }
+    "writingStyle": { "plainEnglish": true, "noEmDashes": false }
   },
   "providers": {
     "source": { "id": "github", "customName": null, "notes": null },
-    "issues": { "id": "linear", "projectHint": "Orbital", "customName": null, "notes": null },
+    "issues": { "id": "github-issues", "projectHint": null, "customName": null, "notes": null },
     "ci": { "id": "github-actions", "customName": null, "notes": null },
     "specs": { "id": "in-repo", "specsDir": "docs/superpowers/specs", "plansDir": "docs/superpowers/plans", "customName": null, "notes": null }
   },
   "skills": {
     "packs": [
-      { "source": "obra/superpowers", "url": "https://github.com/obra/superpowers.git", "kind": "spine", "installedDirs": [], "commitSha": null, "installedAt": null },
-      { "source": "timothyjordan/testbotpro", "url": "https://github.com/timothyjordan/testbotpro.git", "kind": "verification", "installedDirs": [], "commitSha": null, "installedAt": null }
+      { "source": "obra/superpowers", "url": "https://github.com/obra/superpowers.git", "kind": "spine", "installedDirs": [], "commitSha": null, "installedAt": null }
     ],
     "spinePrecedence": null
   }
@@ -223,6 +224,7 @@ When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecede
 | "Linear MCP URL in `.mcp.json` is enough for Antigravity." | Remote Antigravity sessions often lack interactive MCP OAuth. `cli.mjs apply` generates `.agents/references/linear-antigravity-shim.md` and `linear-cli.mjs` automatically when `linear` + `antigravity` are configured. |
 | "I can edit `<repo>/.agents/reporig.json` directly before running `cli.mjs apply`." | Overwriting `.agents/reporig.json` in place erases `previousPacks` before `apply` can prune deselected `installedDirs` and mutates repo state before `--dry-run`. Always write `<draft-json>` to a scratch file outside `<repo>/.agents/reporig.json`. |
 | "I can skip `--dry-run` or skip `check-updates` when the user says no workflow edits." | `--dry-run` catches unfenced `AGENTS.md` overlaps, budget warnings, and ESLint ignore issues before mutation; `check-updates` is mandatory on every Update Mode run. |
+| "I will rewrite preset descriptions around one user's global rules or scan `$HOME` silently." | Presets stay neutral across developers; ask for explicit opt-in before reading local files outside `<repo>`, and present personal matches as recommendations rather than baked-in defaults. |
 
 ## Red Flags: Stop and Run `cli.mjs`
 

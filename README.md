@@ -55,11 +55,11 @@ Run `/reporig` inside any greenfield or existing repository. Step 0 runs `cli.mj
 
 ### Setup Mode (when `.agents/reporig.json` is absent)
 
-`/reporig` inspects languages, scripts, package manager, git remote host, CI workflows, and existing `AGENTS.md` files, then walks through a 3-stage funnel:
+`/reporig` inspects languages, scripts, package manager, git remote host, CI workflows, and existing `AGENTS.md` files, offers an optional scan of your local harness files (`~/.claude/`, `~/.gemini/`, `~/.agents/`, `~/.codex/`, `~/.cursor/`) to tailor recommendations, and then walks through a 3-stage funnel:
 
 1. **Stage 1: Curated Skill Packs and Spines**
   1. **Lifecycle spines** (`0`, `1`, or multiple, plus custom `<owner>/<repo>` write-ins): `obra/superpowers` (recommended default), `mattpocock/skills`, `addyosmani/agent-skills`. Selecting 2 or more spines prompts 4-stage ownership (`discoverySpec`, `taskBreakdown`, `implementation`, `codeReview`) and vendors only winning stage skills plus non-overlapping utilities so competing `SKILL.md` triggers never collide.
-  2. **Verification and craft packs** (auto-suggested from repo signals, plus custom write-ins): `timothyjordan/testbotpro` (spec-only black-box test oracle for JS/TS), `pbakaus/impeccable` (UI/UX craft floor when frontend signals exist), and `timothyjordan/a14y` (agent-readability checks when web surfaces exist).
+  2. **Verification and craft packs** (auto-suggested from repo signals, plus custom `<owner>/<repo>` write-ins): `pbakaus/impeccable` (UI/UX craft floor when frontend signals exist), `timothyjordan/a14y` (agent-readability checks when web surfaces exist), and any custom verification or craft repository.
 2. **Stage 2: Agentic SDLC Preset and Mandatory Gates**
   1. Pick one of 4 presets: `adversarial-zero-trust`, `spec-driven`, `test-driven`, or `lightweight`.
   2. Explicitly confirm the **PR and Human Verification Gate** (`pr-with-test-plan`, `local-test-before-pr`, `direct-or-fast`, or `custom`), then accept or override individual cadence, E2E, autonomy, or plain-English writing rules.
@@ -101,7 +101,7 @@ reporig/
 ├── CLAUDE.md                          # @AGENTS.md bridge
 ├── .agents/
 │   ├── reporig.json                   # Dogfooded canonical manifest
-│   └── references/                    # Generated Linear + TestBotPro runbooks
+│   └── references/                    # Generated Linear fallback runbooks
 ├── skills/reporig/
 │   ├── SKILL.md                       # Unified /reporig operational playbook
 │   └── scripts/                       # Deterministic CLI, catalog, schema, renderer, skill manager
@@ -116,7 +116,7 @@ reporig/
 ├── CLAUDE.md                          # Written when claude-code is enabled (@AGENTS.md)
 └── .agents/
     ├── reporig.json                   # Committed workflow & skill pack manifest (never stores secrets)
-    ├── references/                    # Created on demand (spine-precedence, testbotpro, playwright, linear)
+    ├── references/                    # Created on demand (spine-precedence, playwright, linear)
     └── skills/
         ├── reporig/                   # Self-vendored /reporig skill + scripts
         └── <skill-name>/              # Flattened upstream skill directories

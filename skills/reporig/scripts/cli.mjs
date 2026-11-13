@@ -12,6 +12,7 @@ import {
 import { inspectRepo } from './inspect.mjs';
 import { applyAgentsMd, applyClaudeMd } from './render-agents-md.mjs';
 import {
+  LEGACY_MANAGED_REFERENCE_FILES,
   MANAGED_REFERENCE_FILES,
   renderReferenceFiles,
   syncReferences,
@@ -230,6 +231,23 @@ async function handleInspect(restArgs) {
   writeJson(result, 0);
 }
 
+function inferRepoHarnesses(cwd) {
+  const detected = [];
+  if (isFile(path.join(cwd, 'CLAUDE.md')) || isDirectory(path.join(cwd, '.claude'))) {
+    detected.push('claude-code');
+  }
+  if (isDirectory(path.join(cwd, '.cursor')) || isFile(path.join(cwd, '.cursorrules'))) {
+    detected.push('cursor');
+  }
+  if (isFile(path.join(cwd, '.github', 'copilot-instructions.md'))) {
+    detected.push('github-copilot');
+  }
+  if (isDirectory(path.join(cwd, '.codex'))) {
+    detected.push('codex');
+  }
+  return detected.length > 0 ? detected : ['claude-code'];
+}
+
 async function handlePreset(restArgs) {
   const values = parseSubcommandFlags(restArgs, {
     id: { type: 'string' },
@@ -254,17 +272,6 @@ async function handlePreset(restArgs) {
       installedAt: null,
     },
   ];
-
-  if (inspection.languages.includes('js-ts')) {
-    packs.push({
-      source: 'timothyjordan/testbotpro',
-      url: CURATED_SKILLS['timothyjordan/testbotpro'].url,
-      kind: CURATED_SKILLS['timothyjordan/testbotpro'].kind,
-      installedDirs: [],
-      commitSha: null,
-      installedAt: null,
-    });
-  }
 
   if (inspection.hasFrontendUi) {
     packs.push({
@@ -313,6 +320,7 @@ async function handlePreset(restArgs) {
       packageManager: inspection.packageManager,
       commands: inspection.commands,
     },
+    harnesses: inferRepoHarnesses(cwd),
     sdlc: sdlcOverrides,
     providers: {
       source: {
@@ -409,7 +417,10 @@ function capturePreApplySnapshot(
   const managedReferences = new Map();
 
   if (hadReferencesDir) {
-    for (const managedName of MANAGED_REFERENCE_FILES) {
+    for (const managedName of [
+      ...MANAGED_REFERENCE_FILES,
+      ...LEGACY_MANAGED_REFERENCE_FILES,
+    ]) {
       managedReferences.set(
         managedName,
         readTextIfExists(path.join(refsDir, managedName)),

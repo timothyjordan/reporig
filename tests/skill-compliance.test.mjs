@@ -11,7 +11,7 @@ import {
   PR_GATES,
   SPINE_STAGES,
 } from '../skills/reporig/scripts/catalog.mjs';
-import { parseConfigFile } from '../skills/reporig/scripts/schema.mjs';
+import { parseConfigFile, validateConfig } from '../skills/reporig/scripts/schema.mjs';
 import {
   FENCE_START,
   FENCE_END,
@@ -296,7 +296,6 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
     README_MD_PATH,
     path.join(REPO_ROOT, '.agents', 'references', 'linear-antigravity-shim.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
-    path.join(REPO_ROOT, '.agents', 'references', 'testbotpro-workflow.md'),
   ]) {
     assert.equal(
       fs.existsSync(requiredPath),
@@ -342,7 +341,7 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   assert.equal(cfg.providers.specs.plansDir, 'docs/superpowers/plans');
   assert.deepEqual(
     cfg.skills.packs.map((p) => p.source),
-    ['obra/superpowers', 'timothyjordan/testbotpro'],
+    ['obra/superpowers'],
   );
 
   const agentsMd = fs.readFileSync(AGENTS_MD_PATH, 'utf8');
@@ -414,6 +413,88 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   }
 });
 
+test('skills/reporig/SKILL.md and README.md stay neutral, omit testbotpro and em-dash setup callouts, and gate local file scanning on opt-in', () => {
+  const skillMd = fs.readFileSync(SKILL_MD_PATH, 'utf8');
+  const readme = fs.readFileSync(README_MD_PATH, 'utf8');
+
+  assert.equal(
+    /testbotpro/i.test(skillMd),
+    false,
+    'Expected skills/reporig/SKILL.md not to hardcode testbotpro',
+  );
+  assert.equal(
+    /testbotpro/i.test(readme),
+    false,
+    'Expected README.md not to hardcode testbotpro',
+  );
+  assert.equal(
+    /no em dashes/i.test(skillMd),
+    false,
+    'Expected skills/reporig/SKILL.md not to include "no em dashes" setup callouts',
+  );
+  assert.equal(
+    skillMd.includes('writingStyle.noEmDashes'),
+    false,
+    'Expected skills/reporig/SKILL.md not to call out writingStyle.noEmDashes during setup',
+  );
+  assert.equal(
+    /no em dashes/i.test(readme),
+    false,
+    'Expected README.md not to include "no em dashes" setup callouts',
+  );
+
+  // Core Rules must enforce neutral preset presentation from catalog.mjs
+  const coreRulesSection =
+    skillMd.match(/## Core Rules[\s\S]*?(?=\n## |\s*$)/)?.[0] ?? '';
+  assert.match(
+    coreRulesSection,
+    /catalog\.mjs/,
+    'Expected Core Rules to anchor preset descriptions to neutral catalog.mjs definitions',
+  );
+
+  // Setup Mode must include an opt-in local scan offer and forbid reading outside <repo> without consent
+  const setupModeSection =
+    skillMd.match(/## Setup Mode[\s\S]*?(?=\n## |\s*$)/)?.[0] ?? '';
+  for (const localPathHint of [
+    '~/.claude',
+    '~/.gemini',
+    '~/.agents',
+    '~/.codex',
+    '~/.cursor',
+  ]) {
+    assert.ok(
+      setupModeSection.includes(localPathHint),
+      `Expected Setup Mode opt-in local scan to mention ${localPathHint}`,
+    );
+  }
+  assert.match(
+    setupModeSection,
+    /outside\s+`<repo>`/i,
+    'Expected Setup Mode to state the outside <repo> consent boundary explicitly',
+  );
+
+  // Reference JSON example in SKILL.md must validate and use neutral defaults
+  const refJsonMatch = skillMd.match(
+    /## `\.agents\/reporig\.json` Reference Example[\s\S]*?```json\n([\s\S]*?)\n```/,
+  );
+  assert.ok(refJsonMatch, 'Expected .agents/reporig.json Reference Example JSON block');
+  const parsedExample = JSON.parse(refJsonMatch[1]);
+  const validatedExample = validateConfig(parsedExample);
+  assert.equal(
+    validatedExample.valid,
+    true,
+    `Expected SKILL.md reference JSON to validate: ${validatedExample.errors.join('; ')}`,
+  );
+  assert.deepEqual(validatedExample.value.harnesses, ['claude-code']);
+  assert.equal(validatedExample.value.sdlc.prGate, 'pr-with-test-plan');
+  assert.equal(validatedExample.value.sdlc.writingStyle.noEmDashes, false);
+  assert.equal(validatedExample.value.providers.issues.id, 'github-issues');
+  assert.deepEqual(
+    validatedExample.value.skills.packs.map((p) => p.source),
+    ['obra/superpowers'],
+  );
+});
+
 test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero secret tokens across skill, docs, dogfooded files, and test suite', () => {
   const linearKeyPrefix = `lin_${'api_'}`;
   const ghTokenPrefix = `gh${'p_'}`;
@@ -430,7 +511,6 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
     REPORIG_JSON_PATH,
     path.join(REPO_ROOT, '.agents', 'references', 'linear-antigravity-shim.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
-    path.join(REPO_ROOT, '.agents', 'references', 'testbotpro-workflow.md'),
     SELF_TEST_PATH,
   ];
 

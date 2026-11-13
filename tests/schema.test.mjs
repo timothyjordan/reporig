@@ -65,7 +65,6 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
   }
 
   assert.deepEqual(Object.keys(CURATED_SKILLS), [
-    'timothyjordan/testbotpro',
     'pbakaus/impeccable',
     'timothyjordan/a14y',
   ]);
@@ -82,6 +81,13 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     'test-driven',
     'lightweight',
   ]);
+  for (const [presetId, preset] of Object.entries(SDLC_PRESETS)) {
+    assert.deepEqual(
+      preset.writingStyle,
+      { plainEnglish: true, noEmDashes: false },
+      `Expected ${presetId} writingStyle to default noEmDashes to false`,
+    );
+  }
 
   for (const slot of ['source', 'issues', 'ci', 'specs']) {
     assert.ok(Array.isArray(PROVIDER_SLOTS[slot]), `Missing PROVIDER_SLOTS.${slot}`);
@@ -146,14 +152,14 @@ test('workspace manifests obey zero-dependency, plugin schema, and prose punctua
   }
 });
 
-test('buildConfigFromPreset populates all 6 SDLC dimensions for each preset', () => {
+test('buildConfigFromPreset populates all 6 SDLC dimensions and neutral defaults for each preset', () => {
   for (const presetId of Object.keys(SDLC_PRESETS)) {
     const cfg = buildConfigFromPreset(presetId, {
       project: { name: 'demo', description: 'Demo app', packageManager: 'pnpm', commands: {} },
-      harnesses: ['claude-code'],
     });
     const res = validateConfig(cfg);
     assert.equal(res.valid, true, `Expected ${presetId} to validate: ${res.errors.join(', ')}`);
+    assert.deepEqual(res.value.harnesses, ['claude-code']);
     assert.equal(res.value.sdlc.preset, presetId);
     assert.ok(res.value.sdlc.intentPlanning.length > 0);
     assert.ok(res.value.sdlc.verificationOracle.length > 0);
@@ -161,7 +167,10 @@ test('buildConfigFromPreset populates all 6 SDLC dimensions for each preset', ()
     assert.ok(Array.isArray(res.value.sdlc.autonomy.never));
     assert.ok(res.value.sdlc.prGate.length > 0);
     assert.ok(res.value.sdlc.issueCadence.length > 0);
-    assert.equal(typeof res.value.sdlc.writingStyle.plainEnglish, 'boolean');
+    assert.deepEqual(res.value.sdlc.writingStyle, {
+      plainEnglish: true,
+      noEmDashes: false,
+    });
   }
 });
 
@@ -323,10 +332,10 @@ test('validateConfig accepts Spec Section 8 canonical payload and superpowers de
           installedAt: '2026-11-12T12:00:00.000Z',
         },
         {
-          source: 'timothyjordan/testbotpro',
-          url: 'https://github.com/timothyjordan/testbotpro.git',
+          source: 'acme/spec-oracle',
+          url: 'https://github.com/acme/spec-oracle.git',
           kind: 'verification',
-          installedDirs: ['testbotpro'],
+          installedDirs: ['spec-oracle'],
           commitSha: 'def5678',
           installedAt: '2026-11-12T12:00:00.000Z',
         },

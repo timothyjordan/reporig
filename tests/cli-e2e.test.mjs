@@ -137,8 +137,8 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
       '---\nname: test-driven-development\n---\n# TDD v1\n',
   });
 
-  const testbotproRepo = createGitFixtureRepo(t, 'testbotpro', {
-    'SKILL.md': '---\nname: testbotpro\n---\n# TestBotPro v1\n',
+  const oracleRepo = createGitFixtureRepo(t, 'spec-oracle', {
+    'SKILL.md': '---\nname: spec-oracle\n---\n# Spec Oracle v1\n',
     'scripts/oracle.mjs': 'export const oracleVersion = 1;\n',
   });
 
@@ -190,8 +190,10 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
   assert.equal(draft.project.name, 'vite-ts-portal');
   assert.equal(draft.project.packageManager, 'pnpm');
   assert.deepEqual(draft.project.commands, inspectSetup.json.commands);
+  assert.deepEqual(draft.harnesses, ['claude-code']);
   assert.equal(draft.sdlc.preset, 'adversarial-zero-trust');
   assert.equal(draft.sdlc.e2eTool, 'playwright');
+  assert.equal(draft.sdlc.writingStyle.noEmDashes, false);
   assert.equal(draft.providers.source.id, 'github');
   assert.equal(draft.providers.ci.id, 'github-actions');
   assert.equal(draft.providers.specs.id, 'in-repo');
@@ -201,7 +203,6 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
     draft.skills.packs.map((p) => p.source),
     [
       'obra/superpowers',
-      'timothyjordan/testbotpro',
       'pbakaus/impeccable',
       'timothyjordan/a14y',
     ],
@@ -225,8 +226,8 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
       installedAt: null,
     },
     {
-      source: 'timothyjordan/testbotpro',
-      url: testbotproRepo.url,
+      source: 'acme/spec-oracle',
+      url: oracleRepo.url,
       kind: 'verification',
       installedDirs: [],
       commitSha: null,
@@ -292,7 +293,8 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
   assert.match(agentsMdContent, /<!-- reporig:start -->/);
   assert.match(agentsMdContent, /<!-- reporig:end -->/);
   assert.match(agentsMdContent, /linear-antigravity-shim\.md/);
-  assert.match(agentsMdContent, /testbotpro-workflow\.md/);
+  assert.match(agentsMdContent, /`acme\/spec-oracle`/);
+  assert.doesNotMatch(agentsMdContent, /testbotpro-workflow\.md/);
   assert.match(agentsMdContent, /playwright-e2e\.md/);
 
   assert.equal(
@@ -306,7 +308,7 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
     true,
   );
   assert.equal(fs.existsSync(path.join(refsDir, 'linear-cli.mjs')), true);
-  assert.equal(fs.existsSync(path.join(refsDir, 'testbotpro-workflow.md')), true);
+  assert.equal(fs.existsSync(path.join(refsDir, 'testbotpro-workflow.md')), false);
   assert.equal(fs.existsSync(path.join(refsDir, 'playwright-e2e.md')), true);
   assert.equal(fs.existsSync(path.join(refsDir, 'spine-precedence.md')), false);
 
@@ -330,7 +332,7 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
     true,
   );
   assert.equal(
-    fs.existsSync(path.join(skillsDir, 'testbotpro', 'SKILL.md')),
+    fs.existsSync(path.join(skillsDir, 'spec-oracle', 'SKILL.md')),
     true,
   );
   assert.equal(
@@ -352,7 +354,7 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
   const persistedConfigPath = path.join(targetRepo, '.agents', 'reporig.json');
   const persistedConfig = JSON.parse(fs.readFileSync(persistedConfigPath, 'utf8'));
   assert.equal(persistedConfig.skills.packs[0].commitSha, spineRepo.headSha);
-  assert.equal(persistedConfig.skills.packs[1].commitSha, testbotproRepo.headSha);
+  assert.equal(persistedConfig.skills.packs[1].commitSha, oracleRepo.headSha);
   assert.equal(persistedConfig.skills.packs[2].commitSha, craftRepo.headSha);
   assert.deepEqual(persistedConfig.skills.packs[2].installedDirs, [
     'legacy-polish',
@@ -374,7 +376,7 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
   assert.equal(inspectUpdateJson.existingFiles.claudeMd, true);
   assert.equal(inspectUpdateJson.existingFiles.reporigJson, true);
   assert.ok(inspectUpdateJson.installedSkills.includes('brainstorming'));
-  assert.ok(inspectUpdateJson.installedSkills.includes('testbotpro'));
+  assert.ok(inspectUpdateJson.installedSkills.includes('spec-oracle'));
   assert.ok(inspectUpdateJson.installedSkills.includes('polish-ui'));
 
   // 5. Before upstream commit, check-updates with --self-url none reports hasUpdate: false
@@ -605,6 +607,16 @@ test('preset smart defaults adapt to non-JS backend repos and Playwright script 
   const pwTddPreset = runCli(['preset', '--id', 'test-driven', '--cwd', pwRepo]);
   assert.equal(pwTddPreset.status, 0);
   assert.equal(pwTddPreset.json.sdlc.e2eTool, 'playwright');
+
+  // Verify repo-local harness markers (.cursor and .github/copilot-instructions.md) infer matching harnesses
+  const markerRepo = createTempDir(t, 'reporig-e2e-harness-markers-');
+  writeFiles(markerRepo, {
+    '.cursor/rules/general.mdc': '# Cursor Rule\n',
+    '.github/copilot-instructions.md': '# Copilot Rule\n',
+  });
+  const markerPreset = runCli(['preset', '--id', 'lightweight', '--cwd', markerRepo]);
+  assert.equal(markerPreset.status, 0);
+  assert.deepEqual(markerPreset.json.harnesses, ['cursor', 'github-copilot']);
 });
 
 test('vendored .agents/skills/reporig/scripts/cli.mjs update-skills without --packs updates self-vendored reporig skill and .reporig-sha', (t) => {

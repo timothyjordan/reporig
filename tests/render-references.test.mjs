@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 
 import {
   CURATED_SPINES,
-  CURATED_SKILLS,
 } from '../skills/reporig/scripts/catalog.mjs';
 import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
 import { renderManagedBlock } from '../skills/reporig/scripts/render-agents-md.mjs';
@@ -53,7 +52,7 @@ function assertCleanReferenceText(text, label) {
   );
 }
 
-function buildAllFiveActiveConfig() {
+function buildAllActiveConfig() {
   return buildConfigFromPreset('adversarial-zero-trust', {
     project: {
       name: 'orbital-console',
@@ -101,10 +100,10 @@ function buildAllFiveActiveConfig() {
           installedAt: '2026-11-12T12:00:00.000Z',
         },
         {
-          source: 'timothyjordan/testbotpro',
-          url: CURATED_SKILLS['timothyjordan/testbotpro'].url,
+          source: 'acme/spec-oracle',
+          url: 'https://github.com/acme/spec-oracle.git',
           kind: 'verification',
-          installedDirs: ['testbotpro'],
+          installedDirs: ['spec-oracle'],
           commitSha: '3333333',
           installedAt: '2026-11-12T12:00:00.000Z',
         },
@@ -122,20 +121,19 @@ function buildAllFiveActiveConfig() {
 test('exports exact MANAGED_REFERENCE_FILES constant', () => {
   assert.deepEqual(MANAGED_REFERENCE_FILES, [
     'spine-precedence.md',
-    'testbotpro-workflow.md',
     'playwright-e2e.md',
     'linear-antigravity-shim.md',
     'linear-cli.mjs',
   ]);
 });
 
-test('writes all 5 reference files for full config with clean prose, zero key leaks, and exact spec guidance', (t) => {
+test('writes all 4 reference files for full config with clean prose, zero key leaks, and exact spec guidance', (t) => {
   const repoDir = createTempRepo('reporig-refs-all-');
   t.after(() => {
     fs.rmSync(repoDir, { recursive: true, force: true });
   });
 
-  const config = buildAllFiveActiveConfig();
+  const config = buildAllActiveConfig();
   const result = syncReferences(repoDir, config);
 
   assert.deepEqual(result.removed, []);
@@ -180,17 +178,10 @@ test('writes all 5 reference files for full config with clean prose, zero key le
   assert.match(shimMd, /linear projects/);
   assert.match(shimMd, /Orbital Console/);
 
-  // Verify testbotpro-workflow.md instructions per Spec Section 7.3
-  const tbpMd = fs.readFileSync(
-    path.join(refsDir, 'testbotpro-workflow.md'),
-    'utf8',
+  assert.equal(
+    fs.existsSync(path.join(refsDir, 'testbotpro-workflow.md')),
+    false,
   );
-  assert.match(tbpMd, /npx testbotpro/);
-  for (const stepName of ['spec', 'plan', 'requests', 'judge', 'classify', 'report']) {
-    assert.match(tbpMd, new RegExp(`\\b${stepName}\\b`));
-  }
-  assert.match(tbpMd, /cleanSubagent/);
-  assert.match(tbpMd, /~\/\.agents\/testbotpro-wins\.md/);
 
   // Verify playwright-e2e.md instructions
   const pwMd = fs.readFileSync(
@@ -213,19 +204,21 @@ test('writes all 5 reference files for full config with clean prose, zero key le
   assert.match(spineMd, /mattpocock\/skills/);
 });
 
-test('prunes deactivated managed files while keeping active files and unmanaged custom files intact', (t) => {
+test('prunes deactivated and legacy managed files while keeping active files and unmanaged custom files intact', (t) => {
   const repoDir = createTempRepo('reporig-refs-prune-');
   t.after(() => {
     fs.rmSync(repoDir, { recursive: true, force: true });
   });
 
-  const initialConfig = buildAllFiveActiveConfig();
+  const initialConfig = buildAllActiveConfig();
   syncReferences(repoDir, initialConfig);
 
   const refsDir = path.join(repoDir, '.agents', 'references');
   const customNotePath = path.join(refsDir, 'custom-team-note.md');
   const customNoteContent = '# Team Custom Runbook\n\nKeep this file untouched.\n';
   fs.writeFileSync(customNotePath, customNoteContent, 'utf8');
+  const legacyTbpPath = path.join(refsDir, 'testbotpro-workflow.md');
+  fs.writeFileSync(legacyTbpPath, '# Legacy 0.1.0 TestBotPro Reference\n', 'utf8');
 
   const updatedConfig = {
     ...structuredClone(initialConfig),
@@ -250,17 +243,19 @@ test('prunes deactivated managed files while keeping active files and unmanaged 
 
   assert.deepEqual(
     [...pruneResult.written].sort(),
-    ['playwright-e2e.md', 'testbotpro-workflow.md'],
+    ['playwright-e2e.md'],
   );
   assert.deepEqual(
     [...pruneResult.removed].sort(),
-    ['linear-antigravity-shim.md', 'linear-cli.mjs', 'spine-precedence.md'],
+    [
+      'linear-antigravity-shim.md',
+      'linear-cli.mjs',
+      'spine-precedence.md',
+      'testbotpro-workflow.md',
+    ],
   );
 
-  assert.equal(
-    fs.existsSync(path.join(refsDir, 'testbotpro-workflow.md')),
-    true,
-  );
+  assert.equal(fs.existsSync(legacyTbpPath), false);
   assert.equal(fs.existsSync(path.join(refsDir, 'playwright-e2e.md')), true);
   assert.equal(
     fs.existsSync(path.join(refsDir, 'linear-antigravity-shim.md')),
@@ -290,8 +285,8 @@ test('does not create .agents/references when zero files are active and removes 
     false,
   );
 
-  // Activate all 5, then deactivate all 5 with no unmanaged files
-  syncReferences(repoDir, buildAllFiveActiveConfig());
+  // Activate all 4, then deactivate all 4 with no unmanaged files
+  syncReferences(repoDir, buildAllActiveConfig());
   assert.equal(
     fs.existsSync(path.join(repoDir, '.agents', 'references')),
     true,
@@ -313,7 +308,7 @@ test('does not create .agents/references when zero files are active and removes 
 
 test('maintains 100% parity between AGENTS.md reference links and syncReferences written files across configurations', (t) => {
   const configs = [
-    buildAllFiveActiveConfig(),
+    buildAllActiveConfig(),
     buildConfigFromPreset('lightweight', { harnesses: ['claude-code'] }),
     buildConfigFromPreset('spec-driven', {
       harnesses: ['claude-code'],

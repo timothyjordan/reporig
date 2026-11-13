@@ -34,7 +34,7 @@
 
 3. **Intent and planning:** Write and get user approval on a spec and implementation plan in `docs/superpowers/specs/` and `docs/superpowers/plans/` before non-trivial code changes.
 
-4. **Verification oracle:** Verify against written specs as a black-box oracle rather than mirroring implementation details. Use `testbotpro` for JS/TS changes (see `.agents/references/testbotpro-workflow.md`).
+4. **Verification oracle:** Verify against written specs as a black-box oracle rather than mirroring implementation details.
 
 5. **Pre-commit checks:** Run `npm test` and confirm green output before committing.
 
@@ -66,10 +66,6 @@
 - **SDLC providers:** Source: GitHub (`gh` CLI or GitHub MCP). Issues: Linear (project: `reporig`). CI: GitHub Actions.
 - **Vendored skills:** Load repository skills from `.agents/skills/` (run `/reporig` to reconfigure workflows or update vendored packs).
 - **Workflow spine:** Follow `obra/superpowers` skills in `.agents/skills/` across discovery, planning, implementation, and review.
-- **TestBotPro (`timothyjordan/testbotpro`):** Use as the spec-only black-box test oracle for JS/TS changes.
-  1. Dispatch clean subagents from the spec and public interfaces when the harness supports `cleanSubagent: true`; otherwise state an explicit advisory notice before running in-session.
-  2. Commit written specs and generated Vitest or Playwright suites alongside the implementation; never weaken failing spec tests without user triage.
-  3. Follow the `spec` -> `plan` -> `requests` -> `judge` -> `classify` -> `report` workflow in `.agents/references/testbotpro-workflow.md`.
 - **Linear in Antigravity:** Prefer the connected Linear MCP server when available in the current session.
   1. When no Linear MCP server is connected (such as in a remote Antigravity workspace), immediately read and follow `.agents/references/linear-antigravity-shim.md`.
   2. Bootstrap `<APP_DATA_DIR>/bin/linear` from `.agents/references/linear-cli.mjs` and ask the user in chat if no `LINEAR_API_KEY` or `linear-token` exists; never hardcode keys.
