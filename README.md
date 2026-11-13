@@ -33,6 +33,14 @@ To copy files directly instead of symlinking:
 npx skills add timothyjordan/reporig --copy
 ```
 
+### Direct Engine CLI (`npm`)
+
+Run the deterministic `reporig` engine directly via `npx`:
+
+```bash
+npx reporig inspect --cwd .
+```
+
 ### Harness-native setup
 
 | Harness | How `reporig` loads |

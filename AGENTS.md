@@ -40,7 +40,7 @@
 
 6. **Commit and push cadence:** Commit atomically after each completed plan task; push the feature branch once all planned tasks and local checks pass.
 
-7. **PR and merge gate:** Push the branch, provide step-by-step local test instructions (starting the dev server when applicable), and wait for explicit human sign-off on that test run before opening a PR via GitHub MCP or `gh pr create`; never merge without explicit user approval.
+7. **PR and merge gate:** Push the branch, provide step-by-step local test instructions (starting the dev server when applicable), and wait for explicit human sign-off on that test run before opening a PR via GitHub MCP or `gh pr create`; never merge without explicit user approval. Confirm GitHub Actions checks pass.
 
 8. **Issue tracking:** Track all work in Linear (project: `reporig`) through `Todo` -> `In Progress` -> `In Review` -> `Done`. Reference exact issue IDs in commits and PRs only when directly addressed.
 
@@ -63,7 +63,7 @@
 ## Tooling & references
 
 - **Harnesses:** `claude-code`, `antigravity`, `codex`, `cursor`.
-- **SDLC providers:** Source: GitHub (`gh` CLI or GitHub MCP). Issues: Linear (project: `reporig`). CI: local checks only.
+- **SDLC providers:** Source: GitHub (`gh` CLI or GitHub MCP). Issues: Linear (project: `reporig`). CI: GitHub Actions.
 - **Vendored skills:** Load repository skills from `.agents/skills/` (run `/reporig` to reconfigure workflows or update vendored packs).
 - **Workflow spine:** Follow `obra/superpowers` skills in `.agents/skills/` across discovery, planning, implementation, and review.
 - **TestBotPro (`timothyjordan/testbotpro`):** Use as the spec-only black-box test oracle for JS/TS changes.
