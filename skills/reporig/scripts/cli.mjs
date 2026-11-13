@@ -574,6 +574,12 @@ async function handleApply(restArgs) {
             source: pack.source,
             url: pack.url,
             kind: pack.kind,
+            ...(Array.isArray(pack.includePaths)
+              ? { includePaths: [...pack.includePaths] }
+              : {}),
+            ...(Array.isArray(pack.excludePaths)
+              ? { excludePaths: [...pack.excludePaths] }
+              : {}),
           })),
         },
         gitignoreUpdated: false,

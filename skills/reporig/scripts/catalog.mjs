@@ -118,6 +118,13 @@ export const CURATED_SKILLS = {
     label: 'Impeccable UI Craft (pbakaus/impeccable)',
     kind: 'craft',
     defaultWhen: 'hasFrontendUi',
+    includePaths: [
+      '.agents/skills/impeccable/**',
+      '.claude/skills/impeccable/**',
+      'skills/impeccable/**',
+      'SKILL.md',
+    ],
+    excludePaths: [],
     description:
       'UI and UX design craft floor, critique, layout, typography, and accessibility polish.',
   },
@@ -127,6 +134,8 @@ export const CURATED_SKILLS = {
     label: 'a14y Agent Readability (timothyjordan/a14y)',
     kind: 'craft',
     defaultWhen: 'hasWebSurface',
+    includePaths: [],
+    excludePaths: [],
     description:
       'Agent-readability checks including llms.txt, semantic HTML, and markdown mirrors.',
   },

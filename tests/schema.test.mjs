@@ -68,11 +68,19 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     'pbakaus/impeccable',
     'timothyjordan/a14y',
   ]);
+  assert.deepEqual(CURATED_SKILLS['pbakaus/impeccable'].includePaths, [
+    '.agents/skills/impeccable/**',
+    '.claude/skills/impeccable/**',
+    'skills/impeccable/**',
+    'SKILL.md',
+  ]);
   for (const [source, skill] of Object.entries(CURATED_SKILLS)) {
     assert.equal(skill.source, source);
     assert.match(skill.url, /^https:\/\/github\.com\/.+\.git$/);
     assert.ok(skill.label.length > 0);
     assert.ok(skill.defaultWhen.length > 0);
+    assert.ok(Array.isArray(skill.includePaths));
+    assert.ok(Array.isArray(skill.excludePaths));
   }
 
   assert.deepEqual(Object.keys(SDLC_PRESETS), [
@@ -431,6 +439,94 @@ test('validateConfig enforces harness, custom provider, and custom prGate constr
     sdlc: { prGate: 'custom', prGateCustom: 'Two reviewers from platform team before merge' },
   });
   assert.equal(validateConfig(validPrGateCustom).valid, true);
+});
+
+test('validateConfig validates optional pack includePaths and excludePaths without clobbering omitted keys', () => {
+  const withFilters = buildConfigFromPreset('lightweight', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    harnesses: ['claude-code'],
+    skills: {
+      packs: [
+        {
+          source: 'acme/filtered-pack',
+          url: 'https://github.com/acme/filtered-pack.git',
+          kind: 'verification',
+          installedDirs: [],
+          includePaths: ['  SKILL.md  '],
+          excludePaths: [' .agents/** '],
+        },
+        {
+          source: 'mattpocock/skills',
+          url: CURATED_SPINES['mattpocock/skills'].url,
+          kind: 'spine',
+          installedDirs: [],
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const validRes = validateConfig(withFilters);
+  assert.equal(validRes.valid, true, validRes.errors.join(', '));
+  assert.deepEqual(validRes.value.skills.packs[0].includePaths, ['SKILL.md']);
+  assert.deepEqual(validRes.value.skills.packs[0].excludePaths, ['.agents/**']);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(validRes.value.skills.packs[1], 'includePaths'),
+    false,
+    'Expected omitted includePaths key to stay absent so catalog ?? defaults remain active',
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(validRes.value.skills.packs[1], 'excludePaths'),
+    false,
+    'Expected omitted excludePaths key to stay absent so catalog ?? defaults remain active',
+  );
+
+  for (const badInclude of ['SKILL.md', [''], [123]]) {
+    const badCfg = buildConfigFromPreset('lightweight', {
+      project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+      harnesses: ['claude-code'],
+      skills: {
+        packs: [
+          {
+            source: 'acme/bad-pack',
+            url: 'https://github.com/acme/bad-pack.git',
+            kind: 'custom',
+            installedDirs: [],
+            includePaths: badInclude,
+          },
+        ],
+        spinePrecedence: null,
+      },
+    });
+    const badRes = validateConfig(badCfg);
+    assert.equal(badRes.valid, false);
+    assert.match(
+      badRes.errors.join(' '),
+      /skills\.packs\[0\]\.includePaths must be an array of non-empty strings\./,
+    );
+  }
+
+  const badExcludeCfg = buildConfigFromPreset('lightweight', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    harnesses: ['claude-code'],
+    skills: {
+      packs: [
+        {
+          source: 'acme/bad-pack',
+          url: 'https://github.com/acme/bad-pack.git',
+          kind: 'custom',
+          installedDirs: [],
+          excludePaths: ['   '],
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const badExcludeRes = validateConfig(badExcludeCfg);
+  assert.equal(badExcludeRes.valid, false);
+  assert.match(
+    badExcludeRes.errors.join(' '),
+    /skills\.packs\[0\]\.excludePaths must be an array of non-empty strings\./,
+  );
 });
 
 test('validateConfig rejects leaked API keys and secret tokens anywhere in config strings', () => {

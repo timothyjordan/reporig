@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import {
   CURATED_SPINES,
+  CURATED_SKILLS,
   SPINE_STAGES,
   REPORIG_REPO_URL,
 } from './catalog.mjs';
@@ -30,6 +31,9 @@ const ROOT_SKILL_COPY_EXCLUDES = new Set([
   'test',
   '.superpowers',
   '.agents',
+  '.claude',
+  '.worktrees',
+  'skills-lock.json',
 ]);
 
 const SUBDIR_SKILL_COPY_EXCLUDES = new Set(['.git', 'node_modules']);
@@ -355,7 +359,60 @@ export function discoverSkillsInClone(cloneDir, options = {}) {
     }
   }
 
-  // Priority 2: .agents/skills/**/SKILL.md or .claude/skills/**/SKILL.md
+  // Priority 2: root SKILL.md
+  const rootSkillMd = path.join(resolvedCloneDir, 'SKILL.md');
+  if (isFile(rootSkillMd)) {
+    if (passesPathFilters('.', 'SKILL.md', includeMatchers, excludeMatchers)) {
+      let rawContent = '';
+      try {
+        rawContent = fs.readFileSync(rootSkillMd, 'utf8');
+      } catch {
+        rawContent = '';
+      }
+
+      const frontmatterName = parseFrontmatterName(rawContent);
+      const fallbackCandidate =
+        sanitizeSkillName(options.fallbackName) ||
+        sanitizeSkillName(path.basename(resolvedCloneDir)) ||
+        'skill';
+
+      let finalName = fallbackCandidate;
+      if (frontmatterName !== null && !isUnsafePathLike(frontmatterName)) {
+        const sanitizedFm = sanitizeSkillName(frontmatterName);
+        if (SAFE_SKILL_NAME_RE.test(sanitizedFm)) {
+          finalName = sanitizedFm;
+        }
+      }
+
+      return [
+        {
+          name: finalName,
+          sourceDir: resolvedCloneDir,
+        },
+      ];
+    }
+  }
+
+  // Priority 3: .agents/skills/**/SKILL.md or .claude/skills/**/SKILL.md (only when not an installed workspace unless explicitly included)
+  const hasWorkspaceManifest =
+    isFile(path.join(resolvedCloneDir, '.agents', 'reporig.json')) ||
+    isFile(path.join(resolvedCloneDir, 'skills-lock.json'));
+  const explicitHiddenInclude =
+    Array.isArray(options.includePaths) &&
+    options.includePaths.some((p) =>
+      /(?:^|\/)\.(?:agents|claude)(?:\/|$)/.test(toPosixPath(String(p))),
+    );
+
+  if (hasWorkspaceManifest && !explicitHiddenInclude) {
+    return [];
+  }
+
+  const expectedSlug = sanitizeSkillName(options.fallbackName);
+  const canNarrowToSlug =
+    !explicitHiddenInclude &&
+    expectedSlug.length > 0 &&
+    SAFE_SKILL_NAME_RE.test(expectedSlug);
+
   for (const hiddenPrefix of ['.agents', '.claude']) {
     const altSkillsDir = path.join(resolvedCloneDir, hiddenPrefix, 'skills');
     if (isDirectory(altSkillsDir)) {
@@ -366,45 +423,17 @@ export function discoverSkillsInClone(cloneDir, options = {}) {
         excludeMatchers,
       );
       if (discoveredAlt.length > 0) {
+        if (canNarrowToSlug) {
+          const matchingSlug = discoveredAlt.filter(
+            (s) => s.name === expectedSlug,
+          );
+          if (matchingSlug.length > 0) {
+            return matchingSlug;
+          }
+        }
         return discoveredAlt;
       }
     }
-  }
-
-  // Priority 3: root SKILL.md
-  const rootSkillMd = path.join(resolvedCloneDir, 'SKILL.md');
-  if (isFile(rootSkillMd)) {
-    if (!passesPathFilters('.', 'SKILL.md', includeMatchers, excludeMatchers)) {
-      return [];
-    }
-
-    let rawContent = '';
-    try {
-      rawContent = fs.readFileSync(rootSkillMd, 'utf8');
-    } catch {
-      rawContent = '';
-    }
-
-    const frontmatterName = parseFrontmatterName(rawContent);
-    const fallbackCandidate =
-      sanitizeSkillName(options.fallbackName) ||
-      sanitizeSkillName(path.basename(resolvedCloneDir)) ||
-      'skill';
-
-    let finalName = fallbackCandidate;
-    if (frontmatterName !== null && !isUnsafePathLike(frontmatterName)) {
-      const sanitizedFm = sanitizeSkillName(frontmatterName);
-      if (SAFE_SKILL_NAME_RE.test(sanitizedFm)) {
-        finalName = sanitizedFm;
-      }
-    }
-
-    return [
-      {
-        name: finalName,
-        sourceDir: resolvedCloneDir,
-      },
-    ];
   }
 
   return [];
@@ -796,9 +825,9 @@ async function vendorSelfSkillDirectory(selfSkillDir, skillsRootDir) {
 }
 
 function discoverAndFilterPackSkills(cloneDir, pack, allPacks, spinePrecedence) {
-  const curatedSpine = CURATED_SPINES[pack.source];
-  const includePaths = pack.includePaths ?? curatedSpine?.includePaths ?? [];
-  const excludePaths = pack.excludePaths ?? curatedSpine?.excludePaths ?? [];
+  const curatedEntry = CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source];
+  const includePaths = pack.includePaths ?? curatedEntry?.includePaths ?? [];
+  const excludePaths = pack.excludePaths ?? curatedEntry?.excludePaths ?? [];
   const fallbackName = extractFallbackNameFromPack(pack);
 
   const discovered = discoverSkillsInClone(cloneDir, {
@@ -922,6 +951,12 @@ export async function syncSkillPacks({
         installedDirs,
         commitSha: staged.commitSha,
         installedAt: nowIso,
+        ...(Array.isArray(staged.pack.includePaths)
+          ? { includePaths: [...staged.pack.includePaths] }
+          : {}),
+        ...(Array.isArray(staged.pack.excludePaths)
+          ? { excludePaths: [...staged.pack.excludePaths] }
+          : {}),
       });
     }
 
@@ -1363,6 +1398,12 @@ export async function updateInstalledPacks(options = {}) {
         installedDirs: newInstalledDirs,
         commitSha: staged.commitSha,
         installedAt: changed ? nowIso : (pack.installedAt ?? nowIso),
+        ...(Array.isArray(pack.includePaths)
+          ? { includePaths: [...pack.includePaths] }
+          : {}),
+        ...(Array.isArray(pack.excludePaths)
+          ? { excludePaths: [...pack.excludePaths] }
+          : {}),
       });
     }
 

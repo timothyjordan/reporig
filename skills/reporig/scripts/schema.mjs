@@ -535,6 +535,24 @@ export function validateConfig(raw) {
         if (!isNullableString(pack.installedAt)) {
           errors.push(`skills.packs[${index}].installedAt must be a string or null.`);
         }
+        if (
+          pack.includePaths !== undefined &&
+          (!Array.isArray(pack.includePaths) ||
+            !pack.includePaths.every(isNonEmptyString))
+        ) {
+          errors.push(
+            `skills.packs[${index}].includePaths must be an array of non-empty strings.`,
+          );
+        }
+        if (
+          pack.excludePaths !== undefined &&
+          (!Array.isArray(pack.excludePaths) ||
+            !pack.excludePaths.every(isNonEmptyString))
+        ) {
+          errors.push(
+            `skills.packs[${index}].excludePaths must be an array of non-empty strings.`,
+          );
+        }
 
         normalizedPacks.push({
           source: isNonEmptyString(pack.source) ? pack.source.trim() : '',
@@ -543,6 +561,14 @@ export function validateConfig(raw) {
           installedDirs: Array.isArray(installedDirs) ? [...installedDirs] : [],
           commitSha: pack.commitSha ?? null,
           installedAt: pack.installedAt ?? null,
+          ...(Array.isArray(pack.includePaths) &&
+          pack.includePaths.every(isNonEmptyString)
+            ? { includePaths: pack.includePaths.map((p) => p.trim()) }
+            : {}),
+          ...(Array.isArray(pack.excludePaths) &&
+          pack.excludePaths.every(isNonEmptyString)
+            ? { excludePaths: pack.excludePaths.map((p) => p.trim()) }
+            : {}),
         });
       });
     }
