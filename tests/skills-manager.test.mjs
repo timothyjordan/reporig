@@ -1076,6 +1076,21 @@ test('TJ-1967: pack discovery installs only published skills, ignores upstream w
     ['widget-polish'],
   );
 
+  // Split hidden directories: helper in .agents/skills, published <fallbackName> skill in .claude/skills
+  const splitDistPackDir = createTempDir(t, 'reporig-split-dist-pack-');
+  writeFiles(splitDistPackDir, {
+    '.agents/skills/author-helper/SKILL.md':
+      '---\nname: author-helper\n---\n# Author Helper\n',
+    '.claude/skills/widget-polish/SKILL.md':
+      '---\nname: widget-polish\n---\n# Widget Polish\n',
+  });
+  assert.deepEqual(
+    discoverSkillsInClone(splitDistPackDir, {
+      fallbackName: 'widget-polish',
+    }).map((s) => s.name),
+    ['widget-polish'],
+  );
+
   // 6. Explicit includePaths/excludePaths survive syncSkillPacks and updateInstalledPacks, while omitted includePaths keeps catalog defaults
   const multiSkillRepo = createGitFixtureRepo(t, 'multi-pack', {
     'skills/keep-me/SKILL.md': '---\nname: keep-me\n---\n# Keep\n',
@@ -1274,6 +1289,67 @@ test('syncClaudeSkillsBridge manages relative symlink, non-dangling empty state,
       'utf8',
     ),
     /Copied Skill/,
+  );
+
+  // Subsequent whole-directory copy sync updates modified skills, prunes removedDirs, and removes mirror when .agents/skills is gone
+  writeFiles(copyRepo, {
+    '.agents/skills/copied-skill/SKILL.md':
+      '---\nname: copied-skill\n---\n# Copied Skill v2\n',
+    '.agents/skills/second-skill/SKILL.md':
+      '---\nname: second-skill\n---\n# Second Skill\n',
+  });
+  fs.rmSync(path.join(copyRepo, '.agents', 'skills', 'copied-skill'), {
+    recursive: true,
+    force: true,
+  });
+  const copyRefreshRes = syncClaudeSkillsBridge({
+    cwd: copyRepo,
+    managedDirs: ['second-skill'],
+    removedDirs: ['copied-skill'],
+    symlinkImpl: denySymlink,
+  });
+  assert.deepEqual(copyRefreshRes, { mode: 'copy' });
+  assert.equal(
+    fs.existsSync(path.join(copyRepo, '.claude', 'skills', 'copied-skill')),
+    false,
+  );
+  assert.match(
+    fs.readFileSync(
+      path.join(copyRepo, '.claude', 'skills', 'second-skill', 'SKILL.md'),
+      'utf8',
+    ),
+    /Second Skill/,
+  );
+  fs.rmSync(path.join(copyRepo, '.agents', 'skills'), {
+    recursive: true,
+    force: true,
+  });
+  assert.deepEqual(
+    syncClaudeSkillsBridge({ cwd: copyRepo, symlinkImpl: denySymlink }),
+    { mode: 'none' },
+  );
+  assert.equal(fs.existsSync(path.join(copyRepo, '.claude')), false);
+
+  // 6. Non-permission symlink error cleans up newly created .claude directory before rethrowing
+  const eioRepo = createTempDir(t, 'reporig-bridge-eio-');
+  writeFiles(eioRepo, {
+    '.agents/skills/alpha/SKILL.md': '---\nname: alpha\n---\n# Alpha\n',
+  });
+  assert.throws(
+    () =>
+      syncClaudeSkillsBridge({
+        cwd: eioRepo,
+        managedDirs: ['alpha'],
+        symlinkImpl: () => {
+          throw Object.assign(new Error('disk I/O failure'), { code: 'EIO' });
+        },
+      }),
+    /disk I\/O failure/,
+  );
+  assert.equal(
+    fs.existsSync(path.join(eioRepo, '.claude')),
+    false,
+    'Expected empty .claude directory cleaned up on non-permission symlink error',
   );
 });
 

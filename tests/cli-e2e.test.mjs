@@ -1145,6 +1145,72 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
     true,
     'Expected existing vendored skills preserved on update failure',
   );
+
+  // Case C: apply --skip-skills creates .claude/skills symlink and rolls back .claude when persisting .agents/reporig.json fails, and dry-run flags .claude/** ESLint ignore on copy mirrors
+  const bridgeRollbackRepo = createTempDir(t, 'reporig-cli-bridge-rollback-');
+  writeFiles(bridgeRollbackRepo, {
+    '.agents/skills/reporig/SKILL.md': '---\nname: reporig\n---\n# Reporig\n',
+    '.agents/reporig.json': beforeReporigJson,
+    'eslint.config.mjs': 'export default [{ ignores: [".agents/**"] }];\n',
+  });
+  const lockedReporigJson = path.join(bridgeRollbackRepo, '.agents', 'reporig.json');
+  fs.chmodSync(lockedReporigJson, 0o444);
+  t.after(() => {
+    try {
+      fs.chmodSync(lockedReporigJson, 0o644);
+    } catch {
+      // Ignore cleanup chmod error
+    }
+  });
+
+  if (process.getuid?.() !== 0) {
+    const validSkipDraft = {
+      ...JSON.parse(beforeReporigJson),
+      skills: { packs: [], spinePrecedence: null },
+    };
+    const validSkipDraftPath = path.join(scratchDir, 'valid-skip-draft.json');
+    fs.writeFileSync(
+      validSkipDraftPath,
+      JSON.stringify(validSkipDraft, null, 2),
+      'utf8',
+    );
+    const failedPersist = runCli([
+      'apply',
+      '--cwd',
+      bridgeRollbackRepo,
+      '--config',
+      validSkipDraftPath,
+      '--skip-skills',
+    ]);
+    assert.equal(failedPersist.status, 1);
+    assert.equal(
+      fs.existsSync(path.join(bridgeRollbackRepo, '.claude')),
+      false,
+      'Expected newly created .claude/skills and .claude rolled back when persisting .agents/reporig.json fails',
+    );
+    assert.equal(
+      fs.existsSync(path.join(bridgeRollbackRepo, 'AGENTS.md')),
+      false,
+    );
+    assert.equal(
+      fs.existsSync(path.join(bridgeRollbackRepo, 'CLAUDE.md')),
+      false,
+    );
+  }
+
+  fs.chmodSync(lockedReporigJson, 0o644);
+  writeFiles(bridgeRollbackRepo, {
+    '.claude/skills/.reporig-mirror': 'reporig-managed-mirror\n',
+  });
+  const mirrorDryRun = runCli([
+    'apply',
+    '--cwd',
+    bridgeRollbackRepo,
+    '--dry-run',
+    '--skip-skills',
+  ]);
+  assert.equal(mirrorDryRun.status, 0);
+  assert.match(mirrorDryRun.json.eslintWarning ?? '', /\.claude\/\*\*/);
 });
 
 test('cli.mjs and cli-e2e.test.mjs contain zero em dashes and zero spaced hyphens', () => {

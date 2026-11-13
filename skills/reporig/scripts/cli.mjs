@@ -174,6 +174,10 @@ function computeGitignoreUpdate(existingContent) {
 }
 
 function checkEslintIgnoreHygiene(cwd) {
+  const hasClaudeCopyMirror = isFile(
+    path.join(cwd, '.claude', 'skills', '.reporig-mirror'),
+  );
+
   for (const candidate of FLAT_ESLINT_CONFIG_FILES) {
     const fullPath = path.join(cwd, candidate);
     if (!isFile(fullPath)) {
@@ -183,6 +187,9 @@ function checkEslintIgnoreHygiene(cwd) {
     if (!/\.agents\b/.test(content)) {
       return `Found ${candidate} without ".agents/**" in ignores; ask the user for confirmation to add ".agents/**" to ESLint ignores so vendored skills do not trip project lint rules.`;
     }
+    if (hasClaudeCopyMirror && !/\.claude\b/.test(content)) {
+      return `Found ${candidate} without ".claude/**" in ignores while .claude/skills is a copied directory mirror; ask the user for confirmation to add ".claude/**" to ESLint ignores so mirrored skill scripts do not trip project lint rules.`;
+    }
     return null;
   }
 
@@ -191,6 +198,9 @@ function checkEslintIgnoreHygiene(cwd) {
     const content = fs.readFileSync(legacyIgnorePath, 'utf8');
     if (!/\.agents\b/.test(content)) {
       return 'Found .eslintignore without ".agents/"; ask the user for confirmation to add ".agents/**" to .eslintignore so vendored skills do not trip project lint rules.';
+    }
+    if (hasClaudeCopyMirror && !/\.claude\b/.test(content)) {
+      return 'Found .eslintignore without ".claude/"; ask the user for confirmation to add ".claude/**" to .eslintignore so mirrored skill scripts do not trip project lint rules.';
     }
   }
 
@@ -639,9 +649,10 @@ async function handleApply(restArgs) {
   let referencesResult;
   let nextPacks = config.skills.packs;
   let skillsSummary;
+  let persistedConfig;
 
   try {
-    // Write AGENTS.md, CLAUDE.md, references, and .gitignore before syncing skill packs so a local write failure (such as EACCES/EPERM on AGENTS.md) never leaves unrecorded skill directories in .agents/skills/, and roll back if syncSkillPacks throws.
+    // Write AGENTS.md, CLAUDE.md, references, and .gitignore before syncing skill packs so a local write failure (such as EACCES/EPERM on AGENTS.md) never leaves unrecorded skill directories in .agents/skills/, and roll back if syncSkillPacks or persisting reporig.json throws.
     fs.writeFileSync(path.join(cwd, 'AGENTS.md'), agentsMdResult.content, 'utf8');
     mutationFlags.agentsMdWritten = true;
 
@@ -662,6 +673,7 @@ async function handleApply(restArgs) {
       mutationFlags.gitignoreWritten = true;
     }
 
+    mutationFlags.claudeBridgeSynced = true;
     if (skipSkills) {
       const existingManaged = config.skills.packs.flatMap((p) =>
         Array.isArray(p.installedDirs) ? p.installedDirs : [],
@@ -673,7 +685,6 @@ async function handleApply(restArgs) {
         cwd,
         managedDirs: existingManaged,
       });
-      mutationFlags.claudeBridgeSynced = true;
       skillsSummary = {
         skipped: true,
         packs: config.skills.packs,
@@ -687,7 +698,6 @@ async function handleApply(restArgs) {
         previousPacks,
         selfSkillDir: SELF_SKILL_DIR,
       });
-      mutationFlags.claudeBridgeSynced = true;
       nextPacks = syncResult.packs;
       skillsSummary = {
         skipped: false,
@@ -696,35 +706,35 @@ async function handleApply(restArgs) {
         removedDirs: syncResult.removedDirs,
       };
     }
+
+    const updatedAt = new Date().toISOString();
+    const finalValidation = validateConfig({
+      ...config,
+      updatedAt,
+      skills: {
+        ...config.skills,
+        packs: nextPacks,
+      },
+    });
+    if (!finalValidation.valid) {
+      throw new CliError(
+        'Persisted reporig config failed schema validation.',
+        finalValidation.errors,
+      );
+    }
+
+    persistedConfig = finalValidation.value;
+
+    fs.mkdirSync(path.dirname(targetReporigJsonPath), { recursive: true });
+    fs.writeFileSync(
+      targetReporigJsonPath,
+      `${JSON.stringify(persistedConfig, null, 2)}\n`,
+      'utf8',
+    );
   } catch (err) {
     restorePreApplySnapshot(cwd, preApplySnapshot, mutationFlags);
     throw err;
   }
-
-  const updatedAt = new Date().toISOString();
-  const finalValidation = validateConfig({
-    ...config,
-    updatedAt,
-    skills: {
-      ...config.skills,
-      packs: nextPacks,
-    },
-  });
-  if (!finalValidation.valid) {
-    throw new CliError(
-      'Persisted reporig config failed schema validation.',
-      finalValidation.errors,
-    );
-  }
-
-  const persistedConfig = finalValidation.value;
-
-  fs.mkdirSync(path.dirname(targetReporigJsonPath), { recursive: true });
-  fs.writeFileSync(
-    targetReporigJsonPath,
-    `${JSON.stringify(persistedConfig, null, 2)}\n`,
-    'utf8',
-  );
 
   writeJson(
     {

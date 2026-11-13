@@ -414,6 +414,7 @@ export function discoverSkillsInClone(cloneDir, options = {}) {
     expectedSlug.length > 0 &&
     SAFE_SKILL_NAME_RE.test(expectedSlug);
 
+  let firstNonEmptyAlt = null;
   for (const hiddenPrefix of ['.agents', '.claude']) {
     const altSkillsDir = path.join(resolvedCloneDir, hiddenPrefix, 'skills');
     if (isDirectory(altSkillsDir)) {
@@ -432,12 +433,14 @@ export function discoverSkillsInClone(cloneDir, options = {}) {
             return matchingSlug;
           }
         }
-        return discoveredAlt;
+        if (firstNonEmptyAlt === null) {
+          firstNonEmptyAlt = discoveredAlt;
+        }
       }
     }
   }
 
-  return [];
+  return firstNonEmptyAlt ?? [];
 }
 
 function extractFallbackNameFromPack(pack) {
@@ -1029,6 +1032,15 @@ export function syncClaudeSkillsBridge({
           fs.rmdirSync(claudeDir);
         }
       }
+    } else if (
+      existingStat &&
+      existingStat.isDirectory() &&
+      isFile(path.join(claudeSkillsPath, REPORIG_MIRROR_MARKER))
+    ) {
+      fs.rmSync(claudeSkillsPath, { recursive: true, force: true });
+      if (isDirectory(claudeDir) && fs.readdirSync(claudeDir).length === 0) {
+        fs.rmdirSync(claudeDir);
+      }
     }
     return { mode: 'none' };
   }
@@ -1043,12 +1055,20 @@ export function syncClaudeSkillsBridge({
   }
 
   if (!existingStat) {
+    const hadClaudeDir = isDirectory(claudeDir);
     fs.mkdirSync(claudeDir, { recursive: true });
     try {
       symlinkImpl('../.agents/skills', claudeSkillsPath, 'dir');
       return { mode: 'symlink' };
     } catch (err) {
       if (!isSymlinkPermissionError(err)) {
+        if (
+          !hadClaudeDir &&
+          isDirectory(claudeDir) &&
+          fs.readdirSync(claudeDir).length === 0
+        ) {
+          fs.rmdirSync(claudeDir);
+        }
         throw err;
       }
       fs.mkdirSync(claudeSkillsPath, { recursive: true });
