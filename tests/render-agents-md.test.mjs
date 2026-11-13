@@ -114,10 +114,10 @@ function buildMaximalConfig() {
           installedAt: '2026-11-12T12:00:00.000Z',
         },
         {
-          source: 'timothyjordan/testbotpro',
-          url: CURATED_SKILLS['timothyjordan/testbotpro'].url,
+          source: 'acme/spec-oracle',
+          url: 'https://github.com/acme/spec-oracle.git',
           kind: 'verification',
-          installedDirs: ['testbotpro'],
+          installedDirs: ['spec-oracle'],
           commitSha: '4444444',
           installedAt: '2026-11-12T12:00:00.000Z',
         },
@@ -222,8 +222,8 @@ test('renders worst-case maximal config within <= 110 managed lines with require
     `Expected managed lineCount <= 110, received ${managed.lineCount}`,
   );
   assert.ok(
-    managed.lineCount >= 60 && managed.lineCount <= 95,
-    `Expected maximal managed lineCount in target 60..95 range, received ${managed.lineCount}`,
+    managed.lineCount >= 55 && managed.lineCount <= 95,
+    `Expected maximal managed lineCount in target 55..95 range, received ${managed.lineCount}`,
   );
   assert.deepEqual(managed.warnings, []);
   assert.ok(managed.markdown.startsWith(`${FENCE_START}\n`));
@@ -234,8 +234,9 @@ test('renders worst-case maximal config within <= 110 managed lines with require
   assert.match(managed.markdown, /^## Autonomy boundaries$/m);
   assert.match(managed.markdown, /^## Tooling & references$/m);
   assert.match(managed.markdown, /^## Writing style$/m);
+  assert.match(managed.markdown, /Never use em dashes/);
 
-  // Required reference pointers
+  // Required reference pointers and custom verification pack rendering
   assert.ok(
     managed.markdown.includes('.agents/references/linear-antigravity-shim.md'),
   );
@@ -243,7 +244,11 @@ test('renders worst-case maximal config within <= 110 managed lines with require
     managed.markdown.includes('.agents/references/linear-cli.mjs'),
   );
   assert.ok(
-    managed.markdown.includes('.agents/references/testbotpro-workflow.md'),
+    managed.markdown.includes('`acme/spec-oracle`'),
+  );
+  assert.equal(
+    managed.markdown.includes('testbotpro-workflow.md'),
+    false,
   );
   assert.ok(
     managed.markdown.includes('.agents/references/spine-precedence.md'),
@@ -413,6 +418,11 @@ test('renders all 4 SDLC presets, all PR gates, and optional writingStyle toggle
         managed.lineCount <= 110,
         `${presetId} + ${prGate} exceeded 110 lines (${managed.lineCount})`,
       );
+      assert.doesNotMatch(
+        managed.markdown,
+        /Never use em dashes/,
+        `Fresh ${presetId} preset must not emit em-dash rule by default`,
+      );
       assertCleanStyle(managed.markdown, `${presetId} + ${prGate}`);
     }
   }
@@ -570,7 +580,6 @@ test('handles greenfield null commands, unfenced files without trailing newline,
 test('computeReferenceFlags and renderManagedBlock detect Playwright via commands.testE2e even when e2eTool is none', () => {
   assert.deepEqual(computeReferenceFlags(buildMaximalConfig()), {
     hasMultipleSpines: true,
-    hasTestbotpro: true,
     hasImpeccable: true,
     hasA14y: true,
     hasPlaywright: true,

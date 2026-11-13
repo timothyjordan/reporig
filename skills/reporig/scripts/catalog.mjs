@@ -112,15 +112,6 @@ export const CURATED_SPINES = {
 };
 
 export const CURATED_SKILLS = {
-  'timothyjordan/testbotpro': {
-    source: 'timothyjordan/testbotpro',
-    url: 'https://github.com/timothyjordan/testbotpro.git',
-    label: 'TestBotPro (timothyjordan/testbotpro)',
-    kind: 'verification',
-    defaultWhen: 'js-ts',
-    description:
-      'Spec-derived black-box adversarial, property, and E2E test generation via clean subagents.',
-  },
   'pbakaus/impeccable': {
     source: 'pbakaus/impeccable',
     url: 'https://github.com/pbakaus/impeccable.git',
@@ -201,7 +192,7 @@ export const SDLC_PRESETS = {
     autonomy: FULL_AUTONOMY_BOUNDARIES,
     writingStyle: {
       plainEnglish: true,
-      noEmDashes: true,
+      noEmDashes: false,
     },
   },
   'spec-driven': {
@@ -221,7 +212,7 @@ export const SDLC_PRESETS = {
     autonomy: FULL_AUTONOMY_BOUNDARIES,
     writingStyle: {
       plainEnglish: true,
-      noEmDashes: true,
+      noEmDashes: false,
     },
   },
   'test-driven': {
@@ -241,7 +232,7 @@ export const SDLC_PRESETS = {
     autonomy: FULL_AUTONOMY_BOUNDARIES,
     writingStyle: {
       plainEnglish: true,
-      noEmDashes: true,
+      noEmDashes: false,
     },
   },
   lightweight: {
@@ -261,7 +252,7 @@ export const SDLC_PRESETS = {
     autonomy: LIGHTWEIGHT_AUTONOMY_BOUNDARIES,
     writingStyle: {
       plainEnglish: true,
-      noEmDashes: true,
+      noEmDashes: false,
     },
   },
 };

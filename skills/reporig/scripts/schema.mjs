@@ -95,7 +95,7 @@ export function buildConfigFromPreset(presetId, partialOverrides = {}) {
     ? structuredClone(overrides.harnesses)
     : hasExplicitCustomHarnesses
       ? []
-      : ['claude-code', 'antigravity'];
+      : ['claude-code'];
   const customHarnesses = hasExplicitCustomHarnesses
     ? structuredClone(overrides.customHarnesses)
     : [];

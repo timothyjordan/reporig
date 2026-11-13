@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "reporigVersion": "0.1.0",
-  "updatedAt": "2026-11-13T19:52:18.887Z",
+  "updatedAt": "2026-11-13T22:18:53.023Z",
   "project": {
     "name": "reporig",
     "description": "Portable zero-trust workflow engine and unified /reporig skill that rigs repositories with deterministic AGENTS.md rules and curated skills across AI coding harnesses.",
@@ -87,14 +87,6 @@
         "source": "obra/superpowers",
         "url": "https://github.com/obra/superpowers.git",
         "kind": "spine",
-        "installedDirs": [],
-        "commitSha": null,
-        "installedAt": null
-      },
-      {
-        "source": "timothyjordan/testbotpro",
-        "url": "https://github.com/timothyjordan/testbotpro.git",
-        "kind": "verification",
         "installedDirs": [],
         "commitSha": null,
         "installedAt": null

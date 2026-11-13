@@ -296,7 +296,6 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
     README_MD_PATH,
     path.join(REPO_ROOT, '.agents', 'references', 'linear-antigravity-shim.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
-    path.join(REPO_ROOT, '.agents', 'references', 'testbotpro-workflow.md'),
   ]) {
     assert.equal(
       fs.existsSync(requiredPath),
@@ -342,7 +341,7 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   assert.equal(cfg.providers.specs.plansDir, 'docs/superpowers/plans');
   assert.deepEqual(
     cfg.skills.packs.map((p) => p.source),
-    ['obra/superpowers', 'timothyjordan/testbotpro'],
+    ['obra/superpowers'],
   );
 
   const agentsMd = fs.readFileSync(AGENTS_MD_PATH, 'utf8');
@@ -430,7 +429,6 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
     REPORIG_JSON_PATH,
     path.join(REPO_ROOT, '.agents', 'references', 'linear-antigravity-shim.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
-    path.join(REPO_ROOT, '.agents', 'references', 'testbotpro-workflow.md'),
     SELF_TEST_PATH,
   ];
 
