@@ -10,7 +10,7 @@ Rig a repository with portable, zero-trust agent rules, curated vendored skills,
 ## Core Rules
 
 1. **Resolve `<skill-dir>` first:** Set `<skill-dir>` to the directory containing this `SKILL.md` file (whether loaded from a global skill folder, a harness plugin, `skills/reporig`, or a repo-vendored `.agents/skills/reporig` copy).
-2. **Always invoke the engine via `node`:** Run `node <skill-dir>/scripts/cli.mjs <subcommand> ...` for every inspection, preset draft, validation, apply, and update check. Never invoke bare script paths without `node` and `<skill-dir>/`, because plugin packagers strip executable bits and current working directories vary.
+2. **Always invoke the engine via `node`:** Run `node <skill-dir>/scripts/cli.mjs <subcommand> ...` for every inspection, preset draft, profile operation, validation, apply, and update check. Never invoke bare script paths without `node` and `<skill-dir>/`, because plugin packagers strip executable bits and current working directories vary.
 3. **Deterministic rendering only:** Never hand-edit content inside `<!-- reporig:start -->` and `<!-- reporig:end -->`, never invent bespoke `.harness/` manifests or custom hook scripts, and never hand-write stub skills in `.agents/skills/` for upstream packs. Always write configuration drafts to a temporary scratch `<draft-json>` file outside `<repo>/.agents/reporig.json` (never edit `<repo>/.agents/reporig.json` directly prior to `cli.mjs apply`), and pass `--config <draft-json>` to `validate`, `apply --dry-run`, and `apply` so `node <skill-dir>/scripts/cli.mjs apply` generates `AGENTS.md`, `CLAUDE.md`, `.agents/references/*`, `.gitignore` hygiene, `.agents/skills/*`, and normalized `.agents/reporig.json`.
 4. **Preserve human repo notes:** Content outside `<!-- reporig:start -->` and `<!-- reporig:end -->` belongs to maintainers. Never delete or overwrite existing custom sections in `AGENTS.md` or `CLAUDE.md`.
 5. **Zero secrets in tracked files:** Never write API keys, tokens, or `.env` values into `.agents/reporig.json`, `AGENTS.md`, or `.agents/references/`.
@@ -43,7 +43,19 @@ If `cli.mjs apply` fails solely because `github.com` is unreachable in an offlin
 
 Share a concise summary of detected signals from `inspect` (`projectName`, `languages`, `packageManager`, `commands`, `gitRemoteHost`, `ciProvider`, and whether `AGENTS.md` already exists).
 
-Before Stage 1 in interactive runs, offer an **Optional Local Scan**: ask whether the user wants `/reporig` to scan local agent configuration and rule files (`~/.claude/`, `~/.gemini/`, `~/.agents/`, `~/.codex/`, `~/.cursor/`, and local repository docs) to recommend active harnesses, custom `<owner>/<repo>` skill packs, SDLC providers, or workflow overrides. Only read files outside `<repo>` when the user opts in; if they decline (or in headless runs without explicit permission), stay strictly inside `<repo>` and rely only on repository files and any global instructions already loaded in session context. Then walk through the 3-stage funnel.
+Next, check whether the user has saved preference profiles (`$XDG_CONFIG_HOME/reporig/profiles.json` or `~/.config/reporig/profiles.json`):
+
+```bash
+node <skill-dir>/scripts/cli.mjs profiles list
+```
+
+1. **If `profiles` is non-empty in interactive runs:** Give the user the option to apply any of their saved profiles (listing each profile's `name` and 1-line `summary`) or use the setup questionnaire.
+   1. **Saved Profile Fast Path:** When the user picks a saved profile, run:
+      ```bash
+      node <skill-dir>/scripts/cli.mjs profiles draft --name <profile-name> --cwd <repo>
+      ```
+      Note any repository `adaptations` (such as `sdlc.e2eTool`), ask the user to confirm, update, or clear `providers.issues.projectHint` whenever listed in `confirmationsNeeded`, set a concise 1 to 2 sentence `project.description`, write `<draft-json>` to a temporary scratch file outside `<repo>/.agents/reporig.json`, and jump directly to **Stage 4 Step 3** (`validate` -> `apply --dry-run` -> `apply`).
+2. **Questionnaire Path (when `profiles` is empty or the user chooses the questionnaire):** Before Stage 1 in interactive runs, offer an **Optional Local Scan**: ask whether the user wants `/reporig` to scan third-party local agent configuration and rule files (`~/.claude/`, `~/.gemini/`, `~/.agents/`, `~/.codex/`, `~/.cursor/`, and local repository docs) to recommend active harnesses, custom `<owner>/<repo>` skill packs, SDLC providers, or workflow overrides. Aside from `reporig`'s own `profiles.json` managed via `cli.mjs profiles`, only read files outside `<repo>` when the user opts in; if they decline (or in headless runs without explicit permission), stay strictly inside `<repo>` and rely only on repository files and any global instructions already loaded in session context. Then walk through the 3-stage funnel.
 
 ### Stage 1: Curated Skill Packs and Multi-Spine Precedence
 
@@ -115,6 +127,17 @@ Confirm harnesses and provider slots (every slot supports `custom` write-ins):
    ```bash
    node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json>
    ```
+6. **Check for saved profile match and offer to save on mismatch (interactive Setup Mode only):** After `cli.mjs apply` succeeds, check whether any saved profile already matches identically:
+   ```bash
+   node <skill-dir>/scripts/cli.mjs profiles match --config <repo>/.agents/reporig.json --cwd <repo>
+   ```
+   1. **If `matched` is `false`:** Offer to save this repository's portable preferences as a named profile. If the user accepts and chooses a `<profile-name>`, run:
+      ```bash
+      node <skill-dir>/scripts/cli.mjs profiles save --name <profile-name> --config <repo>/.agents/reporig.json
+      ```
+      (If `<profile-name>` already exists, ask for explicit confirmation before passing `--overwrite` or ask for a different name; users can also remove profiles on request via `node <skill-dir>/scripts/cli.mjs profiles delete --name <profile-name>`.)
+   2. **If `matched` is `true`:** Do **not** offer to save a profile, because `matchedProfile` is already an identical match.
+   3. **In non-interactive or autonomous runs:** Do not pause to prompt for saving a profile unless explicitly instructed by the caller.
 
 ## Update Mode (`mode === "update"`)
 
@@ -225,6 +248,7 @@ When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecede
 | "I can edit `<repo>/.agents/reporig.json` directly before running `cli.mjs apply`." | Overwriting `.agents/reporig.json` in place erases `previousPacks` before `apply` can prune deselected `installedDirs` and mutates repo state before `--dry-run`. Always write `<draft-json>` to a scratch file outside `<repo>/.agents/reporig.json`. |
 | "I can skip `--dry-run` or skip `check-updates` when the user says no workflow edits." | `--dry-run` catches unfenced `AGENTS.md` overlaps, budget warnings, and ESLint ignore issues before mutation; `check-updates` is mandatory on every Update Mode run. |
 | "I will rewrite preset descriptions around one user's global rules or scan `$HOME` silently." | Presets stay neutral across developers; ask for explicit opt-in before reading local files outside `<repo>`, and present personal matches as recommendations rather than baked-in defaults. |
+| "I will hand-edit `~/.config/reporig/profiles.json` or offer to save a profile without checking `profiles match`." | Hand-diffing profiles leaks repo-specific fields and nags users when an identical profile already exists. Always use `node <skill-dir>/scripts/cli.mjs profiles list|draft|match|save|delete` and only offer to save when `matched` is `false`. |
 
 ## Red Flags: Stop and Run `cli.mjs`
 
@@ -232,4 +256,5 @@ When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecede
 - About to overwrite `<repo>/.agents/reporig.json` in place instead of passing a scratch `--config <draft-json>` outside `<repo>/.agents/reporig.json`
 - About to create `.harness/`, `.claude/rules/`, custom update scripts, or custom fence comments
 - About to write a synthetic `SKILL.md` inside `.agents/skills/` instead of vendoring via `skills.packs`
+- About to edit `~/.config/reporig/profiles.json` directly or prompt to save a duplicate profile without running `node <skill-dir>/scripts/cli.mjs profiles match`
 - Skipping `inspect`, `validate`, `apply --dry-run`, the interactive `prGate` question, or Update Mode `check-updates`

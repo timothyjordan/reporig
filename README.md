@@ -55,7 +55,7 @@ Run `/reporig` inside any greenfield or existing repository. Step 0 runs `cli.mj
 
 ### Setup Mode (when `.agents/reporig.json` is absent)
 
-`/reporig` inspects languages, scripts, package manager, git remote host, CI workflows, and existing `AGENTS.md` files, offers an optional scan of your local harness files (`~/.claude/`, `~/.gemini/`, `~/.agents/`, `~/.codex/`, `~/.cursor/`) to tailor recommendations, and then walks through a 3-stage funnel:
+`/reporig` inspects languages, scripts, package manager, git remote host, CI workflows, and existing `AGENTS.md` files. If you have saved preference profiles in `$XDG_CONFIG_HOME/reporig/profiles.json` (defaulting to `~/.config/reporig/profiles.json`), `/reporig` offers to apply any saved profile right away (adapting `e2eTool` and detected repo commands automatically) or run the setup questionnaire. When running the questionnaire, it offers an optional scan of your local harness files (`~/.claude/`, `~/.gemini/`, `~/.agents/`, `~/.codex/`, `~/.cursor/`) to tailor recommendations, and then walks through a 3-stage funnel:
 
 1. **Stage 1: Curated Skill Packs and Spines**
   1. **Lifecycle spines** (`0`, `1`, or multiple, plus custom `<owner>/<repo>` write-ins): `obra/superpowers` (recommended default), `mattpocock/skills`, `addyosmani/agent-skills`. Selecting 2 or more spines prompts 4-stage ownership (`discoverySpec`, `taskBreakdown`, `implementation`, `codeReview`) and vendors only winning stage skills plus non-overlapping utilities so competing `SKILL.md` triggers never collide.
@@ -67,7 +67,7 @@ Run `/reporig` inside any greenfield or existing repository. Step 0 runs `cli.mj
   1. Select active harnesses (`claude-code`, `antigravity`, `codex`, `cursor`, `github-copilot`, or custom write-in).
   2. Confirm **Source/PRs** (`github`, `gitlab`, `bitbucket`, `git-only`, `custom`), **Issues** (`linear`, `github-issues`, `jira`, `local-markdown`, `none`, `custom`), **CI** (`github-actions`, `gitlab-ci`, `circleci`, `local-only`, `none`, `custom`), and **Specs/Plans** (`in-repo`, `linear-docs`, `notion`, `confluence`, `none`, `custom`).
 
-Before mutating any files, `/reporig` validates the draft JSON, runs `apply --dry-run` to preview `AGENTS.md` changes, unfenced append notices, line budgets, and ESLint ignore hygiene, and then runs `apply`.
+Before mutating any files, `/reporig` validates the draft JSON, runs `apply --dry-run` to preview `AGENTS.md` changes, unfenced append notices, line budgets, and ESLint ignore hygiene, and then runs `apply`. After setup completes, if none of your saved profiles in `~/.config/reporig/profiles.json` already match identically, `/reporig` offers to save the portable preferences as a named profile for future repositories.
 
 ### Update Mode (when `.agents/reporig.json` is present)
 
@@ -87,6 +87,7 @@ Always invoke `cli.mjs` through `node` (never as a bare script path):
 | `apply` | `node skills/reporig/scripts/cli.mjs apply --cwd <repo> [--config <path>] [--dry-run] [--skip-skills]` | Vendor skill packs + `reporig`, splice fenced `AGENTS.md`, sync `CLAUDE.md`, `.agents/references/*`, `.gitignore`, and `.agents/reporig.json`. |
 | `check-updates` | `node skills/reporig/scripts/cli.mjs check-updates --cwd <repo> [--self-url <url\|none>]` | Compare recorded `commitSha` values against upstream `HEAD` commits and report harness notes. |
 | `update-skills` | `node skills/reporig/scripts/cli.mjs update-skills --cwd <repo> [--packs <a,b>] [--self-url <url\|none>]` | Re-clone outdated packs, prune upstream-removed skill folders, and update `commitSha` in `.agents/reporig.json`. |
+| `profiles` | `node skills/reporig/scripts/cli.mjs profiles <list\|draft\|match\|save\|delete> [...]` | List, draft from, match against, save, or delete named preference profiles in `~/.config/reporig/profiles.json`. |
 
 ## Repository Layout
 
