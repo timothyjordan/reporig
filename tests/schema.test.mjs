@@ -167,7 +167,9 @@ test('buildConfigFromPreset populates all 6 SDLC dimensions and neutral defaults
     });
     const res = validateConfig(cfg);
     assert.equal(res.valid, true, `Expected ${presetId} to validate: ${res.errors.join(', ')}`);
-    assert.deepEqual(res.value.harnesses, ['claude-code']);
+    assert.deepEqual(res.value.harnesses, []);
+    assert.deepEqual(res.value.customHarnesses, []);
+    assert.equal(res.value.providers.issues.includeCliFallback, false);
     assert.equal(res.value.sdlc.preset, presetId);
     assert.ok(res.value.sdlc.intentPlanning.length > 0);
     assert.ok(res.value.sdlc.verificationOracle.length > 0);
@@ -394,15 +396,74 @@ test('validateConfig accepts custom write-in providers and custom harnesses', ()
   assert.equal(res.value.providers.issues.customName, 'Shortcut');
 });
 
-test('validateConfig enforces harness, custom provider, and custom prGate constraints', () => {
+test('validateConfig enforces harness, custom provider, custom prGate, and includeCliFallback constraints', () => {
   const noHarness = buildConfigFromPreset('lightweight', {
     project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
     harnesses: [],
     customHarnesses: [],
   });
   const noHarnessRes = validateConfig(noHarness);
-  assert.equal(noHarnessRes.valid, false);
-  assert.match(noHarnessRes.errors.join(' '), /harness/i);
+  assert.equal(noHarnessRes.valid, true, noHarnessRes.errors.join(', '));
+  assert.deepEqual(noHarnessRes.value.harnesses, []);
+  assert.deepEqual(noHarnessRes.value.customHarnesses, []);
+
+  const unknownHarness = buildConfigFromPreset('lightweight', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    harnesses: ['not-a-real-harness'],
+  });
+  const unknownHarnessRes = validateConfig(unknownHarness);
+  assert.equal(unknownHarnessRes.valid, false);
+  assert.match(unknownHarnessRes.errors.join(' '), /Unknown harness/i);
+
+  // Legacy upgrade: omitted includeCliFallback defaults to true when linear + antigravity, else false
+  const legacyLinearAntigravity = {
+    ...buildConfigFromPreset('spec-driven', {
+      project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+      harnesses: ['claude-code', 'antigravity'],
+    }),
+    providers: {
+      source: { id: 'github', customName: null, notes: null },
+      issues: { id: 'linear', projectHint: 'Core', customName: null, notes: null },
+      ci: { id: 'github-actions', customName: null, notes: null },
+      specs: { id: 'in-repo', specsDir: 'docs/specs', plansDir: 'docs/plans', customName: null, notes: null },
+    },
+  };
+  const legacyUpgradeRes = validateConfig(legacyLinearAntigravity);
+  assert.equal(legacyUpgradeRes.valid, true, legacyUpgradeRes.errors.join(', '));
+  assert.equal(legacyUpgradeRes.value.providers.issues.includeCliFallback, true);
+
+  const freshLinearNoFlag = {
+    ...legacyLinearAntigravity,
+    harnesses: [],
+  };
+  assert.equal(
+    validateConfig(freshLinearNoFlag).value.providers.issues.includeCliFallback,
+    false,
+  );
+
+  const explicitCliFallback = buildConfigFromPreset('spec-driven', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    providers: {
+      issues: { id: 'linear', projectHint: 'Core', includeCliFallback: true },
+    },
+  });
+  assert.equal(
+    validateConfig(explicitCliFallback).value.providers.issues.includeCliFallback,
+    true,
+  );
+
+  const badCliFallbackType = buildConfigFromPreset('spec-driven', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    providers: {
+      issues: { id: 'linear', includeCliFallback: 'yes' },
+    },
+  });
+  const badCliFallbackRes = validateConfig(badCliFallbackType);
+  assert.equal(badCliFallbackRes.valid, false);
+  assert.match(
+    badCliFallbackRes.errors.join(' '),
+    /providers\.issues\.includeCliFallback must be a boolean\./,
+  );
 
   const customHarnessOnly = buildConfigFromPreset('lightweight', {
     project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },

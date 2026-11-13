@@ -1,6 +1,6 @@
-# Linear CLI Fallback for Antigravity Remote Sessions
+# Linear CLI Fallback for Remote Agent Sessions
 
-When a Linear MCP server is connected in the current Antigravity session, use the MCP tools directly. When no Linear MCP server is connected (such as in a remote Antigravity workspace), bootstrap and use `.agents/references/linear-cli.mjs`.
+When a Linear MCP server is connected in the current session, use the MCP tools directly. When no Linear MCP server is connected (such as in a remote cloud or Antigravity workspace without interactive MCP OAuth), bootstrap and use `.agents/references/linear-cli.mjs`.
 
 Default Linear project hint for this repository: `reporig`.
 

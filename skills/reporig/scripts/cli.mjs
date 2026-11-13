@@ -24,6 +24,7 @@ import {
 } from './schema.mjs';
 import {
   checkPackUpdates,
+  syncClaudeSkillsBridge,
   syncSkillPacks,
   updateInstalledPacks,
 } from './skills-manager.mjs';
@@ -231,23 +232,6 @@ async function handleInspect(restArgs) {
   writeJson(result, 0);
 }
 
-function inferRepoHarnesses(cwd) {
-  const detected = [];
-  if (isFile(path.join(cwd, 'CLAUDE.md')) || isDirectory(path.join(cwd, '.claude'))) {
-    detected.push('claude-code');
-  }
-  if (isDirectory(path.join(cwd, '.cursor')) || isFile(path.join(cwd, '.cursorrules'))) {
-    detected.push('cursor');
-  }
-  if (isFile(path.join(cwd, '.github', 'copilot-instructions.md'))) {
-    detected.push('github-copilot');
-  }
-  if (isDirectory(path.join(cwd, '.codex'))) {
-    detected.push('codex');
-  }
-  return detected.length > 0 ? detected : ['claude-code'];
-}
-
 async function handlePreset(restArgs) {
   const values = parseSubcommandFlags(restArgs, {
     id: { type: 'string' },
@@ -320,7 +304,6 @@ async function handlePreset(restArgs) {
       packageManager: inspection.packageManager,
       commands: inspection.commands,
     },
-    harnesses: inferRepoHarnesses(cwd),
     sdlc: sdlcOverrides,
     providers: {
       source: {
@@ -404,6 +387,17 @@ function restoreOptionalTextFile(filePath, previousContent) {
   fs.writeFileSync(filePath, previousContent, 'utf8');
 }
 
+function safeLstat(targetPath) {
+  try {
+    return fs.lstatSync(targetPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return null;
+    }
+    throw err;
+  }
+}
+
 function capturePreApplySnapshot(
   cwd,
   existingAgentsMd,
@@ -412,8 +406,17 @@ function capturePreApplySnapshot(
 ) {
   const agentsDir = path.join(cwd, '.agents');
   const refsDir = path.join(agentsDir, 'references');
+  const claudeDir = path.join(cwd, '.claude');
+  const claudeSkillsPath = path.join(claudeDir, 'skills');
+  const claudeSkillsStat = safeLstat(claudeSkillsPath);
   const hadAgentsDir = isDirectory(agentsDir);
   const hadReferencesDir = isDirectory(refsDir);
+  const hadClaudeDir = isDirectory(claudeDir);
+  const claudeSkillsLinkTarget =
+    claudeSkillsStat && claudeSkillsStat.isSymbolicLink()
+      ? fs.readlinkSync(claudeSkillsPath)
+      : null;
+  const hadClaudeSkillsEntry = claudeSkillsStat !== null;
   const managedReferences = new Map();
 
   if (hadReferencesDir) {
@@ -434,6 +437,9 @@ function capturePreApplySnapshot(
     existingGitignore,
     hadAgentsDir,
     hadReferencesDir,
+    hadClaudeDir,
+    hadClaudeSkillsEntry,
+    claudeSkillsLinkTarget,
     managedReferences,
   };
 }
@@ -457,7 +463,10 @@ function restorePreApplySnapshot(cwd, snapshot, mutationFlags) {
 
     if (!snapshot.hadReferencesDir) {
       if (isDirectory(refsDir)) {
-        for (const managedName of MANAGED_REFERENCE_FILES) {
+        for (const managedName of [
+          ...MANAGED_REFERENCE_FILES,
+          ...LEGACY_MANAGED_REFERENCE_FILES,
+        ]) {
           fs.rmSync(path.join(refsDir, managedName), { force: true });
         }
         if (fs.readdirSync(refsDir).length === 0) {
@@ -493,6 +502,27 @@ function restorePreApplySnapshot(cwd, snapshot, mutationFlags) {
       fs.readdirSync(agentsDir).length === 0
     ) {
       fs.rmdirSync(agentsDir);
+    }
+  }
+  if (mutationFlags.claudeBridgeSynced) {
+    const claudeDir = path.join(cwd, '.claude');
+    const claudeSkillsPath = path.join(claudeDir, 'skills');
+    if (!snapshot.hadClaudeSkillsEntry) {
+      fs.rmSync(claudeSkillsPath, { recursive: true, force: true });
+    } else if (snapshot.claudeSkillsLinkTarget !== null) {
+      const curStat = safeLstat(claudeSkillsPath);
+      if (!curStat || !curStat.isSymbolicLink()) {
+        fs.rmSync(claudeSkillsPath, { recursive: true, force: true });
+        fs.mkdirSync(claudeDir, { recursive: true });
+        fs.symlinkSync(snapshot.claudeSkillsLinkTarget, claudeSkillsPath, 'dir');
+      }
+    }
+    if (
+      !snapshot.hadClaudeDir &&
+      isDirectory(claudeDir) &&
+      fs.readdirSync(claudeDir).length === 0
+    ) {
+      fs.rmdirSync(claudeDir);
     }
   }
 }
@@ -536,7 +566,7 @@ async function handleApply(restArgs) {
   });
   const claudeMdResult = applyClaudeMd({
     existingContent: existingClaudeMd,
-    includeClaudeBridge: config.harnesses.includes('claude-code'),
+    includeClaudeBridge: true,
   });
   const plannedReferenceFiles = [...renderReferenceFiles(config).keys()].sort();
   const gitignoreCheck = computeGitignoreUpdate(existingGitignore);
@@ -603,6 +633,7 @@ async function handleApply(restArgs) {
     claudeMdWritten: false,
     referencesSynced: false,
     gitignoreWritten: false,
+    claudeBridgeSynced: false,
   };
 
   let referencesResult;
@@ -632,6 +663,17 @@ async function handleApply(restArgs) {
     }
 
     if (skipSkills) {
+      const existingManaged = config.skills.packs.flatMap((p) =>
+        Array.isArray(p.installedDirs) ? p.installedDirs : [],
+      );
+      if (isDirectory(path.join(cwd, '.agents', 'skills', 'reporig'))) {
+        existingManaged.push('reporig');
+      }
+      syncClaudeSkillsBridge({
+        cwd,
+        managedDirs: existingManaged,
+      });
+      mutationFlags.claudeBridgeSynced = true;
       skillsSummary = {
         skipped: true,
         packs: config.skills.packs,
@@ -645,6 +687,7 @@ async function handleApply(restArgs) {
         previousPacks,
         selfSkillDir: SELF_SKILL_DIR,
       });
+      mutationFlags.claudeBridgeSynced = true;
       nextPacks = syncResult.packs;
       skillsSummary = {
         skipped: false,

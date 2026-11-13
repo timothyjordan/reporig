@@ -294,7 +294,7 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
     CLAUDE_MD_PATH,
     REPORIG_JSON_PATH,
     README_MD_PATH,
-    path.join(REPO_ROOT, '.agents', 'references', 'linear-antigravity-shim.md'),
+    path.join(REPO_ROOT, '.agents', 'references', 'linear-cli-shim.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
   ]) {
     assert.equal(
@@ -317,12 +317,7 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   assert.equal(cfg.project.packageManager, 'npm');
   assert.equal(cfg.project.commands.install, 'npm install');
   assert.equal(cfg.project.commands.testUnit, 'npm test');
-  assert.deepEqual(cfg.harnesses, [
-    'claude-code',
-    'antigravity',
-    'codex',
-    'cursor',
-  ]);
+  assert.deepEqual(cfg.harnesses, []);
   assert.equal(cfg.sdlc.preset, 'adversarial-zero-trust');
   assert.equal(cfg.sdlc.prGate, 'local-test-before-pr');
   assert.equal(cfg.sdlc.mergeGate, 'explicit-user-approval');
@@ -335,6 +330,7 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   assert.equal(cfg.providers.source.id, 'github');
   assert.equal(cfg.providers.issues.id, 'linear');
   assert.equal(cfg.providers.issues.projectHint, 'reporig');
+  assert.equal(cfg.providers.issues.includeCliFallback, true);
   assert.equal(cfg.providers.ci.id, 'github-actions');
   assert.equal(cfg.providers.specs.id, 'in-repo');
   assert.equal(cfg.providers.specs.specsDir, 'docs/superpowers/specs');
@@ -509,7 +505,7 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
     AGENTS_MD_PATH,
     CLAUDE_MD_PATH,
     REPORIG_JSON_PATH,
-    path.join(REPO_ROOT, '.agents', 'references', 'linear-antigravity-shim.md'),
+    path.join(REPO_ROOT, '.agents', 'references', 'linear-cli-shim.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
     SELF_TEST_PATH,
   ];

@@ -11,6 +11,7 @@ import {
 } from '../skills/reporig/scripts/schema.mjs';
 import {
   discoverSkillsInClone,
+  syncClaudeSkillsBridge,
   syncSkillPacks,
   checkPackUpdates,
   updateInstalledPacks,
@@ -1136,6 +1137,143 @@ test('TJ-1967: pack discovery installs only published skills, ignores upstream w
   assert.equal(
     Object.prototype.hasOwnProperty.call(filterUpdate.packs[1], 'includePaths'),
     false,
+  );
+});
+
+test('syncClaudeSkillsBridge manages relative symlink, non-dangling empty state, pre-existing user .claude/skills directory, copy fallback, and universal harnessNotes', async (t) => {
+  // 1. No dangling link when .agents/skills does not exist (and cleans up stale ../.agents/skills symlink)
+  const emptyRepo = createTempDir(t, 'reporig-bridge-empty-');
+  assert.deepEqual(syncClaudeSkillsBridge({ cwd: emptyRepo }), { mode: 'none' });
+  assert.equal(fs.existsSync(path.join(emptyRepo, '.claude')), false);
+
+  fs.mkdirSync(path.join(emptyRepo, '.claude'), { recursive: true });
+  fs.symlinkSync('../.agents/skills', path.join(emptyRepo, '.claude', 'skills'), 'dir');
+  assert.deepEqual(syncClaudeSkillsBridge({ cwd: emptyRepo }), { mode: 'none' });
+  assert.throws(() => fs.lstatSync(path.join(emptyRepo, '.claude', 'skills')));
+  assert.equal(fs.existsSync(path.join(emptyRepo, '.claude')), false);
+
+  // 2. Normal syncSkillPacks + updateInstalledPacks maintains relative symlink .claude/skills -> ../.agents/skills
+  const packRepo = createGitFixtureRepo(t, 'bridge-pack', {
+    'skills/bridge-alpha/SKILL.md': '---\nname: bridge-alpha\n---\n# Alpha v1\n',
+  });
+  const symlinkRepo = createTempDir(t, 'reporig-bridge-symlink-');
+  const symlinkCfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'acme/bridge-pack',
+            url: packRepo.url,
+            kind: 'custom',
+            installedDirs: [],
+          },
+        ],
+      },
+    }),
+  ).value;
+
+  const synced = await syncSkillPacks({ cwd: symlinkRepo, config: symlinkCfg });
+  const claudeSkillsLink = path.join(symlinkRepo, '.claude', 'skills');
+  assert.equal(fs.lstatSync(claudeSkillsLink).isSymbolicLink(), true);
+  assert.equal(fs.readlinkSync(claudeSkillsLink), '../.agents/skills');
+  assert.match(
+    fs.readFileSync(path.join(claudeSkillsLink, 'bridge-alpha', 'SKILL.md'), 'utf8'),
+    /Alpha v1/,
+  );
+
+  // Universal harnessNotes when harnesses is []
+  const updateCheck = await checkPackUpdates({
+    cwd: symlinkRepo,
+    config: { ...symlinkCfg, skills: { ...symlinkCfg.skills, packs: synced.packs } },
+    selfRepoUrl: null,
+  });
+  assert.equal(updateCheck.harnessNotes.length, 1);
+  assert.match(updateCheck.harnessNotes[0], /\.agents\/skills\//);
+  assert.match(updateCheck.harnessNotes[0], /\.claude\/skills\//);
+
+  // 3. Custom user symlink pointing elsewhere is preserved untouched
+  const customTarget = createTempDir(t, 'reporig-custom-claude-target-');
+  const customLinkRepo = createTempDir(t, 'reporig-bridge-custom-link-');
+  writeFiles(customLinkRepo, {
+    '.agents/skills/some-skill/SKILL.md': '---\nname: some-skill\n---\n# Some\n',
+  });
+  fs.mkdirSync(path.join(customLinkRepo, '.claude'), { recursive: true });
+  fs.symlinkSync(customTarget, path.join(customLinkRepo, '.claude', 'skills'), 'dir');
+  assert.deepEqual(
+    syncClaudeSkillsBridge({ cwd: customLinkRepo, managedDirs: ['some-skill'] }),
+    { mode: 'custom-preserved' },
+  );
+  assert.equal(
+    fs.readlinkSync(path.join(customLinkRepo, '.claude', 'skills')),
+    customTarget,
+  );
+
+  // 4. Pre-existing real .claude/skills directory preserves user skills and creates per-skill links, pruning removed links on deselection
+  const realDirRepo = createTempDir(t, 'reporig-bridge-per-skill-');
+  writeFiles(realDirRepo, {
+    '.claude/skills/my-claude-skill/SKILL.md':
+      '---\nname: my-claude-skill\n---\n# User Claude Skill\n',
+  });
+  const perSkillSync = await syncSkillPacks({ cwd: realDirRepo, config: symlinkCfg });
+  const realClaudeSkills = path.join(realDirRepo, '.claude', 'skills');
+  assert.equal(fs.lstatSync(realClaudeSkills).isDirectory(), true);
+  assert.equal(fs.lstatSync(realClaudeSkills).isSymbolicLink(), false);
+  assert.equal(
+    fs.lstatSync(path.join(realClaudeSkills, 'bridge-alpha')).isSymbolicLink(),
+    true,
+  );
+  assert.equal(
+    fs.readlinkSync(path.join(realClaudeSkills, 'bridge-alpha')),
+    '../../.agents/skills/bridge-alpha',
+  );
+  assert.match(
+    fs.readFileSync(
+      path.join(realClaudeSkills, 'my-claude-skill', 'SKILL.md'),
+      'utf8',
+    ),
+    /User Claude Skill/,
+  );
+
+  // Deselect pack: bridge-alpha per-skill link is pruned while my-claude-skill stays intact
+  const deselectCfg = validateConfig(
+    buildConfigFromPreset('lightweight', { skills: { packs: [] } }),
+  ).value;
+  await syncSkillPacks({
+    cwd: realDirRepo,
+    config: deselectCfg,
+    previousPacks: perSkillSync.packs,
+  });
+  assert.throws(() => fs.lstatSync(path.join(realClaudeSkills, 'bridge-alpha')));
+  assert.equal(
+    fs.existsSync(path.join(realClaudeSkills, 'my-claude-skill', 'SKILL.md')),
+    true,
+  );
+
+  // 5. EPERM on symlink creation falls back to directory copies
+  const copyRepo = createTempDir(t, 'reporig-bridge-copy-fallback-');
+  writeFiles(copyRepo, {
+    '.agents/skills/copied-skill/SKILL.md':
+      '---\nname: copied-skill\n---\n# Copied Skill\n',
+  });
+  const denySymlink = () => {
+    throw Object.assign(new Error('symlink not permitted'), { code: 'EPERM' });
+  };
+  const copyRes = syncClaudeSkillsBridge({
+    cwd: copyRepo,
+    managedDirs: ['copied-skill'],
+    symlinkImpl: denySymlink,
+  });
+  assert.deepEqual(copyRes, { mode: 'copy' });
+  assert.equal(
+    fs.lstatSync(path.join(copyRepo, '.claude', 'skills')).isSymbolicLink(),
+    false,
+  );
+  assert.match(
+    fs.readFileSync(
+      path.join(copyRepo, '.claude', 'skills', 'copied-skill', 'SKILL.md'),
+      'utf8',
+    ),
+    /Copied Skill/,
   );
 });
 

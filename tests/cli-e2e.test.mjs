@@ -190,7 +190,8 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
   assert.equal(draft.project.name, 'vite-ts-portal');
   assert.equal(draft.project.packageManager, 'pnpm');
   assert.deepEqual(draft.project.commands, inspectSetup.json.commands);
-  assert.deepEqual(draft.harnesses, ['claude-code']);
+  assert.deepEqual(draft.harnesses, []);
+  assert.equal(draft.providers.issues.includeCliFallback, false);
   assert.equal(draft.sdlc.preset, 'adversarial-zero-trust');
   assert.equal(draft.sdlc.e2eTool, 'playwright');
   assert.equal(draft.sdlc.writingStyle.noEmDashes, false);
@@ -208,11 +209,11 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
     ],
   );
 
-  // 3. Customize draft to use local git skill repos + claude-code + antigravity + linear, validate, dry-run, then apply
-  draft.harnesses = ['claude-code', 'antigravity'];
+  // 3. Customize draft to use local git skill repos + linear with includeCliFallback, validate, dry-run, then apply
   draft.providers.issues = {
     id: 'linear',
     projectHint: 'Portal Core',
+    includeCliFallback: true,
     customName: null,
     notes: null,
   };
@@ -232,6 +233,7 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
       installedDirs: [],
       commitSha: null,
       installedAt: null,
+      includePaths: ['SKILL.md'],
     },
     {
       source: 'acme/ui-polish',
@@ -266,6 +268,7 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
   assert.match(dryRunRes.json.agentsMdPreview, /<!-- reporig:start -->/);
   assert.match(dryRunRes.json.agentsMdPreview, /<!-- reporig:end -->/);
   assert.equal(dryRunRes.json.claudeMdWouldWrite, true);
+  assert.deepEqual(dryRunRes.json.skills.plannedPacks[1].includePaths, ['SKILL.md']);
   assert.equal(dryRunRes.json.gitignoreWouldUpdate, true);
   assert.match(dryRunRes.json.eslintWarning ?? '', /eslint\.config\.js/);
   assert.match(dryRunRes.json.eslintWarning ?? '', /\.agents/);
@@ -292,7 +295,7 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
   );
   assert.match(agentsMdContent, /<!-- reporig:start -->/);
   assert.match(agentsMdContent, /<!-- reporig:end -->/);
-  assert.match(agentsMdContent, /linear-antigravity-shim\.md/);
+  assert.match(agentsMdContent, /linear-cli-shim\.md/);
   assert.match(agentsMdContent, /`acme\/spec-oracle`/);
   assert.doesNotMatch(agentsMdContent, /testbotpro-workflow\.md/);
   assert.match(agentsMdContent, /playwright-e2e\.md/);
@@ -304,7 +307,7 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
 
   const refsDir = path.join(targetRepo, '.agents', 'references');
   assert.equal(
-    fs.existsSync(path.join(refsDir, 'linear-antigravity-shim.md')),
+    fs.existsSync(path.join(refsDir, 'linear-cli-shim.md')),
     true,
   );
   assert.equal(fs.existsSync(path.join(refsDir, 'linear-cli.mjs')), true);
@@ -313,6 +316,13 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
   assert.equal(fs.existsSync(path.join(refsDir, 'spine-precedence.md')), false);
 
   const skillsDir = path.join(targetRepo, '.agents', 'skills');
+  const claudeSkillsLink = path.join(targetRepo, '.claude', 'skills');
+  assert.equal(fs.lstatSync(claudeSkillsLink).isSymbolicLink(), true);
+  assert.equal(fs.readlinkSync(claudeSkillsLink), '../.agents/skills');
+  assert.equal(
+    fs.existsSync(path.join(claudeSkillsLink, 'spec-oracle', 'SKILL.md')),
+    true,
+  );
   assert.equal(
     fs.existsSync(path.join(skillsDir, 'reporig', 'scripts', 'cli.mjs')),
     true,
@@ -549,10 +559,9 @@ test('preset smart defaults adapt to non-JS backend repos and Playwright script 
     ['obra/superpowers'],
   );
 
-  // Switch harnesses to codex only (no CLAUDE.md should be written) and apply with --skip-skills
+  // Apply with --skip-skills: CLAUDE.md is universally written, while neither .agents/skills nor .claude/skills dangling symlink is created
   const cfg = {
     ...pyPreset.json,
-    harnesses: ['codex'],
   };
   const cfgPath = path.join(pyRepo, '.agents', 'reporig.json');
   fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
@@ -561,11 +570,18 @@ test('preset smart defaults adapt to non-JS backend repos and Playwright script 
   const applySkip = runCli(['apply', '--cwd', pyRepo, '--skip-skills']);
   assert.equal(applySkip.status, 0, `apply --skip-skills failed: ${applySkip.stderr}`);
   assert.equal(applySkip.json.agentsMd.appendedToUnfencedFile, true);
-  assert.equal(applySkip.json.claudeMd.written, false);
+  assert.equal(applySkip.json.claudeMd.written, true);
   assert.equal(applySkip.json.skills.skipped, true);
   assert.equal(applySkip.json.gitignoreUpdated, true);
-  assert.equal(fs.existsSync(path.join(pyRepo, 'CLAUDE.md')), false);
+  assert.equal(
+    fs.readFileSync(path.join(pyRepo, 'CLAUDE.md'), 'utf8'),
+    '@AGENTS.md\n',
+  );
   assert.equal(fs.existsSync(path.join(pyRepo, '.agents', 'skills')), false);
+  assert.throws(
+    () => fs.lstatSync(path.join(pyRepo, '.claude', 'skills')),
+    'Expected apply --skip-skills without .agents/skills not to create dangling .claude/skills symlink',
+  );
   assert.equal(
     fs.readFileSync(path.join(pyRepo, '.gitignore'), 'utf8'),
     '.env*\n!.env.example\n',
@@ -608,7 +624,7 @@ test('preset smart defaults adapt to non-JS backend repos and Playwright script 
   assert.equal(pwTddPreset.status, 0);
   assert.equal(pwTddPreset.json.sdlc.e2eTool, 'playwright');
 
-  // Verify repo-local harness markers (.cursor and .github/copilot-instructions.md) infer matching harnesses
+  // Verify preset always emits universal harnesses: [] regardless of repo-local editor files
   const markerRepo = createTempDir(t, 'reporig-e2e-harness-markers-');
   writeFiles(markerRepo, {
     '.cursor/rules/general.mdc': '# Cursor Rule\n',
@@ -616,7 +632,7 @@ test('preset smart defaults adapt to non-JS backend repos and Playwright script 
   });
   const markerPreset = runCli(['preset', '--id', 'lightweight', '--cwd', markerRepo]);
   assert.equal(markerPreset.status, 0);
-  assert.deepEqual(markerPreset.json.harnesses, ['cursor', 'github-copilot']);
+  assert.deepEqual(markerPreset.json.harnesses, []);
 });
 
 test('vendored .agents/skills/reporig/scripts/cli.mjs update-skills without --packs updates self-vendored reporig skill and .reporig-sha', (t) => {
@@ -956,6 +972,11 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
     false,
     'Expected .agents directory to be removed cleanly on fresh setup failure',
   );
+  assert.equal(
+    fs.existsSync(path.join(freshRepo, '.claude')),
+    false,
+    'Expected .claude directory not to be left behind on fresh setup failure',
+  );
 
   // Part B: Update mode rollback restores prior AGENTS.md, CLAUDE.md, .gitignore, .agents/references, and .agents/reporig.json byte-for-byte
   const existingRepo = createTempDir(t, 'reporig-e2e-rollback-update-');
@@ -999,11 +1020,17 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
   ]);
   assert.equal(initialApply.status, 0, initialApply.stderr);
 
-  // Add an unmanaged custom reference file and capture snapshots before failing update
+  // Add an unmanaged custom reference file and custom CLAUDE.md note, then capture snapshots before failing update
   const customRefPath = path.join(existingRepo, '.agents', 'references', 'team-notes.md');
   fs.writeFileSync(customRefPath, '# Team Notes\n', 'utf8');
+  fs.writeFileSync(
+    path.join(existingRepo, 'CLAUDE.md'),
+    '# Custom Claude Notes Without Bridge\n',
+    'utf8',
+  );
 
   const beforeAgentsMd = fs.readFileSync(path.join(existingRepo, 'AGENTS.md'), 'utf8');
+  const beforeClaudeMd = fs.readFileSync(path.join(existingRepo, 'CLAUDE.md'), 'utf8');
   const beforeReporigJson = fs.readFileSync(
     path.join(existingRepo, '.agents', 'reporig.json'),
     'utf8',
@@ -1013,10 +1040,10 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
     'utf8',
   );
 
-  // Attempt an update that enables claude-code + linear + antigravity, disables playwright, and adds a broken pack URL
+  // Attempt an update that enables linear + includeCliFallback, disables playwright, and adds a broken pack URL
   const brokenUpdate = {
     ...JSON.parse(beforeReporigJson),
-    harnesses: ['claude-code', 'antigravity'],
+    harnesses: [],
     sdlc: {
       ...JSON.parse(beforeReporigJson).sdlc,
       e2eTool: 'none',
@@ -1027,6 +1054,7 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
       issues: {
         id: 'linear',
         projectHint: 'Core',
+        includeCliFallback: true,
         customName: null,
         notes: null,
       },
@@ -1068,9 +1096,14 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
     'Expected AGENTS.md restored byte-for-byte on update failure',
   );
   assert.equal(
-    fs.existsSync(path.join(existingRepo, 'CLAUDE.md')),
-    false,
-    'Expected newly created CLAUDE.md removed on update failure',
+    fs.readFileSync(path.join(existingRepo, 'CLAUDE.md'), 'utf8'),
+    beforeClaudeMd,
+    'Expected CLAUDE.md restored byte-for-byte on update failure',
+  );
+  assert.equal(
+    fs.readlinkSync(path.join(existingRepo, '.claude', 'skills')),
+    '../.agents/skills',
+    'Expected .claude/skills symlink preserved on update failure',
   );
   assert.equal(
     fs.readFileSync(path.join(existingRepo, '.gitignore'), 'utf8'),
@@ -1092,10 +1125,10 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
   );
   assert.equal(
     fs.existsSync(
-      path.join(existingRepo, '.agents', 'references', 'linear-antigravity-shim.md'),
+      path.join(existingRepo, '.agents', 'references', 'linear-cli-shim.md'),
     ),
     false,
-    'Expected newly written linear-antigravity-shim.md removed on update failure',
+    'Expected newly written linear-cli-shim.md removed on update failure',
   );
   assert.equal(
     fs.existsSync(path.join(existingRepo, '.agents', 'references', 'linear-cli.mjs')),

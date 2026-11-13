@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "reporigVersion": "0.1.0",
-  "updatedAt": "2026-11-13T22:18:53.023Z",
+  "updatedAt": "2026-11-13T23:25:37.296Z",
   "project": {
     "name": "reporig",
     "description": "Portable zero-trust workflow engine and unified /reporig skill that rigs repositories with deterministic AGENTS.md rules and curated skills across AI coding harnesses.",
@@ -16,12 +16,7 @@
       "testE2e": null
     }
   },
-  "harnesses": [
-    "claude-code",
-    "antigravity",
-    "codex",
-    "cursor"
-  ],
+  "harnesses": [],
   "customHarnesses": [],
   "sdlc": {
     "preset": "adversarial-zero-trust",
@@ -66,7 +61,8 @@
       "id": "linear",
       "customName": null,
       "notes": null,
-      "projectHint": "reporig"
+      "projectHint": "reporig",
+      "includeCliFallback": true
     },
     "ci": {
       "id": "github-actions",
