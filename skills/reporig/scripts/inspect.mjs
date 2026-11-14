@@ -1431,9 +1431,31 @@ function inspectBrownfield(
     }
   }
 
-  const claudeSkills = claudeSkillsIsSymlinkToAgents
-    ? []
-    : scanSkillsDirectory(claudeSkillsDir);
+  const isWholeDirClaudeMirror = isFile(
+    path.join(claudeSkillsDir, '.reporig-mirror'),
+  );
+  const claudeSkills =
+    claudeSkillsIsSymlinkToAgents || isWholeDirClaudeMirror
+      ? []
+      : scanSkillsDirectory(claudeSkillsDir).filter((name) => {
+          const entryPath = path.join(claudeSkillsDir, name);
+          if (isFile(path.join(entryPath, '.reporig-mirror'))) {
+            return false;
+          }
+          const agentEntryPath = path.join(agentsSkillsDir, name);
+          if (isDirectory(agentEntryPath)) {
+            try {
+              if (
+                fs.realpathSync(entryPath) === fs.realpathSync(agentEntryPath)
+              ) {
+                return false;
+              }
+            } catch {
+              // Keep scanning if realpath fails
+            }
+          }
+          return true;
+        });
   const skillsLockParsed = parseSkillsLock(rootDir);
   const { recognizedPacks, customSkills } = classifyBrownfieldSkills({
     agentsSkills,

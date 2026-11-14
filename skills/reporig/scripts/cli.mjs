@@ -34,6 +34,7 @@ import {
 import {
   checkPackUpdates,
   previewBrownfieldSkillOps,
+  syncClaudeSkillsBridge,
   syncSkillPacks,
   updateInstalledPacks,
 } from './skills-manager.mjs';
@@ -190,6 +191,10 @@ function computeGitignoreUpdate(existingContent) {
 }
 
 function checkEslintIgnoreHygiene(cwd) {
+  const hasClaudeCopyMirror = isFile(
+    path.join(cwd, '.claude', 'skills', '.reporig-mirror'),
+  );
+
   for (const candidate of FLAT_ESLINT_CONFIG_FILES) {
     const fullPath = path.join(cwd, candidate);
     if (!isFile(fullPath)) {
@@ -199,6 +204,9 @@ function checkEslintIgnoreHygiene(cwd) {
     if (!/\.agents\b/.test(content)) {
       return `Found ${candidate} without ".agents/**" in ignores; ask the user for confirmation to add ".agents/**" to ESLint ignores so vendored skills do not trip project lint rules.`;
     }
+    if (hasClaudeCopyMirror && !/\.claude\b/.test(content)) {
+      return `Found ${candidate} without ".claude/**" in ignores while .claude/skills is a copied directory mirror; ask the user for confirmation to add ".claude/**" to ESLint ignores so mirrored skill scripts do not trip project lint rules.`;
+    }
     return null;
   }
 
@@ -207,6 +215,9 @@ function checkEslintIgnoreHygiene(cwd) {
     const content = fs.readFileSync(legacyIgnorePath, 'utf8');
     if (!/\.agents\b/.test(content)) {
       return 'Found .eslintignore without ".agents/"; ask the user for confirmation to add ".agents/**" to .eslintignore so vendored skills do not trip project lint rules.';
+    }
+    if (hasClaudeCopyMirror && !/\.claude\b/.test(content)) {
+      return 'Found .eslintignore without ".claude/"; ask the user for confirmation to add ".claude/**" to .eslintignore so mirrored skill scripts do not trip project lint rules.';
     }
   }
 
@@ -246,26 +257,6 @@ async function handleInspect(restArgs) {
   const cwd = resolveExistingCwd(values.cwd);
   const result = await inspectRepo(cwd);
   writeJson(result, 0);
-}
-
-function inferRepoHarnesses(cwd) {
-  const detected = [];
-  if (
-    findCaseInsensitiveRootFile(cwd, 'CLAUDE.md').exists ||
-    isDirectory(path.join(cwd, '.claude'))
-  ) {
-    detected.push('claude-code');
-  }
-  if (isDirectory(path.join(cwd, '.cursor')) || isFile(path.join(cwd, '.cursorrules'))) {
-    detected.push('cursor');
-  }
-  if (isFile(path.join(cwd, '.github', 'copilot-instructions.md'))) {
-    detected.push('github-copilot');
-  }
-  if (isDirectory(path.join(cwd, '.codex'))) {
-    detected.push('codex');
-  }
-  return detected.length > 0 ? detected : ['claude-code'];
 }
 
 async function handlePreset(restArgs) {
@@ -340,7 +331,6 @@ async function handlePreset(restArgs) {
       packageManager: inspection.packageManager,
       commands: inspection.commands,
     },
-    harnesses: inferRepoHarnesses(cwd),
     sdlc: sdlcOverrides,
     providers: {
       source: {
@@ -647,6 +637,17 @@ function restoreOptionalTextFile(filePath, previousContent) {
   fs.writeFileSync(filePath, previousContent, 'utf8');
 }
 
+function safeLstat(targetPath) {
+  try {
+    return fs.lstatSync(targetPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return null;
+    }
+    throw err;
+  }
+}
+
 function restoreRootTextFile(
   cwd,
   canonicalName,
@@ -682,8 +683,17 @@ function capturePreApplySnapshot(
 ) {
   const agentsDir = path.join(cwd, '.agents');
   const refsDir = path.join(agentsDir, 'references');
+  const claudeDir = path.join(cwd, '.claude');
+  const claudeSkillsPath = path.join(claudeDir, 'skills');
+  const claudeSkillsStat = safeLstat(claudeSkillsPath);
   const hadAgentsDir = isDirectory(agentsDir);
   const hadReferencesDir = isDirectory(refsDir);
+  const hadClaudeDir = isDirectory(claudeDir);
+  const claudeSkillsLinkTarget =
+    claudeSkillsStat && claudeSkillsStat.isSymbolicLink()
+      ? fs.readlinkSync(claudeSkillsPath)
+      : null;
+  const hadClaudeSkillsEntry = claudeSkillsStat !== null;
   const existingReporigJson = readTextIfExists(
     path.join(agentsDir, 'reporig.json'),
   );
@@ -739,6 +749,9 @@ function capturePreApplySnapshot(
     existingReporigJson,
     hadAgentsDir,
     hadReferencesDir,
+    hadClaudeDir,
+    hadClaudeSkillsEntry,
+    claudeSkillsLinkTarget,
     managedReferences,
     legacyFiles,
   };
@@ -792,7 +805,10 @@ function restorePreApplySnapshot(cwd, snapshot, mutationFlags) {
 
     if (!snapshot.hadReferencesDir) {
       if (isDirectory(refsDir)) {
-        for (const managedName of MANAGED_REFERENCE_FILES) {
+        for (const managedName of [
+          ...MANAGED_REFERENCE_FILES,
+          ...LEGACY_MANAGED_REFERENCE_FILES,
+        ]) {
           fs.rmSync(path.join(refsDir, managedName), { force: true });
         }
         if (fs.readdirSync(refsDir).length === 0) {
@@ -828,6 +844,27 @@ function restorePreApplySnapshot(cwd, snapshot, mutationFlags) {
       fs.readdirSync(agentsDir).length === 0
     ) {
       fs.rmdirSync(agentsDir);
+    }
+  }
+  if (mutationFlags.claudeBridgeSynced) {
+    const claudeDir = path.join(cwd, '.claude');
+    const claudeSkillsPath = path.join(claudeDir, 'skills');
+    if (!snapshot.hadClaudeSkillsEntry) {
+      fs.rmSync(claudeSkillsPath, { recursive: true, force: true });
+    } else if (snapshot.claudeSkillsLinkTarget !== null) {
+      const curStat = safeLstat(claudeSkillsPath);
+      if (!curStat || !curStat.isSymbolicLink()) {
+        fs.rmSync(claudeSkillsPath, { recursive: true, force: true });
+        fs.mkdirSync(claudeDir, { recursive: true });
+        fs.symlinkSync(snapshot.claudeSkillsLinkTarget, claudeSkillsPath, 'dir');
+      }
+    }
+    if (
+      !snapshot.hadClaudeDir &&
+      isDirectory(claudeDir) &&
+      fs.readdirSync(claudeDir).length === 0
+    ) {
+      fs.rmdirSync(claudeDir);
     }
   }
 }
@@ -972,7 +1009,7 @@ async function handleApply(restArgs) {
     });
     claudeMdResult = applyClaudeMd({
       existingContent: existingClaudeMd,
-      includeClaudeBridge: config.harnesses.includes('claude-code'),
+      includeClaudeBridge: true,
       replaceExisting: replaceClaudeMd,
     });
     skillPreview = previewBrownfieldSkillOps({
@@ -992,12 +1029,8 @@ async function handleApply(restArgs) {
       ? existingAgentsFilename
       : null;
 
-  const claudeActive =
-    config.harnesses.includes('claude-code') || replaceClaudeMd;
   const claudeWouldNormalizeCaseFrom =
-    claudeActive &&
-    existingClaudeFilename &&
-    existingClaudeFilename !== 'CLAUDE.md'
+    existingClaudeFilename && existingClaudeFilename !== 'CLAUDE.md'
       ? existingClaudeFilename
       : null;
   const shouldWriteClaude = Boolean(
@@ -1056,6 +1089,12 @@ async function handleApply(restArgs) {
             source: pack.source,
             url: pack.url,
             kind: pack.kind,
+            ...(Array.isArray(pack.includePaths)
+              ? { includePaths: [...pack.includePaths] }
+              : {}),
+            ...(Array.isArray(pack.excludePaths)
+              ? { excludePaths: [...pack.excludePaths] }
+              : {}),
           })),
           adoptSkills: skillPreview.adoptSkills,
           wouldAdoptDirs: skillPreview.wouldAdoptDirs,
@@ -1087,6 +1126,7 @@ async function handleApply(restArgs) {
     claudeMdWritten: false,
     referencesSynced: false,
     gitignoreWritten: false,
+    claudeBridgeSynced: false,
     legacyFilesRemoved: false,
     reporigJsonWritten: false,
   };
@@ -1098,7 +1138,7 @@ async function handleApply(restArgs) {
   let persistedConfig;
 
   try {
-    // Write AGENTS.md, CLAUDE.md, references, and .gitignore before syncing skill packs so a local write failure (such as EACCES/EPERM on AGENTS.md) never leaves unrecorded skill directories in .agents/skills/, and roll back if syncSkillPacks throws.
+    // Write AGENTS.md, CLAUDE.md, references, and .gitignore before syncing skill packs so a local write failure (such as EACCES/EPERM on AGENTS.md) never leaves unrecorded skill directories in .agents/skills/, and roll back if syncSkillPacks or persisting reporig.json throws.
     writeCanonicalRootFile(
       cwd,
       'AGENTS.md',
@@ -1129,6 +1169,7 @@ async function handleApply(restArgs) {
       mutationFlags.gitignoreWritten = true;
     }
 
+    mutationFlags.claudeBridgeSynced = true;
     if (skipSkills) {
       if (migrateClaudeSkills !== null || pruneSkills.length > 0) {
         const syncResult = await syncSkillPacks({
@@ -1150,6 +1191,16 @@ async function handleApply(restArgs) {
           migratedClaudeDirs: syncResult.migratedClaudeDirs,
         };
       } else {
+        const existingManaged = config.skills.packs.flatMap((p) =>
+          Array.isArray(p.installedDirs) ? p.installedDirs : [],
+        );
+        if (isDirectory(path.join(cwd, '.agents', 'skills', 'reporig'))) {
+          existingManaged.push('reporig');
+        }
+        syncClaudeSkillsBridge({
+          cwd,
+          managedDirs: existingManaged,
+        });
         skillsSummary = {
           skipped: true,
           packs: config.skills.packs,

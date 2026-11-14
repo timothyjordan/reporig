@@ -93,9 +93,7 @@ export function buildConfigFromPreset(presetId, partialOverrides = {}) {
 
   const harnesses = hasExplicitHarnesses
     ? structuredClone(overrides.harnesses)
-    : hasExplicitCustomHarnesses
-      ? []
-      : ['claude-code'];
+    : [];
   const customHarnesses = hasExplicitCustomHarnesses
     ? structuredClone(overrides.customHarnesses)
     : [];
@@ -118,6 +116,15 @@ export function buildConfigFromPreset(presetId, partialOverrides = {}) {
 
   const defaultIssueProviderId =
     preset.issueCadence === 'none' ? 'none' : 'github-issues';
+  const resolvedIssueProviderId =
+    isPlainObject(providerOverrides.issues) &&
+    providerOverrides.issues.id !== undefined
+      ? providerOverrides.issues.id
+      : defaultIssueProviderId;
+  const defaultIncludeCliFallback =
+    resolvedIssueProviderId === 'linear' &&
+    Array.isArray(harnesses) &&
+    harnesses.includes('antigravity');
 
   return {
     schemaVersion: Object.prototype.hasOwnProperty.call(overrides, 'schemaVersion')
@@ -180,6 +187,7 @@ export function buildConfigFromPreset(presetId, partialOverrides = {}) {
       issues: {
         id: defaultIssueProviderId,
         projectHint: null,
+        includeCliFallback: defaultIncludeCliFallback,
         customName: null,
         notes: null,
         ...(isPlainObject(providerOverrides.issues)
@@ -315,12 +323,6 @@ export function validateConfig(raw) {
         notes: entry.notes ?? null,
       });
     });
-  }
-
-  if (normalizedHarnesses.length === 0 && normalizedCustomHarnesses.length === 0) {
-    errors.push(
-      'At least one coding harness is required in harnesses or customHarnesses.',
-    );
   }
 
   // Validate sdlc
@@ -461,9 +463,20 @@ export function validateConfig(raw) {
         if (!isNullableString(slotVal.projectHint)) {
           errors.push('providers.issues.projectHint must be a string or null.');
         }
+        if (
+          slotVal.includeCliFallback !== undefined &&
+          typeof slotVal.includeCliFallback !== 'boolean'
+        ) {
+          errors.push('providers.issues.includeCliFallback must be a boolean.');
+        }
         normalizedSlot.projectHint = isNonEmptyString(slotVal.projectHint)
           ? slotVal.projectHint.trim()
           : null;
+        normalizedSlot.includeCliFallback =
+          typeof slotVal.includeCliFallback === 'boolean'
+            ? slotVal.includeCliFallback
+            : slotVal.id === 'linear' &&
+              normalizedHarnesses.includes('antigravity');
       }
 
       if (slot === 'specs') {
@@ -535,6 +548,24 @@ export function validateConfig(raw) {
         if (!isNullableString(pack.installedAt)) {
           errors.push(`skills.packs[${index}].installedAt must be a string or null.`);
         }
+        if (
+          pack.includePaths !== undefined &&
+          (!Array.isArray(pack.includePaths) ||
+            !pack.includePaths.every(isNonEmptyString))
+        ) {
+          errors.push(
+            `skills.packs[${index}].includePaths must be an array of non-empty strings.`,
+          );
+        }
+        if (
+          pack.excludePaths !== undefined &&
+          (!Array.isArray(pack.excludePaths) ||
+            !pack.excludePaths.every(isNonEmptyString))
+        ) {
+          errors.push(
+            `skills.packs[${index}].excludePaths must be an array of non-empty strings.`,
+          );
+        }
 
         normalizedPacks.push({
           source: isNonEmptyString(pack.source) ? pack.source.trim() : '',
@@ -543,6 +574,14 @@ export function validateConfig(raw) {
           installedDirs: Array.isArray(installedDirs) ? [...installedDirs] : [],
           commitSha: pack.commitSha ?? null,
           installedAt: pack.installedAt ?? null,
+          ...(Array.isArray(pack.includePaths) &&
+          pack.includePaths.every(isNonEmptyString)
+            ? { includePaths: pack.includePaths.map((p) => p.trim()) }
+            : {}),
+          ...(Array.isArray(pack.excludePaths) &&
+          pack.excludePaths.every(isNonEmptyString)
+            ? { excludePaths: pack.excludePaths.map((p) => p.trim()) }
+            : {}),
         });
       });
     }

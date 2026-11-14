@@ -11,7 +11,7 @@ Rig a repository with portable, zero-trust agent rules, curated vendored skills,
 
 1. **Resolve `<skill-dir>` first:** Set `<skill-dir>` to the directory containing this `SKILL.md` file (whether loaded from a global skill folder, a harness plugin, `skills/reporig`, or a repo-vendored `.agents/skills/reporig` copy).
 2. **Always invoke the engine via `node`:** Run `node <skill-dir>/scripts/cli.mjs <subcommand> ...` for every inspection, preset draft, profile operation, validation, apply, and update check. Never invoke bare script paths without `node` and `<skill-dir>/`, because plugin packagers strip executable bits and current working directories vary.
-3. **Deterministic rendering only:** Never hand-edit content inside `<!-- reporig:start -->` and `<!-- reporig:end -->`, never hand-edit `<repo>/AGENTS.md` directly prior to `cli.mjs apply`, never invent bespoke `.harness/` manifests or custom hook scripts, and never hand-write stub skills in `.agents/skills/` for upstream packs. Always write configuration drafts to a temporary scratch `<draft-json>` file outside `<repo>/.agents/reporig.json` (never edit `<repo>/.agents/reporig.json` directly prior to `cli.mjs apply`), write any user-approved brownfield non-managed header reconciliation to a temporary scratch `<header-md>` file outside `<repo>/AGENTS.md`, and pass `--config <draft-json>` to `validate`, `apply --dry-run`, and `apply` (plus `--non-managed-header <header-md>` to `apply --dry-run` and `apply` when chosen by the user) so `node <skill-dir>/scripts/cli.mjs apply` generates `AGENTS.md`, `CLAUDE.md`, `.agents/references/*`, `.gitignore` hygiene, `.agents/skills/*`, and normalized `.agents/reporig.json`.
+3. **Deterministic rendering only:** Never hand-edit content inside `<!-- reporig:start -->` and `<!-- reporig:end -->`, never hand-edit `<repo>/AGENTS.md` directly prior to `cli.mjs apply`, never invent bespoke `.harness/` manifests or custom hook scripts, and never hand-write stub skills in `.agents/skills/` for upstream packs. Always write configuration drafts to a temporary scratch `<draft-json>` file outside `<repo>/.agents/reporig.json` (never edit `<repo>/.agents/reporig.json` directly prior to `cli.mjs apply`), write any user-approved brownfield non-managed header reconciliation to a temporary scratch `<header-md>` file outside `<repo>/AGENTS.md`, and pass `--config <draft-json>` to `validate`, `apply --dry-run`, and `apply` (plus `--non-managed-header <header-md>` to `apply --dry-run` and `apply` when chosen by the user) so `node <skill-dir>/scripts/cli.mjs apply` generates `AGENTS.md`, `CLAUDE.md`, `.agents/references/*`, `.gitignore` hygiene, `.agents/skills/*` (linked at `.claude/skills`), and normalized `.agents/reporig.json`.
 4. **Preserve human repo notes:** Content outside `<!-- reporig:start -->` and `<!-- reporig:end -->` belongs to maintainers. Never silently delete or overwrite existing custom prose in `AGENTS.md` or `CLAUDE.md`; reconcile brownfield non-managed headers via `--non-managed-header <header-md>` (and bridge migrated `CLAUDE.md` prose via `--replace-claude-md`) only when explicitly chosen by the user in Setup Mode.
 5. **Zero secrets in tracked files:** Never write API keys, tokens, or `.env` values into `.agents/reporig.json`, `AGENTS.md`, or `.agents/references/`.
 6. **Neutral presets, explicit runtime recommendations:** Present `SDLC_PRESETS`, `CURATED_SPINES`, and `CURATED_SKILLS` strictly from their neutral definitions in `<skill-dir>/scripts/catalog.mjs`. Never bake personal prose rules or unconfigured tools into preset descriptions; propose user-specific overrides only when backed by existing repository files, global rules already loaded in session context, or an opt-in local file scan.
@@ -65,7 +65,7 @@ node <skill-dir>/scripts/cli.mjs profiles list
       node <skill-dir>/scripts/cli.mjs profiles draft --name <profile-name> --cwd <repo>
       ```
       Note any repository `adaptations` (such as `sdlc.e2eTool`), ask the user to confirm, update, or clear `providers.issues.projectHint` whenever listed in `confirmationsNeeded`, set a concise 1 to 2 sentence `project.description`, write `<draft-json>` to a temporary scratch file outside `<repo>/.agents/reporig.json`, and jump directly to **Stage 4 Step 3** (`validate` -> optional Brownfield Reconciliation when `brownfield.hasFootprint` is `true` -> `apply --dry-run` -> `apply`).
-2. **Questionnaire Path (when `profiles` is empty or the user chooses the questionnaire):** Before Stage 1 in interactive runs, offer an **Optional Local Scan**: ask whether the user wants `/reporig` to scan third-party local agent configuration and rule files (`~/.claude/`, `~/.gemini/`, `~/.agents/`, `~/.codex/`, `~/.cursor/`, and local repository docs) to recommend active harnesses, custom `<owner>/<repo>` skill packs, SDLC providers, or workflow overrides. Aside from `reporig`'s own `profiles.json` managed via `cli.mjs profiles`, only read files outside `<repo>` when the user opts in; if they decline (or in headless runs without explicit permission), stay strictly inside `<repo>` and rely only on repository files and any global instructions already loaded in session context. Then walk through the 3-stage funnel.
+2. **Questionnaire Path (when `profiles` is empty or the user chooses the questionnaire):** Before Stage 1 in interactive runs, offer an **Optional Local Scan**: ask whether the user wants `/reporig` to scan third-party local agent configuration and rule files (`~/.claude/`, `~/.gemini/`, `~/.agents/`, `~/.codex/`, `~/.cursor/`, and local repository docs) to recommend custom `<owner>/<repo>` skill packs, SDLC providers, or workflow overrides. Aside from `reporig`'s own `profiles.json` managed via `cli.mjs profiles`, only read files outside `<repo>` when the user opts in; if they decline (or in headless runs without explicit permission), stay strictly inside `<repo>` and rely only on repository files and any global instructions already loaded in session context. Then walk through the 3-stage funnel.
 
 ### Stage 1: Curated Skill Packs and Multi-Spine Precedence
 
@@ -102,17 +102,16 @@ Present two skill buckets using smart defaults from `inspect`:
   4. `custom`: User write-in policy stored in `sdlc.prGateCustom`.
 3. Offer one-step acceptance of remaining preset defaults or targeted overrides (`commitCadence`, `pushCadence`, `e2eTool` such as `"playwright"`, `autonomy.askFirst`, `autonomy.never`, `autonomy.protectedPaths`, `writingStyle.plainEnglish`). When `brownfield.hasFootprint` is `true`, keep preset descriptions strictly neutral per Core Rule 6 while noting which neutral preset, `prGate`, `protectedPaths`, or `writingStyle.plainEnglish` setting aligns with rules already documented in the repo.
 
-### Stage 3: Coding Harnesses and SDLC Providers
+### Stage 3: SDLC Providers
 
-Confirm harnesses and provider slots (every slot supports `custom` write-ins; when `brownfield.hasFootprint` is `true`, highlight harnesses, issue trackers, or spec paths already evidenced by existing repo instruction files):
+`/reporig` configures every repository universally across coding harnesses (`AGENTS.md`, `CLAUDE.md`, `.agents/skills/*`, and `.claude/skills -> ../.agents/skills`), so do not ask the user which coding agent they use. Confirm the 4 provider slots (every slot supports `custom` write-ins; when `brownfield.hasFootprint` is `true`, highlight issue trackers or spec paths already evidenced by existing repo instruction files):
 
-1. **Harnesses (`harnesses` / `customHarnesses`, at least 1 required):** `claude-code`, `antigravity`, `codex`, `cursor`, `github-copilot`, or custom `{ id: "custom", name: "<name>", notes: "<notes>" }`.
-2. **Source Control (`providers.source`):** `github`, `gitlab`, `bitbucket`, `git-only`, or `custom` (`customName`, `notes`). Auto-default from `gitRemoteHost`.
-3. **Issue Tracker (`providers.issues`):** `linear` (ask optional `projectHint` team/project name), `github-issues`, `jira`, `local-markdown`, `none`, or `custom`.
-  1. **Reconcile `sdlc.issueCadence`:** If the user selects an active tracker while `sdlc.issueCadence` is `"none"`, ask which cadence to use (`all-work`, `features-and-bugs`, or `existing-only`). If `providers.issues.id` is `"none"`, set `sdlc.issueCadence` to `"none"`.
-  2. Note: When both `linear` and `antigravity` are active, `cli.mjs apply` automatically renders `.agents/references/linear-antigravity-shim.md` and `.agents/references/linear-cli.mjs` for remote Antigravity sessions without a Linear MCP server.
-4. **CI Pipeline (`providers.ci`):** `github-actions`, `gitlab-ci`, `circleci`, `local-only`, `none`, or `custom`. Auto-default from `ciProvider`.
-5. **Specs and Plans Home (`providers.specs`):** `in-repo` (defaults to `docs/superpowers/specs` and `docs/superpowers/plans` when `obra/superpowers` leads discovery, else `docs/specs` and `docs/plans`), `linear-docs`, `notion`, `confluence`, `none`, or `custom`.
+1. **Source Control (`providers.source`):** `github`, `gitlab`, `bitbucket`, `git-only`, or `custom` (`customName`, `notes`). Auto-default from `gitRemoteHost`.
+2. **Issue Tracker (`providers.issues`):** `linear` (ask optional `projectHint` team/project name), `github-issues`, `jira`, `local-markdown`, `none`, or `custom`.
+  1. **Linear CLI fallback (`providers.issues.includeCliFallback`):** Only when `linear` is selected, ask a quick yes/no question: *"Include bundled zero-dependency Linear CLI fallback for remote agents without MCP?"* Store the boolean in `providers.issues.includeCliFallback` (when `true`, `cli.mjs apply` renders `.agents/references/linear-cli-shim.md` and `.agents/references/linear-cli.mjs`; for all other issue trackers set `includeCliFallback: false`).
+  2. **Reconcile `sdlc.issueCadence`:** If the user selects an active tracker while `sdlc.issueCadence` is `"none"`, ask which cadence to use (`all-work`, `features-and-bugs`, or `existing-only`). If `providers.issues.id` is `"none"`, set `sdlc.issueCadence` to `"none"`.
+3. **CI Pipeline (`providers.ci`):** `github-actions`, `gitlab-ci`, `circleci`, `local-only`, `none`, or `custom`. Auto-default from `ciProvider`.
+4. **Specs and Plans Home (`providers.specs`):** `in-repo` (defaults to `docs/superpowers/specs` and `docs/superpowers/plans` when `obra/superpowers` leads discovery, else `docs/specs` and `docs/plans`), `linear-docs`, `notion`, `confluence`, `none`, or `custom`.
 
 ### Stage 4: Generate Draft, Reconcile Brownfield Footprint, Dry-Run Preview, and Apply
 
@@ -120,7 +119,7 @@ Confirm harnesses and provider slots (every slot supports `custom` write-ins; wh
    ```bash
    node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo>
    ```
-2. Customize the JSON with the Stage 1 to 3 selections (including a concise 1 to 2 sentence `project.description`, confirmed `project.commands`, `harnesses`, `customHarnesses`, `sdlc`, `providers`, `skills.packs`, and `skills.spinePrecedence`) and write `<draft-json>` to a temporary scratch file outside `<repo>/.agents/reporig.json` (for example `/tmp/reporig-draft.json`). Never write or edit `<repo>/.agents/reporig.json` in place prior to `cli.mjs apply`.
+2. Customize the JSON with the Stage 1 to 3 selections (including a concise 1 to 2 sentence `project.description`, confirmed `project.commands`, `sdlc`, `providers`, `skills.packs`, and `skills.spinePrecedence`) and write `<draft-json>` to a temporary scratch file outside `<repo>/.agents/reporig.json` (for example `/tmp/reporig-draft.json`). Never write or edit `<repo>/.agents/reporig.json` in place prior to `cli.mjs apply`.
 3. Validate the config before applying:
    ```bash
    node <skill-dir>/scripts/cli.mjs validate --config <draft-json>
@@ -139,7 +138,7 @@ Confirm harnesses and provider slots (every slot supports `custom` write-ins; wh
    ```bash
    node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> [brownfield-flags] --dry-run
    ```
-   Summarize what will be written (`AGENTS.md`, `CLAUDE.md`, `.agents/references/*`, `.agents/skills/*`, `.gitignore`, `reconciledNonManagedHeader`, `wouldNormalizeCaseFrom`, `wouldAdoptDirs`, `wouldMigrateClaudeDirs`, `wouldPruneDirs`, and `legacyFilesWouldRemove`) and surface any warnings:
+   Summarize what will be written (`AGENTS.md`, `CLAUDE.md`, `.agents/references/*`, `.agents/skills/*`, `.claude/skills`, `.gitignore`, `reconciledNonManagedHeader`, `wouldNormalizeCaseFrom`, `wouldAdoptDirs`, `wouldMigrateClaudeDirs`, `wouldPruneDirs`, and `legacyFilesWouldRemove`) and surface any warnings:
   1. If `agentsMd.appendedToUnfencedFile` is `true`, note that existing `AGENTS.md` content will be preserved verbatim at the top with the managed `<!-- reporig:start -->` ... `<!-- reporig:end -->` block appended below, and prompt the user to review their top section for overlapping rules.
   2. If `eslintWarning` is non-null, ask the user for confirmation to add `.agents/**` to ESLint `ignores` so vendored skill scripts do not trigger project lint rules.
   3. If `warnings` reports line or byte budget limits, offer to move lengthy maintainer prose into `.agents/references/`.
@@ -161,14 +160,14 @@ Confirm harnesses and provider slots (every slot supports `custom` write-ins; wh
 
 ## Update Mode (`mode === "update"`)
 
-1. Present a concise summary of `currentConfig` from `inspect` (`sdlc.preset`, `sdlc.prGate`, `harnesses`, `providers`, and installed `skills.packs` with short SHAs).
-2. Ask: *"Do you want to change any part of your workflow, SDLC gates, providers, harnesses, or selected skills?"*
+1. Present a concise summary of `currentConfig` from `inspect` (`sdlc.preset`, `sdlc.prGate`, `providers`, and installed `skills.packs` with short SHAs).
+2. Ask: *"Do you want to change any part of your workflow, SDLC gates, providers, or selected skills?"*
 3. **If Yes:** Ask only the targeted questions for the area(s) being changed, write the updated config to a temporary scratch `<draft-json>` outside `<repo>/.agents/reporig.json` (never edit `<repo>/.agents/reporig.json` in place before `cli.mjs apply`, because `cli.mjs apply` reads the prior `<repo>/.agents/reporig.json` to diff `previousPacks` and prune removed `installedDirs`, and `--dry-run` must not mutate repository files), validate, and preview with `--dry-run`:
    ```bash
    node <skill-dir>/scripts/cli.mjs validate --config <draft-json>
    node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --dry-run
    ```
-   1. **Workflow, provider, or harness edits only (`skills.packs` and `skills.spinePrecedence` unchanged):** Pass `--skip-skills` so `AGENTS.md`, `CLAUDE.md`, and `.agents/references/*` update immediately and offline without silently upgrading vendored packs before Step 4/5 confirmation:
+   1. **Workflow or provider edits only (`skills.packs` and `skills.spinePrecedence` unchanged):** Pass `--skip-skills` so `AGENTS.md`, `CLAUDE.md`, `.claude/skills`, and `.agents/references/*` update immediately and offline without silently upgrading vendored packs before Step 4/5 confirmation:
       ```bash
       node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --skip-skills
       ```
@@ -210,7 +209,7 @@ Start from `node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo
       "testE2e": "pnpm test:e2e"
     }
   },
-  "harnesses": ["claude-code"],
+  "harnesses": [],
   "customHarnesses": [],
   "sdlc": {
     "preset": "adversarial-zero-trust",
@@ -232,7 +231,7 @@ Start from `node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo
   },
   "providers": {
     "source": { "id": "github", "customName": null, "notes": null },
-    "issues": { "id": "github-issues", "projectHint": null, "customName": null, "notes": null },
+    "issues": { "id": "github-issues", "projectHint": null, "includeCliFallback": false, "customName": null, "notes": null },
     "ci": { "id": "github-actions", "customName": null, "notes": null },
     "specs": { "id": "in-repo", "specsDir": "docs/superpowers/specs", "plansDir": "docs/superpowers/plans", "customName": null, "notes": null }
   },
@@ -261,10 +260,10 @@ When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecede
 | Excuse | Reality |
 |---|---|
 | "I will just edit `AGENTS.md` directly instead of running `cli.mjs apply`." | Hand-edits break determinism, drift from `.agents/reporig.json`, and risk clobbering human notes. Always write a scratch `<draft-json>` outside `<repo>/.agents/reporig.json` and run `node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json>`. |
-| "I will build custom `.harness/` manifests, hook scripts, or `BEGIN MANAGED` markers." | `reporig` standardizes on `.agents/reporig.json`, `.agents/references/*`, `.agents/skills/*`, and `<!-- reporig:start -->` ... `<!-- reporig:end -->`. Never invent bespoke scaffolding. |
+| "I will build custom `.harness/` manifests, hook scripts, or `BEGIN MANAGED` markers." | `reporig` standardizes on `.agents/reporig.json`, `.agents/references/*`, `.agents/skills/*` (linked at `.claude/skills`), `CLAUDE.md`, and `<!-- reporig:start -->` ... `<!-- reporig:end -->`. Never invent bespoke scaffolding. |
 | "I will skip asking about `prGate` because the preset already has a default." | Teams using the same preset differ sharply on `pr-with-test-plan` vs `local-test-before-pr`. Always ask the PR gate question in interactive Setup Mode. |
 | "I will write a stub `SKILL.md` by hand instead of vendoring the upstream pack." | Hand-written stubs miss real skill logic and break `check-updates` SHA tracking. Always let `cli.mjs apply` clone and vendor packs (plus `.agents/skills/reporig/`). |
-| "Linear MCP URL in `.mcp.json` is enough for Antigravity." | Remote Antigravity sessions often lack interactive MCP OAuth. `cli.mjs apply` generates `.agents/references/linear-antigravity-shim.md` and `linear-cli.mjs` automatically when `linear` + `antigravity` are configured. |
+| "Linear MCP URL in `.mcp.json` is enough for remote agents." | Remote agent sessions often lack interactive MCP OAuth. When `linear` is chosen in Stage 3, ask the `includeCliFallback` yes/no question so `cli.mjs apply` generates `.agents/references/linear-cli-shim.md` and `linear-cli.mjs` when needed. |
 | "I can edit `<repo>/.agents/reporig.json` directly before running `cli.mjs apply`." | Overwriting `.agents/reporig.json` in place erases `previousPacks` before `apply` can prune deselected `installedDirs` and mutates repo state before `--dry-run`. Always write `<draft-json>` to a scratch file outside `<repo>/.agents/reporig.json`. |
 | "I can skip `--dry-run` or skip `check-updates` when the user says no workflow edits." | `--dry-run` catches unfenced `AGENTS.md` overlaps, budget warnings, and ESLint ignore issues before mutation; `check-updates` is mandatory on every Update Mode run. |
 | "I will rewrite preset descriptions around one user's global rules or scan `$HOME` silently." | Presets stay neutral across developers; ask for explicit opt-in before reading local files outside `<repo>`, and present personal matches as recommendations rather than baked-in defaults. |
@@ -276,7 +275,7 @@ When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecede
 - About to write or edit `AGENTS.md` or `CLAUDE.md` directly inside the managed block instead of running `node <skill-dir>/scripts/cli.mjs apply`
 - About to hand-edit `<repo>/AGENTS.md` directly or run `rm -rf` on `.agents/skills/*` or `.claude/skills/*` instead of passing scratch `--non-managed-header <header-md>`, `--adopt-skills`, `--migrate-claude-skills`, `--prune-skills`, or `--remove-legacy-files` to `node <skill-dir>/scripts/cli.mjs apply`
 - About to overwrite `<repo>/.agents/reporig.json` in place instead of passing a scratch `--config <draft-json>` outside `<repo>/.agents/reporig.json`
-- About to create `.harness/`, `.claude/rules/`, custom update scripts, or custom fence comments
+- About to create `.harness/`, `.claude/rules/`, custom update scripts, or custom fence comments (only the managed `.claude/skills` link is created under `.claude/`)
 - About to write a synthetic `SKILL.md` inside `.agents/skills/` instead of vendoring via `skills.packs`
 - About to edit `~/.config/reporig/profiles.json` directly or prompt to save a duplicate profile without running `node <skill-dir>/scripts/cli.mjs profiles match`
 - Skipping `inspect`, `validate`, `apply --dry-run`, the interactive `prGate` question, or Update Mode `check-updates`

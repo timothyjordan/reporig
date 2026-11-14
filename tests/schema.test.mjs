@@ -68,11 +68,19 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     'pbakaus/impeccable',
     'timothyjordan/a14y',
   ]);
+  assert.deepEqual(CURATED_SKILLS['pbakaus/impeccable'].includePaths, [
+    '.agents/skills/impeccable/**',
+    '.claude/skills/impeccable/**',
+    'skills/impeccable/**',
+    'SKILL.md',
+  ]);
   for (const [source, skill] of Object.entries(CURATED_SKILLS)) {
     assert.equal(skill.source, source);
     assert.match(skill.url, /^https:\/\/github\.com\/.+\.git$/);
     assert.ok(skill.label.length > 0);
     assert.ok(skill.defaultWhen.length > 0);
+    assert.ok(Array.isArray(skill.includePaths));
+    assert.ok(Array.isArray(skill.excludePaths));
   }
 
   assert.deepEqual(Object.keys(SDLC_PRESETS), [
@@ -159,7 +167,9 @@ test('buildConfigFromPreset populates all 6 SDLC dimensions and neutral defaults
     });
     const res = validateConfig(cfg);
     assert.equal(res.valid, true, `Expected ${presetId} to validate: ${res.errors.join(', ')}`);
-    assert.deepEqual(res.value.harnesses, ['claude-code']);
+    assert.deepEqual(res.value.harnesses, []);
+    assert.deepEqual(res.value.customHarnesses, []);
+    assert.equal(res.value.providers.issues.includeCliFallback, false);
     assert.equal(res.value.sdlc.preset, presetId);
     assert.ok(res.value.sdlc.intentPlanning.length > 0);
     assert.ok(res.value.sdlc.verificationOracle.length > 0);
@@ -386,15 +396,74 @@ test('validateConfig accepts custom write-in providers and custom harnesses', ()
   assert.equal(res.value.providers.issues.customName, 'Shortcut');
 });
 
-test('validateConfig enforces harness, custom provider, and custom prGate constraints', () => {
+test('validateConfig enforces harness, custom provider, custom prGate, and includeCliFallback constraints', () => {
   const noHarness = buildConfigFromPreset('lightweight', {
     project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
     harnesses: [],
     customHarnesses: [],
   });
   const noHarnessRes = validateConfig(noHarness);
-  assert.equal(noHarnessRes.valid, false);
-  assert.match(noHarnessRes.errors.join(' '), /harness/i);
+  assert.equal(noHarnessRes.valid, true, noHarnessRes.errors.join(', '));
+  assert.deepEqual(noHarnessRes.value.harnesses, []);
+  assert.deepEqual(noHarnessRes.value.customHarnesses, []);
+
+  const unknownHarness = buildConfigFromPreset('lightweight', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    harnesses: ['not-a-real-harness'],
+  });
+  const unknownHarnessRes = validateConfig(unknownHarness);
+  assert.equal(unknownHarnessRes.valid, false);
+  assert.match(unknownHarnessRes.errors.join(' '), /Unknown harness/i);
+
+  // Legacy upgrade: omitted includeCliFallback defaults to true when linear + antigravity, else false
+  const legacyLinearAntigravity = {
+    ...buildConfigFromPreset('spec-driven', {
+      project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+      harnesses: ['claude-code', 'antigravity'],
+    }),
+    providers: {
+      source: { id: 'github', customName: null, notes: null },
+      issues: { id: 'linear', projectHint: 'Core', customName: null, notes: null },
+      ci: { id: 'github-actions', customName: null, notes: null },
+      specs: { id: 'in-repo', specsDir: 'docs/specs', plansDir: 'docs/plans', customName: null, notes: null },
+    },
+  };
+  const legacyUpgradeRes = validateConfig(legacyLinearAntigravity);
+  assert.equal(legacyUpgradeRes.valid, true, legacyUpgradeRes.errors.join(', '));
+  assert.equal(legacyUpgradeRes.value.providers.issues.includeCliFallback, true);
+
+  const freshLinearNoFlag = {
+    ...legacyLinearAntigravity,
+    harnesses: [],
+  };
+  assert.equal(
+    validateConfig(freshLinearNoFlag).value.providers.issues.includeCliFallback,
+    false,
+  );
+
+  const explicitCliFallback = buildConfigFromPreset('spec-driven', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    providers: {
+      issues: { id: 'linear', projectHint: 'Core', includeCliFallback: true },
+    },
+  });
+  assert.equal(
+    validateConfig(explicitCliFallback).value.providers.issues.includeCliFallback,
+    true,
+  );
+
+  const badCliFallbackType = buildConfigFromPreset('spec-driven', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    providers: {
+      issues: { id: 'linear', includeCliFallback: 'yes' },
+    },
+  });
+  const badCliFallbackRes = validateConfig(badCliFallbackType);
+  assert.equal(badCliFallbackRes.valid, false);
+  assert.match(
+    badCliFallbackRes.errors.join(' '),
+    /providers\.issues\.includeCliFallback must be a boolean\./,
+  );
 
   const customHarnessOnly = buildConfigFromPreset('lightweight', {
     project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
@@ -431,6 +500,94 @@ test('validateConfig enforces harness, custom provider, and custom prGate constr
     sdlc: { prGate: 'custom', prGateCustom: 'Two reviewers from platform team before merge' },
   });
   assert.equal(validateConfig(validPrGateCustom).valid, true);
+});
+
+test('validateConfig validates optional pack includePaths and excludePaths without clobbering omitted keys', () => {
+  const withFilters = buildConfigFromPreset('lightweight', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    harnesses: ['claude-code'],
+    skills: {
+      packs: [
+        {
+          source: 'acme/filtered-pack',
+          url: 'https://github.com/acme/filtered-pack.git',
+          kind: 'verification',
+          installedDirs: [],
+          includePaths: ['  SKILL.md  '],
+          excludePaths: [' .agents/** '],
+        },
+        {
+          source: 'mattpocock/skills',
+          url: CURATED_SPINES['mattpocock/skills'].url,
+          kind: 'spine',
+          installedDirs: [],
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const validRes = validateConfig(withFilters);
+  assert.equal(validRes.valid, true, validRes.errors.join(', '));
+  assert.deepEqual(validRes.value.skills.packs[0].includePaths, ['SKILL.md']);
+  assert.deepEqual(validRes.value.skills.packs[0].excludePaths, ['.agents/**']);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(validRes.value.skills.packs[1], 'includePaths'),
+    false,
+    'Expected omitted includePaths key to stay absent so catalog ?? defaults remain active',
+  );
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(validRes.value.skills.packs[1], 'excludePaths'),
+    false,
+    'Expected omitted excludePaths key to stay absent so catalog ?? defaults remain active',
+  );
+
+  for (const badInclude of ['SKILL.md', [''], [123]]) {
+    const badCfg = buildConfigFromPreset('lightweight', {
+      project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+      harnesses: ['claude-code'],
+      skills: {
+        packs: [
+          {
+            source: 'acme/bad-pack',
+            url: 'https://github.com/acme/bad-pack.git',
+            kind: 'custom',
+            installedDirs: [],
+            includePaths: badInclude,
+          },
+        ],
+        spinePrecedence: null,
+      },
+    });
+    const badRes = validateConfig(badCfg);
+    assert.equal(badRes.valid, false);
+    assert.match(
+      badRes.errors.join(' '),
+      /skills\.packs\[0\]\.includePaths must be an array of non-empty strings\./,
+    );
+  }
+
+  const badExcludeCfg = buildConfigFromPreset('lightweight', {
+    project: { name: 'demo', description: 'Demo', packageManager: 'npm', commands: {} },
+    harnesses: ['claude-code'],
+    skills: {
+      packs: [
+        {
+          source: 'acme/bad-pack',
+          url: 'https://github.com/acme/bad-pack.git',
+          kind: 'custom',
+          installedDirs: [],
+          excludePaths: ['   '],
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const badExcludeRes = validateConfig(badExcludeCfg);
+  assert.equal(badExcludeRes.valid, false);
+  assert.match(
+    badExcludeRes.errors.join(' '),
+    /skills\.packs\[0\]\.excludePaths must be an array of non-empty strings\./,
+  );
 });
 
 test('validateConfig rejects leaked API keys and secret tokens anywhere in config strings', () => {

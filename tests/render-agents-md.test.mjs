@@ -38,7 +38,7 @@ function buildMaximalConfig() {
         testE2e: 'pnpm test:e2e',
       },
     },
-    harnesses: ['claude-code', 'antigravity', 'codex', 'cursor', 'github-copilot'],
+    harnesses: [],
     customHarnesses: [
       {
         id: 'custom',
@@ -76,6 +76,7 @@ function buildMaximalConfig() {
       issues: {
         id: 'linear',
         projectHint: 'Platform Core',
+        includeCliFallback: true,
         customName: null,
         notes: null,
       },
@@ -238,8 +239,17 @@ test('renders worst-case maximal config within <= 110 managed lines with require
   assert.match(managed.markdown, /Never use em dashes/);
 
   // Required reference pointers and custom verification pack rendering
+  assert.equal(
+    managed.markdown.includes('- **Harnesses:**'),
+    false,
+    'Expected universal AGENTS.md to omit Harnesses bullet',
+  );
   assert.ok(
-    managed.markdown.includes('.agents/references/linear-antigravity-shim.md'),
+    managed.markdown.includes('(linked at `.claude/skills/`'),
+    'Expected Vendored skills bullet to note .claude/skills/ link',
+  );
+  assert.ok(
+    managed.markdown.includes('.agents/references/linear-cli-shim.md'),
   );
   assert.ok(
     managed.markdown.includes('.agents/references/linear-cli.mjs'),
@@ -565,6 +575,10 @@ test('applyClaudeMd handles disabled bridge, missing file, existing without @AGE
   );
 
   assert.deepEqual(
+    applyClaudeMd({ existingContent: null }),
+    { shouldWrite: true, content: '@AGENTS.md\n' },
+  );
+  assert.deepEqual(
     applyClaudeMd({ existingContent: null, includeClaudeBridge: true }),
     { shouldWrite: true, content: '@AGENTS.md\n' },
   );
@@ -713,6 +727,10 @@ test('omits inactive reference pointers so dead reference links are never render
 
   const managed = renderManagedBlock(linearWithoutAntigravity);
   assert.equal(
+    managed.markdown.includes('.agents/references/linear-cli-shim.md'),
+    false,
+  );
+  assert.equal(
     managed.markdown.includes('.agents/references/linear-antigravity-shim.md'),
     false,
   );
@@ -776,7 +794,7 @@ test('computeReferenceFlags and renderManagedBlock detect Playwright via command
     hasImpeccable: true,
     hasA14y: true,
     hasPlaywright: true,
-    hasLinearAntigravity: true,
+    hasLinearCliFallback: true,
   });
 
   const cmdDetectedPlaywright = buildConfigFromPreset('spec-driven', {
@@ -795,7 +813,7 @@ test('computeReferenceFlags and renderManagedBlock detect Playwright via command
 
   const flags = computeReferenceFlags(cmdDetectedPlaywright);
   assert.equal(flags.hasPlaywright, true);
-  assert.equal(flags.hasLinearAntigravity, false);
+  assert.equal(flags.hasLinearCliFallback, false);
 
   const managed = renderManagedBlock(cmdDetectedPlaywright);
   assert.match(

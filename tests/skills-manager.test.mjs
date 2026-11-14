@@ -5,9 +5,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
+import {
+  buildConfigFromPreset,
+  validateConfig,
+} from '../skills/reporig/scripts/schema.mjs';
 import {
   discoverSkillsInClone,
+  syncClaudeSkillsBridge,
   syncSkillPacks,
   checkPackUpdates,
   updateInstalledPacks,
@@ -1190,8 +1194,14 @@ test('Brownfield 3: migrateClaudeSkills all migrates custom skills, deduplicates
     ),
     /Upstream Obra Brainstorming/,
   );
-  assert.equal(fs.existsSync(path.join(targetRepo, '.claude', 'skills')), false);
-  assert.equal(fs.existsSync(path.join(targetRepo, '.claude')), false);
+  assert.equal(
+    fs.lstatSync(path.join(targetRepo, '.claude', 'skills')).isSymbolicLink(),
+    true,
+  );
+  assert.equal(
+    fs.readlinkSync(path.join(targetRepo, '.claude', 'skills')),
+    '../.agents/skills',
+  );
 });
 
 test('Brownfield 4: .claude/skills symlink guard preserves .agents/skills contents and keeps symlink intact', async (t) => {
@@ -1477,6 +1487,428 @@ test('Brownfield 7: previewBrownfieldSkillOps predicts dry-run adoption, migrati
   assert.equal(
     fs.existsSync(path.join(targetRepo, '.claude', 'skills', 'claude-custom', 'SKILL.md')),
     true,
+  );
+});
+
+test('TJ-1967: pack discovery installs only published skills, ignores upstream workspace dependencies and author-internal skills, excludes .claude/.worktrees/skills-lock.json on root copy, and preserves includePaths/excludePaths', async (t) => {
+  // 1. Upstream root-SKILL.md pack (testbotpro shape) that itself uses reporig + skills-lock.json + .claude/skills symlink
+  const testbotproLikeRepo = createGitFixtureRepo(t, 'testbotpro', {
+    'SKILL.md': '---\nname: testbotpro\n---\n# TestBotPro Published Root Skill\n',
+    'scripts/run.mjs': 'export const runner = true;\n',
+    '.agents/reporig.json': '{"schemaVersion":1}\n',
+    '.agents/skills/impeccable/SKILL.md':
+      '---\nname: impeccable\n---\n# Stale Vendored Impeccable Inside TestBotPro\n',
+    '.agents/skills/a14y/SKILL.md':
+      '---\nname: a14y\n---\n# Stale Vendored a14y Inside TestBotPro\n',
+    '.agents/skills/reporig/SKILL.md':
+      '---\nname: reporig\n---\n# Vendored Reporig Inside TestBotPro\n',
+    '.agents/skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\n---\n# Vendored Superpowers Inside TestBotPro\n',
+    '.worktrees/feature-a/scratch.txt': 'worktree scratch\n',
+    'skills-lock.json': '{"skills":{}}\n',
+  });
+  fs.mkdirSync(path.join(testbotproLikeRepo.repoDir, '.claude'), { recursive: true });
+  fs.symlinkSync(
+    '../.agents/skills',
+    path.join(testbotproLikeRepo.repoDir, '.claude', 'skills'),
+    'dir',
+  );
+  gitRun(testbotproLikeRepo.repoDir, ['add', '-A']);
+  gitRun(testbotproLikeRepo.repoDir, ['commit', '-m', 'add claude skills symlink']);
+
+  // 2. Distribution-folder pack (pbakaus/impeccable shape) compiling into .claude/skills/impeccable plus an author-internal helper skill
+  const impeccableLikeRepo = createGitFixtureRepo(t, 'impeccable', {
+    'skill/SKILL.src.md': '# Source template\n',
+    '.claude/skills/impeccable/SKILL.md':
+      '---\nname: impeccable\n---\n# Real Published Impeccable\n',
+    '.claude/skills/paul-internal/SKILL.md':
+      '---\nname: paul-internal\n---\n# Author Internal Helper Skill\n',
+  });
+
+  // 3. Standard skills/ pack (timothyjordan/a14y shape)
+  const a14yLikeRepo = createGitFixtureRepo(t, 'a14y', {
+    'skills/a14y/SKILL.md': '---\nname: a14y\n---\n# Real Published a14y\n',
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-tj1967-target-');
+  const rawConfig = buildConfigFromPreset('adversarial-zero-trust', {
+    skills: {
+      packs: [
+        {
+          source: 'timothyjordan/testbotpro',
+          url: testbotproLikeRepo.url,
+          kind: 'verification',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+        {
+          source: 'pbakaus/impeccable',
+          url: impeccableLikeRepo.url,
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+        {
+          source: 'timothyjordan/a14y',
+          url: a14yLikeRepo.url,
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+    },
+  });
+
+  const validated = validateConfig(rawConfig);
+  assert.equal(validated.valid, true, validated.errors.join('; '));
+
+  const synced = await syncSkillPacks({ cwd: targetRepo, config: validated.value });
+  assert.deepEqual(synced.packs[0].installedDirs, ['testbotpro']);
+  assert.deepEqual(synced.packs[1].installedDirs, ['impeccable']);
+  assert.deepEqual(synced.packs[2].installedDirs, ['a14y']);
+
+  const skillsDir = path.join(targetRepo, '.agents', 'skills');
+  assert.match(
+    fs.readFileSync(path.join(skillsDir, 'testbotpro', 'SKILL.md'), 'utf8'),
+    /TestBotPro Published Root Skill/,
+  );
+  assert.equal(
+    fs.existsSync(path.join(skillsDir, 'testbotpro', 'scripts', 'run.mjs')),
+    true,
+  );
+  for (const excluded of ['.agents', '.claude', '.worktrees', 'skills-lock.json']) {
+    assert.equal(
+      fs.existsSync(path.join(skillsDir, 'testbotpro', excluded)),
+      false,
+      `Expected ${excluded} to be excluded from vendored root skill`,
+    );
+  }
+  assert.match(
+    fs.readFileSync(path.join(skillsDir, 'impeccable', 'SKILL.md'), 'utf8'),
+    /Real Published Impeccable/,
+  );
+  assert.equal(
+    fs.existsSync(path.join(skillsDir, 'paul-internal')),
+    false,
+    'Expected author-internal helper skill in pbakaus/impeccable not to be installed',
+  );
+  assert.equal(fs.existsSync(path.join(skillsDir, 'impeccable-impeccable')), false);
+  assert.equal(fs.existsSync(path.join(skillsDir, 'a14y-a14y')), false);
+  assert.equal(fs.existsSync(path.join(skillsDir, 'brainstorming')), false);
+
+  // 4. Non-skill app repos with .agents/reporig.json or skills-lock.json skip Priority 3 unless includePaths explicitly opts in
+  const riggedAppDir = createTempDir(t, 'reporig-rigged-app-');
+  writeFiles(riggedAppDir, {
+    '.agents/reporig.json': '{"schemaVersion":1}\n',
+    '.agents/skills/brainstorming/SKILL.md': '---\nname: brainstorming\n---\n# Workspace Dep\n',
+  });
+  assert.deepEqual(discoverSkillsInClone(riggedAppDir), []);
+  assert.deepEqual(
+    discoverSkillsInClone(riggedAppDir, {
+      includePaths: ['.agents/skills/brainstorming/**'],
+    }).map((s) => s.name),
+    ['brainstorming'],
+  );
+
+  const lockfileAppDir = createTempDir(t, 'reporig-lockfile-app-');
+  writeFiles(lockfileAppDir, {
+    'skills-lock.json': '{"skills":{}}\n',
+    '.claude/skills/brainstorming/SKILL.md': '---\nname: brainstorming\n---\n# Locked Dep\n',
+  });
+  assert.deepEqual(discoverSkillsInClone(lockfileAppDir), []);
+
+  // 5. Uncurated distribution-folder repo narrows to fallbackName slug when present
+  const distPackDir = createTempDir(t, 'reporig-dist-pack-');
+  writeFiles(distPackDir, {
+    '.claude/skills/widget-polish/SKILL.md':
+      '---\nname: widget-polish\n---\n# Published Widget Polish\n',
+    '.claude/skills/author-scratch/SKILL.md':
+      '---\nname: author-scratch\n---\n# Author Scratch\n',
+  });
+  assert.deepEqual(
+    discoverSkillsInClone(distPackDir, { fallbackName: 'widget-polish' }).map(
+      (s) => s.name,
+    ),
+    ['widget-polish'],
+  );
+
+  // Split hidden directories: helper in .agents/skills, published <fallbackName> skill in .claude/skills
+  const splitDistPackDir = createTempDir(t, 'reporig-split-dist-pack-');
+  writeFiles(splitDistPackDir, {
+    '.agents/skills/author-helper/SKILL.md':
+      '---\nname: author-helper\n---\n# Author Helper\n',
+    '.claude/skills/widget-polish/SKILL.md':
+      '---\nname: widget-polish\n---\n# Widget Polish\n',
+  });
+  assert.deepEqual(
+    discoverSkillsInClone(splitDistPackDir, {
+      fallbackName: 'widget-polish',
+    }).map((s) => s.name),
+    ['widget-polish'],
+  );
+
+  // 6. Explicit includePaths/excludePaths survive syncSkillPacks and updateInstalledPacks, while omitted includePaths keeps catalog defaults
+  const multiSkillRepo = createGitFixtureRepo(t, 'multi-pack', {
+    'skills/keep-me/SKILL.md': '---\nname: keep-me\n---\n# Keep\n',
+    'skills/skip-me/SKILL.md': '---\nname: skip-me\n---\n# Skip\n',
+    'skills/also-skip/SKILL.md': '---\nname: also-skip\n---\n# Also Skip\n',
+  });
+  const mattRepo = createGitFixtureRepo(t, 'skills', {
+    'skills/engineering/to-spec/SKILL.md': '---\nname: to-spec\n---\n# Engineering\n',
+    'skills/writing/blog-post/SKILL.md': '---\nname: blog-post\n---\n# Writing\n',
+  });
+  const filterTarget = createTempDir(t, 'reporig-filter-persist-');
+  const filterCfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'acme/multi-pack',
+            url: multiSkillRepo.url,
+            kind: 'custom',
+            installedDirs: [],
+            includePaths: ['skills/keep-me/**', 'skills/skip-me/**'],
+            excludePaths: ['skills/skip-me/**'],
+          },
+          {
+            source: 'mattpocock/skills',
+            url: mattRepo.url,
+            kind: 'spine',
+            installedDirs: [],
+          },
+        ],
+      },
+    }),
+  ).value;
+
+  const filterSync = await syncSkillPacks({ cwd: filterTarget, config: filterCfg });
+  assert.deepEqual(filterSync.packs[0].installedDirs, ['keep-me']);
+  assert.deepEqual(filterSync.packs[0].includePaths, [
+    'skills/keep-me/**',
+    'skills/skip-me/**',
+  ]);
+  assert.deepEqual(filterSync.packs[0].excludePaths, ['skills/skip-me/**']);
+  assert.deepEqual(filterSync.packs[1].installedDirs, ['to-spec']);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(filterSync.packs[1], 'includePaths'),
+    false,
+  );
+
+  const filterUpdate = await updateInstalledPacks({
+    cwd: filterTarget,
+    config: { ...filterCfg, skills: { ...filterCfg.skills, packs: filterSync.packs } },
+    selfRepoUrl: null,
+  });
+  assert.deepEqual(filterUpdate.packs[0].installedDirs, ['keep-me']);
+  assert.deepEqual(filterUpdate.packs[0].includePaths, [
+    'skills/keep-me/**',
+    'skills/skip-me/**',
+  ]);
+  assert.deepEqual(filterUpdate.packs[0].excludePaths, ['skills/skip-me/**']);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(filterUpdate.packs[1], 'includePaths'),
+    false,
+  );
+});
+
+test('syncClaudeSkillsBridge manages relative symlink, non-dangling empty state, pre-existing user .claude/skills directory, copy fallback, and universal harnessNotes', async (t) => {
+  // 1. No dangling link when .agents/skills does not exist (and cleans up stale ../.agents/skills symlink)
+  const emptyRepo = createTempDir(t, 'reporig-bridge-empty-');
+  assert.deepEqual(syncClaudeSkillsBridge({ cwd: emptyRepo }), { mode: 'none' });
+  assert.equal(fs.existsSync(path.join(emptyRepo, '.claude')), false);
+
+  fs.mkdirSync(path.join(emptyRepo, '.claude'), { recursive: true });
+  fs.symlinkSync('../.agents/skills', path.join(emptyRepo, '.claude', 'skills'), 'dir');
+  assert.deepEqual(syncClaudeSkillsBridge({ cwd: emptyRepo }), { mode: 'none' });
+  assert.throws(() => fs.lstatSync(path.join(emptyRepo, '.claude', 'skills')));
+  assert.equal(fs.existsSync(path.join(emptyRepo, '.claude')), false);
+
+  // 2. Normal syncSkillPacks + updateInstalledPacks maintains relative symlink .claude/skills -> ../.agents/skills
+  const packRepo = createGitFixtureRepo(t, 'bridge-pack', {
+    'skills/bridge-alpha/SKILL.md': '---\nname: bridge-alpha\n---\n# Alpha v1\n',
+  });
+  const symlinkRepo = createTempDir(t, 'reporig-bridge-symlink-');
+  const symlinkCfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'acme/bridge-pack',
+            url: packRepo.url,
+            kind: 'custom',
+            installedDirs: [],
+          },
+        ],
+      },
+    }),
+  ).value;
+
+  const synced = await syncSkillPacks({ cwd: symlinkRepo, config: symlinkCfg });
+  const claudeSkillsLink = path.join(symlinkRepo, '.claude', 'skills');
+  assert.equal(fs.lstatSync(claudeSkillsLink).isSymbolicLink(), true);
+  assert.equal(fs.readlinkSync(claudeSkillsLink), '../.agents/skills');
+  assert.match(
+    fs.readFileSync(path.join(claudeSkillsLink, 'bridge-alpha', 'SKILL.md'), 'utf8'),
+    /Alpha v1/,
+  );
+
+  // Universal harnessNotes when harnesses is []
+  const updateCheck = await checkPackUpdates({
+    cwd: symlinkRepo,
+    config: { ...symlinkCfg, skills: { ...symlinkCfg.skills, packs: synced.packs } },
+    selfRepoUrl: null,
+  });
+  assert.equal(updateCheck.harnessNotes.length, 1);
+  assert.match(updateCheck.harnessNotes[0], /\.agents\/skills\//);
+  assert.match(updateCheck.harnessNotes[0], /\.claude\/skills\//);
+
+  // 3. Custom user symlink pointing elsewhere is preserved untouched
+  const customTarget = createTempDir(t, 'reporig-custom-claude-target-');
+  const customLinkRepo = createTempDir(t, 'reporig-bridge-custom-link-');
+  writeFiles(customLinkRepo, {
+    '.agents/skills/some-skill/SKILL.md': '---\nname: some-skill\n---\n# Some\n',
+  });
+  fs.mkdirSync(path.join(customLinkRepo, '.claude'), { recursive: true });
+  fs.symlinkSync(customTarget, path.join(customLinkRepo, '.claude', 'skills'), 'dir');
+  assert.deepEqual(
+    syncClaudeSkillsBridge({ cwd: customLinkRepo, managedDirs: ['some-skill'] }),
+    { mode: 'custom-preserved' },
+  );
+  assert.equal(
+    fs.readlinkSync(path.join(customLinkRepo, '.claude', 'skills')),
+    customTarget,
+  );
+
+  // 4. Pre-existing real .claude/skills directory preserves user skills and creates per-skill links, pruning removed links on deselection
+  const realDirRepo = createTempDir(t, 'reporig-bridge-per-skill-');
+  writeFiles(realDirRepo, {
+    '.claude/skills/my-claude-skill/SKILL.md':
+      '---\nname: my-claude-skill\n---\n# User Claude Skill\n',
+  });
+  const perSkillSync = await syncSkillPacks({ cwd: realDirRepo, config: symlinkCfg });
+  const realClaudeSkills = path.join(realDirRepo, '.claude', 'skills');
+  assert.equal(fs.lstatSync(realClaudeSkills).isDirectory(), true);
+  assert.equal(fs.lstatSync(realClaudeSkills).isSymbolicLink(), false);
+  assert.equal(
+    fs.lstatSync(path.join(realClaudeSkills, 'bridge-alpha')).isSymbolicLink(),
+    true,
+  );
+  assert.equal(
+    fs.readlinkSync(path.join(realClaudeSkills, 'bridge-alpha')),
+    '../../.agents/skills/bridge-alpha',
+  );
+  assert.match(
+    fs.readFileSync(
+      path.join(realClaudeSkills, 'my-claude-skill', 'SKILL.md'),
+      'utf8',
+    ),
+    /User Claude Skill/,
+  );
+
+  // Deselect pack: bridge-alpha per-skill link is pruned while my-claude-skill stays intact
+  const deselectCfg = validateConfig(
+    buildConfigFromPreset('lightweight', { skills: { packs: [] } }),
+  ).value;
+  await syncSkillPacks({
+    cwd: realDirRepo,
+    config: deselectCfg,
+    previousPacks: perSkillSync.packs,
+  });
+  assert.throws(() => fs.lstatSync(path.join(realClaudeSkills, 'bridge-alpha')));
+  assert.equal(
+    fs.existsSync(path.join(realClaudeSkills, 'my-claude-skill', 'SKILL.md')),
+    true,
+  );
+
+  // 5. EPERM on symlink creation falls back to directory copies
+  const copyRepo = createTempDir(t, 'reporig-bridge-copy-fallback-');
+  writeFiles(copyRepo, {
+    '.agents/skills/copied-skill/SKILL.md':
+      '---\nname: copied-skill\n---\n# Copied Skill\n',
+  });
+  const denySymlink = () => {
+    throw Object.assign(new Error('symlink not permitted'), { code: 'EPERM' });
+  };
+  const copyRes = syncClaudeSkillsBridge({
+    cwd: copyRepo,
+    managedDirs: ['copied-skill'],
+    symlinkImpl: denySymlink,
+  });
+  assert.deepEqual(copyRes, { mode: 'copy' });
+  assert.equal(
+    fs.lstatSync(path.join(copyRepo, '.claude', 'skills')).isSymbolicLink(),
+    false,
+  );
+  assert.match(
+    fs.readFileSync(
+      path.join(copyRepo, '.claude', 'skills', 'copied-skill', 'SKILL.md'),
+      'utf8',
+    ),
+    /Copied Skill/,
+  );
+
+  // Subsequent whole-directory copy sync updates modified skills, prunes removedDirs, and removes mirror when .agents/skills is gone
+  writeFiles(copyRepo, {
+    '.agents/skills/copied-skill/SKILL.md':
+      '---\nname: copied-skill\n---\n# Copied Skill v2\n',
+    '.agents/skills/second-skill/SKILL.md':
+      '---\nname: second-skill\n---\n# Second Skill\n',
+  });
+  fs.rmSync(path.join(copyRepo, '.agents', 'skills', 'copied-skill'), {
+    recursive: true,
+    force: true,
+  });
+  const copyRefreshRes = syncClaudeSkillsBridge({
+    cwd: copyRepo,
+    managedDirs: ['second-skill'],
+    removedDirs: ['copied-skill'],
+    symlinkImpl: denySymlink,
+  });
+  assert.deepEqual(copyRefreshRes, { mode: 'copy' });
+  assert.equal(
+    fs.existsSync(path.join(copyRepo, '.claude', 'skills', 'copied-skill')),
+    false,
+  );
+  assert.match(
+    fs.readFileSync(
+      path.join(copyRepo, '.claude', 'skills', 'second-skill', 'SKILL.md'),
+      'utf8',
+    ),
+    /Second Skill/,
+  );
+  fs.rmSync(path.join(copyRepo, '.agents', 'skills'), {
+    recursive: true,
+    force: true,
+  });
+  assert.deepEqual(
+    syncClaudeSkillsBridge({ cwd: copyRepo, symlinkImpl: denySymlink }),
+    { mode: 'none' },
+  );
+  assert.equal(fs.existsSync(path.join(copyRepo, '.claude')), false);
+
+  // 6. Non-permission symlink error cleans up newly created .claude directory before rethrowing
+  const eioRepo = createTempDir(t, 'reporig-bridge-eio-');
+  writeFiles(eioRepo, {
+    '.agents/skills/alpha/SKILL.md': '---\nname: alpha\n---\n# Alpha\n',
+  });
+  assert.throws(
+    () =>
+      syncClaudeSkillsBridge({
+        cwd: eioRepo,
+        managedDirs: ['alpha'],
+        symlinkImpl: () => {
+          throw Object.assign(new Error('disk I/O failure'), { code: 'EIO' });
+        },
+      }),
+    /disk I\/O failure/,
+  );
+  assert.equal(
+    fs.existsSync(path.join(eioRepo, '.claude')),
+    false,
+    'Expected empty .claude directory cleaned up on non-permission symlink error',
   );
 });
 

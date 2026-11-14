@@ -31,11 +31,15 @@ const ROOT_SKILL_COPY_EXCLUDES = new Set([
   'test',
   '.superpowers',
   '.agents',
+  '.claude',
+  '.worktrees',
+  'skills-lock.json',
 ]);
 
 const SUBDIR_SKILL_COPY_EXCLUDES = new Set(['.git', 'node_modules']);
 
 const REPORIG_SHA_FILE = '.reporig-sha';
+const REPORIG_MIRROR_MARKER = '.reporig-mirror';
 
 const GLOBAL_STAGE_BY_SKILL = buildGlobalStageBySkillMap();
 
@@ -471,7 +475,61 @@ export function discoverSkillsInClone(cloneDir, options = {}) {
     }
   }
 
-  // Priority 2: .agents/skills/**/SKILL.md or .claude/skills/**/SKILL.md
+  // Priority 2: root SKILL.md
+  const rootSkillMd = path.join(resolvedCloneDir, 'SKILL.md');
+  if (isFile(rootSkillMd)) {
+    if (passesPathFilters('.', 'SKILL.md', includeMatchers, excludeMatchers)) {
+      let rawContent = '';
+      try {
+        rawContent = fs.readFileSync(rootSkillMd, 'utf8');
+      } catch {
+        rawContent = '';
+      }
+
+      const frontmatterName = parseFrontmatterName(rawContent);
+      const fallbackCandidate =
+        sanitizeSkillName(options.fallbackName) ||
+        sanitizeSkillName(path.basename(resolvedCloneDir)) ||
+        'skill';
+
+      let finalName = fallbackCandidate;
+      if (frontmatterName !== null && !isUnsafePathLike(frontmatterName)) {
+        const sanitizedFm = sanitizeSkillName(frontmatterName);
+        if (SAFE_SKILL_NAME_RE.test(sanitizedFm)) {
+          finalName = sanitizedFm;
+        }
+      }
+
+      return [
+        {
+          name: finalName,
+          sourceDir: resolvedCloneDir,
+        },
+      ];
+    }
+  }
+
+  // Priority 3: .agents/skills/**/SKILL.md or .claude/skills/**/SKILL.md (only when not an installed workspace unless explicitly included)
+  const hasWorkspaceManifest =
+    isFile(path.join(resolvedCloneDir, '.agents', 'reporig.json')) ||
+    isFile(path.join(resolvedCloneDir, 'skills-lock.json'));
+  const explicitHiddenInclude =
+    Array.isArray(options.includePaths) &&
+    options.includePaths.some((p) =>
+      /(?:^|\/)\.(?:agents|claude)(?:\/|$)/.test(toPosixPath(String(p))),
+    );
+
+  if (hasWorkspaceManifest && !explicitHiddenInclude) {
+    return [];
+  }
+
+  const expectedSlug = sanitizeSkillName(options.fallbackName);
+  const canNarrowToSlug =
+    !explicitHiddenInclude &&
+    expectedSlug.length > 0 &&
+    SAFE_SKILL_NAME_RE.test(expectedSlug);
+
+  let firstNonEmptyAlt = null;
   for (const hiddenPrefix of ['.agents', '.claude']) {
     const altSkillsDir = path.join(resolvedCloneDir, hiddenPrefix, 'skills');
     if (isDirectory(altSkillsDir)) {
@@ -482,48 +540,22 @@ export function discoverSkillsInClone(cloneDir, options = {}) {
         excludeMatchers,
       );
       if (discoveredAlt.length > 0) {
-        return discoveredAlt;
+        if (canNarrowToSlug) {
+          const matchingSlug = discoveredAlt.filter(
+            (s) => s.name === expectedSlug,
+          );
+          if (matchingSlug.length > 0) {
+            return matchingSlug;
+          }
+        }
+        if (firstNonEmptyAlt === null) {
+          firstNonEmptyAlt = discoveredAlt;
+        }
       }
     }
   }
 
-  // Priority 3: root SKILL.md
-  const rootSkillMd = path.join(resolvedCloneDir, 'SKILL.md');
-  if (isFile(rootSkillMd)) {
-    if (!passesPathFilters('.', 'SKILL.md', includeMatchers, excludeMatchers)) {
-      return [];
-    }
-
-    let rawContent = '';
-    try {
-      rawContent = fs.readFileSync(rootSkillMd, 'utf8');
-    } catch {
-      rawContent = '';
-    }
-
-    const frontmatterName = parseFrontmatterName(rawContent);
-    const fallbackCandidate =
-      sanitizeSkillName(options.fallbackName) ||
-      sanitizeSkillName(path.basename(resolvedCloneDir)) ||
-      'skill';
-
-    let finalName = fallbackCandidate;
-    if (frontmatterName !== null && !isUnsafePathLike(frontmatterName)) {
-      const sanitizedFm = sanitizeSkillName(frontmatterName);
-      if (SAFE_SKILL_NAME_RE.test(sanitizedFm)) {
-        finalName = sanitizedFm;
-      }
-    }
-
-    return [
-      {
-        name: finalName,
-        sourceDir: resolvedCloneDir,
-      },
-    ];
-  }
-
-  return [];
+  return firstNonEmptyAlt ?? [];
 }
 
 function extractFallbackNameFromPack(pack) {
@@ -912,9 +944,9 @@ async function vendorSelfSkillDirectory(selfSkillDir, skillsRootDir) {
 }
 
 function discoverAndFilterPackSkills(cloneDir, pack, allPacks, spinePrecedence) {
-  const curatedSpine = CURATED_SPINES[pack.source];
-  const includePaths = pack.includePaths ?? curatedSpine?.includePaths ?? [];
-  const excludePaths = pack.excludePaths ?? curatedSpine?.excludePaths ?? [];
+  const curatedEntry = CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source];
+  const includePaths = pack.includePaths ?? curatedEntry?.includePaths ?? [];
+  const excludePaths = pack.excludePaths ?? curatedEntry?.excludePaths ?? [];
   const fallbackName = extractFallbackNameFromPack(pack);
 
   const discovered = discoverSkillsInClone(cloneDir, {
@@ -1351,6 +1383,12 @@ export async function syncSkillPacks({
           installedDirs,
           commitSha: staged.commitSha,
           installedAt: nowIso,
+          ...(Array.isArray(staged.pack.includePaths)
+            ? { includePaths: [...staged.pack.includePaths] }
+            : {}),
+          ...(Array.isArray(staged.pack.excludePaths)
+            ? { excludePaths: [...staged.pack.excludePaths] }
+            : {}),
         });
       }
     }
@@ -1392,6 +1430,16 @@ export async function syncSkillPacks({
     const adoptedDirs = [...adoptedSet].sort(lexCompare);
     const migratedClaudeDirs = [...migratedClaudeSet].sort(lexCompare);
 
+    const managedForBridge = new Set(collectManagedDirsFromPacks(updatedPacks));
+    if (isDirectory(path.join(skillsRootDir, 'reporig'))) {
+      managedForBridge.add('reporig');
+    }
+    syncClaudeSkillsBridge({
+      cwd: repoRoot,
+      managedDirs: [...managedForBridge],
+      removedDirs,
+    });
+
     return {
       packs: updatedPacks,
       vendoredSelf,
@@ -1406,12 +1454,214 @@ export async function syncSkillPacks({
   }
 }
 
+function safeLstat(targetPath) {
+  try {
+    return fs.lstatSync(targetPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return null;
+    }
+    throw err;
+  }
+}
+
+function isSymlinkPermissionError(err) {
+  return Boolean(
+    err &&
+      (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'ENOSYS'),
+  );
+}
+
+export function syncClaudeSkillsBridge({
+  cwd,
+  managedDirs = [],
+  removedDirs = [],
+  symlinkImpl = fs.symlinkSync,
+} = {}) {
+  if (typeof cwd !== 'string' || cwd.trim().length === 0) {
+    throw new Error('syncClaudeSkillsBridge requires a non-empty cwd path.');
+  }
+  const repoRoot = path.resolve(cwd);
+  const agentsSkillsDir = path.join(repoRoot, '.agents', 'skills');
+  const claudeDir = path.join(repoRoot, '.claude');
+  const claudeSkillsPath = path.join(claudeDir, 'skills');
+
+  const existingStat = safeLstat(claudeSkillsPath);
+
+  if (!isDirectory(agentsSkillsDir)) {
+    if (existingStat && existingStat.isSymbolicLink()) {
+      const linkTarget = fs.readlinkSync(claudeSkillsPath);
+      const resolvedLink = path.resolve(claudeDir, linkTarget);
+      if (resolvedLink === agentsSkillsDir) {
+        fs.rmSync(claudeSkillsPath, { force: true });
+        if (isDirectory(claudeDir) && fs.readdirSync(claudeDir).length === 0) {
+          fs.rmdirSync(claudeDir);
+        }
+      }
+    } else if (
+      existingStat &&
+      existingStat.isDirectory() &&
+      isFile(path.join(claudeSkillsPath, REPORIG_MIRROR_MARKER))
+    ) {
+      fs.rmSync(claudeSkillsPath, { recursive: true, force: true });
+      if (isDirectory(claudeDir) && fs.readdirSync(claudeDir).length === 0) {
+        fs.rmdirSync(claudeDir);
+      }
+    }
+    return { mode: 'none' };
+  }
+
+  if (existingStat && existingStat.isSymbolicLink()) {
+    const linkTarget = fs.readlinkSync(claudeSkillsPath);
+    const resolvedLink = path.resolve(claudeDir, linkTarget);
+    if (resolvedLink === agentsSkillsDir) {
+      return { mode: 'symlink' };
+    }
+    return { mode: 'custom-preserved' };
+  }
+
+  if (!existingStat) {
+    const hadClaudeDir = isDirectory(claudeDir);
+    fs.mkdirSync(claudeDir, { recursive: true });
+    try {
+      symlinkImpl('../.agents/skills', claudeSkillsPath, 'dir');
+      return { mode: 'symlink' };
+    } catch (err) {
+      if (!isSymlinkPermissionError(err)) {
+        if (
+          !hadClaudeDir &&
+          isDirectory(claudeDir) &&
+          fs.readdirSync(claudeDir).length === 0
+        ) {
+          fs.rmdirSync(claudeDir);
+        }
+        throw err;
+      }
+      fs.mkdirSync(claudeSkillsPath, { recursive: true });
+      fs.writeFileSync(
+        path.join(claudeSkillsPath, REPORIG_MIRROR_MARKER),
+        'reporig-managed-mirror\n',
+        'utf8',
+      );
+      for (const dirName of listExistingSkillFolders(agentsSkillsDir)) {
+        const srcDir = path.join(agentsSkillsDir, dirName);
+        if (isDirectory(srcDir)) {
+          const dstDir = path.join(claudeSkillsPath, dirName);
+          fs.rmSync(dstDir, { recursive: true, force: true });
+          copyDirectoryFiltered(
+            srcDir,
+            dstDir,
+            srcDir,
+            SUBDIR_SKILL_COPY_EXCLUDES,
+          );
+          fs.writeFileSync(
+            path.join(dstDir, REPORIG_MIRROR_MARKER),
+            'reporig-managed-mirror\n',
+            'utf8',
+          );
+        }
+      }
+      return { mode: 'copy' };
+    }
+  }
+
+  if (existingStat.isDirectory()) {
+    const isWholeDirMirror = isFile(
+      path.join(claudeSkillsPath, REPORIG_MIRROR_MARKER),
+    );
+    for (const oldName of removedDirs) {
+      if (!SAFE_SKILL_NAME_RE.test(oldName)) {
+        continue;
+      }
+      const candidatePath = path.join(claudeSkillsPath, oldName);
+      const itemStat = safeLstat(candidatePath);
+      if (!itemStat) {
+        continue;
+      }
+      if (itemStat.isSymbolicLink()) {
+        const target = path.resolve(
+          claudeSkillsPath,
+          fs.readlinkSync(candidatePath),
+        );
+        if (target === path.join(agentsSkillsDir, oldName)) {
+          fs.rmSync(candidatePath, { force: true });
+        }
+      } else if (
+        itemStat.isDirectory() &&
+        isFile(path.join(candidatePath, REPORIG_MIRROR_MARKER))
+      ) {
+        fs.rmSync(candidatePath, { recursive: true, force: true });
+      }
+    }
+
+    for (const dirName of managedDirs) {
+      if (!SAFE_SKILL_NAME_RE.test(dirName)) {
+        continue;
+      }
+      const srcSkillDir = path.join(agentsSkillsDir, dirName);
+      if (!isDirectory(srcSkillDir)) {
+        continue;
+      }
+      const dstSkillPath = path.join(claudeSkillsPath, dirName);
+      const dstStat = safeLstat(dstSkillPath);
+      if (dstStat) {
+        if (dstStat.isSymbolicLink()) {
+          const target = path.resolve(
+            claudeSkillsPath,
+            fs.readlinkSync(dstSkillPath),
+          );
+          if (target === srcSkillDir) {
+            continue;
+          }
+          continue;
+        }
+        if (
+          dstStat.isDirectory() &&
+          !isFile(path.join(dstSkillPath, REPORIG_MIRROR_MARKER))
+        ) {
+          continue;
+        }
+        fs.rmSync(dstSkillPath, { recursive: true, force: true });
+      }
+
+      try {
+        symlinkImpl(`../../.agents/skills/${dirName}`, dstSkillPath, 'dir');
+      } catch (err) {
+        if (!isSymlinkPermissionError(err)) {
+          throw err;
+        }
+        copyDirectoryFiltered(
+          srcSkillDir,
+          dstSkillPath,
+          srcSkillDir,
+          SUBDIR_SKILL_COPY_EXCLUDES,
+        );
+        fs.writeFileSync(
+          path.join(dstSkillPath, REPORIG_MIRROR_MARKER),
+          'reporig-managed-mirror\n',
+          'utf8',
+        );
+      }
+    }
+
+    return { mode: isWholeDirMirror ? 'copy' : 'per-skill' };
+  }
+
+  return { mode: 'custom-preserved' };
+}
+
 function buildHarnessNotes(config) {
   const notes = [];
   const harnesses = Array.isArray(config?.harnesses) ? config.harnesses : [];
   const customHarnesses = Array.isArray(config?.customHarnesses)
     ? config.customHarnesses
     : [];
+
+  if (harnesses.length === 0 && customHarnesses.length === 0) {
+    return [
+      'Universal repo layout: rules load from `AGENTS.md` (bridged via `CLAUDE.md`) and skills load from `.agents/skills/` (linked at `.claude/skills/`).',
+    ];
+  }
 
   for (const harness of harnesses) {
     if (harness === 'claude-code') {
@@ -1828,8 +2078,27 @@ export async function updateInstalledPacks(options = {}) {
         installedDirs: newInstalledDirs,
         commitSha: staged.commitSha,
         installedAt: changed ? nowIso : (pack.installedAt ?? nowIso),
+        ...(Array.isArray(pack.includePaths)
+          ? { includePaths: [...pack.includePaths] }
+          : {}),
+        ...(Array.isArray(pack.excludePaths)
+          ? { excludePaths: [...pack.excludePaths] }
+          : {}),
       });
     }
+
+    const managedAfterUpdate = new Set(collectManagedDirsFromPacks(resultPacks));
+    if (isDirectory(path.join(skillsRootDir, 'reporig'))) {
+      managedAfterUpdate.add('reporig');
+    }
+    const removedDuringUpdate = [...allKnownManaged].filter(
+      (dirName) => !managedAfterUpdate.has(dirName),
+    );
+    syncClaudeSkillsBridge({
+      cwd: repoRoot,
+      managedDirs: [...managedAfterUpdate],
+      removedDirs: removedDuringUpdate,
+    });
 
     return {
       packs: resultPacks,

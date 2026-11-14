@@ -12,6 +12,7 @@ import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
 import { renderManagedBlock } from '../skills/reporig/scripts/render-agents-md.mjs';
 import {
   MANAGED_REFERENCE_FILES,
+  LEGACY_MANAGED_REFERENCE_FILES,
   syncReferences,
 } from '../skills/reporig/scripts/render-references.mjs';
 
@@ -68,7 +69,7 @@ function buildAllActiveConfig() {
         testE2e: 'pnpm test:e2e',
       },
     },
-    harnesses: ['claude-code', 'antigravity'],
+    harnesses: [],
     sdlc: {
       e2eTool: 'playwright',
       issueCadence: 'all-work',
@@ -77,6 +78,7 @@ function buildAllActiveConfig() {
       issues: {
         id: 'linear',
         projectHint: 'Orbital Console',
+        includeCliFallback: true,
         customName: null,
         notes: null,
       },
@@ -122,8 +124,12 @@ test('exports exact MANAGED_REFERENCE_FILES constant', () => {
   assert.deepEqual(MANAGED_REFERENCE_FILES, [
     'spine-precedence.md',
     'playwright-e2e.md',
-    'linear-antigravity-shim.md',
+    'linear-cli-shim.md',
     'linear-cli.mjs',
+  ]);
+  assert.deepEqual(LEGACY_MANAGED_REFERENCE_FILES, [
+    'testbotpro-workflow.md',
+    'linear-antigravity-shim.md',
   ]);
 });
 
@@ -159,9 +165,9 @@ test('writes all 4 reference files for full config with clean prose, zero key le
     assert.notEqual(mode & 0o111, 0, 'Expected linear-cli.mjs to have +x bit');
   }
 
-  // Verify linear-antigravity-shim.md instructions per Spec Section 7.2
+  // Verify linear-cli-shim.md instructions
   const shimMd = fs.readFileSync(
-    path.join(refsDir, 'linear-antigravity-shim.md'),
+    path.join(refsDir, 'linear-cli-shim.md'),
     'utf8',
   );
   assert.match(shimMd, /ANTIGRAVITY_APP_DATA_DIR:-\$HOME\/\.gemini\/jetski/);
@@ -219,6 +225,12 @@ test('prunes deactivated and legacy managed files while keeping active files and
   fs.writeFileSync(customNotePath, customNoteContent, 'utf8');
   const legacyTbpPath = path.join(refsDir, 'testbotpro-workflow.md');
   fs.writeFileSync(legacyTbpPath, '# Legacy 0.1.0 TestBotPro Reference\n', 'utf8');
+  const legacyLinearShimPath = path.join(refsDir, 'linear-antigravity-shim.md');
+  fs.writeFileSync(
+    legacyLinearShimPath,
+    '# Legacy 0.1.0 Linear Antigravity Reference\n',
+    'utf8',
+  );
 
   const updatedConfig = {
     ...structuredClone(initialConfig),
@@ -227,6 +239,7 @@ test('prunes deactivated and legacy managed files while keeping active files and
       issues: {
         id: 'github-issues',
         projectHint: null,
+        includeCliFallback: false,
         customName: null,
         notes: null,
       },
@@ -249,6 +262,7 @@ test('prunes deactivated and legacy managed files while keeping active files and
     [...pruneResult.removed].sort(),
     [
       'linear-antigravity-shim.md',
+      'linear-cli-shim.md',
       'linear-cli.mjs',
       'spine-precedence.md',
       'testbotpro-workflow.md',
@@ -256,9 +270,10 @@ test('prunes deactivated and legacy managed files while keeping active files and
   );
 
   assert.equal(fs.existsSync(legacyTbpPath), false);
+  assert.equal(fs.existsSync(legacyLinearShimPath), false);
   assert.equal(fs.existsSync(path.join(refsDir, 'playwright-e2e.md')), true);
   assert.equal(
-    fs.existsSync(path.join(refsDir, 'linear-antigravity-shim.md')),
+    fs.existsSync(path.join(refsDir, 'linear-cli-shim.md')),
     false,
   );
   assert.equal(fs.existsSync(path.join(refsDir, 'linear-cli.mjs')), false);
@@ -403,7 +418,7 @@ test('renders custom write-in spine precedence, null projectHint, and fallback P
   const { written, removed } = syncReferences(repoDir, config);
   assert.deepEqual(removed, []);
   assert.deepEqual(written, [
-    'linear-antigravity-shim.md',
+    'linear-cli-shim.md',
     'linear-cli.mjs',
     'playwright-e2e.md',
     'spine-precedence.md',
