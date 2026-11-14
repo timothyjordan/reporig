@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { CURATED_SKILLS, CURATED_SPINES } from './catalog.mjs';
 import { parseConfigFile } from './schema.mjs';
 import { hasValidReporigFence } from './render-agents-md.mjs';
 
@@ -870,30 +871,244 @@ function detectCiProvider(rootDir) {
   return 'none';
 }
 
-function inspectAgentsMd(rootDir) {
-  const agentsPath = path.join(rootDir, 'AGENTS.md');
-  const content = readTextIfExists(agentsPath);
-  if (content === null) {
+const CURATED_SKILL_BY_SLUG = new Map(
+  Object.values(CURATED_SKILLS).map((pack) => [
+    pack.source.split('/').at(-1),
+    pack,
+  ]),
+);
+
+const SPINE_SKILL_SETS = new Map(
+  Object.entries(CURATED_SPINES).map(([source, spine]) => [
+    source,
+    new Set(Object.values(spine.stageSkills ?? {}).flat()),
+  ]),
+);
+
+function lexCompare(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function countLines(content) {
+  if (typeof content !== 'string' || content.length === 0) {
+    return 0;
+  }
+  const normalized = content.replace(/\r\n/g, '\n').replace(/\n$/, '');
+  return normalized.length === 0 ? 1 : normalized.split('\n').length;
+}
+
+export function findCaseInsensitiveRootFile(rootDir, canonicalName) {
+  if (
+    typeof rootDir !== 'string' ||
+    rootDir.trim().length === 0 ||
+    typeof canonicalName !== 'string' ||
+    canonicalName.trim().length === 0
+  ) {
+    return { exists: false, filename: null, fullPath: null };
+  }
+
+  let entries;
+  try {
+    entries = fs.readdirSync(rootDir);
+  } catch {
+    return { exists: false, filename: null, fullPath: null };
+  }
+
+  if (entries.includes(canonicalName)) {
+    const exactPath = path.join(rootDir, canonicalName);
+    if (isFile(exactPath)) {
+      return { exists: true, filename: canonicalName, fullPath: exactPath };
+    }
+  }
+
+  const targetLower = canonicalName.toLowerCase();
+  const caseMatches = entries
+    .filter((name) => name.toLowerCase() === targetLower)
+    .sort(lexCompare);
+
+  for (const name of caseMatches) {
+    const candidatePath = path.join(rootDir, name);
+    if (isFile(candidatePath)) {
+      return { exists: true, filename: name, fullPath: candidatePath };
+    }
+  }
+
+  return { exists: false, filename: null, fullPath: null };
+}
+
+export function extractMarkdownHeadings(markdown, limit = 25) {
+  if (typeof markdown !== 'string' || markdown.length === 0 || limit <= 0) {
+    return [];
+  }
+
+  const headings = [];
+  let openFence = null;
+
+  for (const line of markdown.split(/\r?\n/)) {
+    if (openFence !== null) {
+      const closeMatch = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/);
+      if (
+        closeMatch &&
+        closeMatch[1][0] === openFence.char &&
+        closeMatch[1].length >= openFence.length
+      ) {
+        openFence = null;
+      }
+      continue;
+    }
+
+    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      const rest = fenceMatch[2];
+      if (marker[0] === '~' || !rest.includes('`')) {
+        openFence = { char: marker[0], length: marker.length };
+        continue;
+      }
+    }
+
+    const headingMatch = line.match(/^\s{0,3}(#{1,3}\s+.+?)\s*$/);
+    if (headingMatch) {
+      headings.push(headingMatch[1].trim());
+      if (headings.length >= limit) {
+        break;
+      }
+    }
+  }
+
+  return headings;
+}
+
+function inspectAgentsMdDetail(rootDir) {
+  const found = findCaseInsensitiveRootFile(rootDir, 'AGENTS.md');
+  if (!found.exists || !found.fullPath) {
     return {
       exists: false,
+      filename: null,
       hasReporigFence: false,
       lineCount: 0,
+      headings: [],
     };
   }
 
-  const hasReporigFence = hasValidReporigFence(content);
-
-  let lineCount = 0;
-  if (content.length > 0) {
-    const normalized = content.replace(/\r\n/g, '\n').replace(/\n$/, '');
-    lineCount = normalized.length === 0 ? 1 : normalized.split('\n').length;
+  const content = readTextIfExists(found.fullPath);
+  if (content === null) {
+    return {
+      exists: false,
+      filename: null,
+      hasReporigFence: false,
+      lineCount: 0,
+      headings: [],
+    };
   }
 
   return {
     exists: true,
-    hasReporigFence,
-    lineCount,
+    filename: found.filename,
+    hasReporigFence: hasValidReporigFence(content),
+    lineCount: countLines(content),
+    headings: extractMarkdownHeadings(content),
   };
+}
+
+function inspectClaudeMdDetail(rootDir) {
+  const found = findCaseInsensitiveRootFile(rootDir, 'CLAUDE.md');
+  if (!found.exists || !found.fullPath) {
+    return {
+      exists: false,
+      filename: null,
+      isBridgeOnly: false,
+      hasAgentsBridge: false,
+      lineCount: 0,
+      headings: [],
+    };
+  }
+
+  const content = readTextIfExists(found.fullPath);
+  if (content === null) {
+    return {
+      exists: false,
+      filename: null,
+      isBridgeOnly: false,
+      hasAgentsBridge: false,
+      lineCount: 0,
+      headings: [],
+    };
+  }
+
+  const trimmed = content.trim();
+  const isBridgeOnly = trimmed === '@AGENTS.md' || trimmed === '@./AGENTS.md';
+  const hasAgentsBridge = /(?:^|\s)@(?:\.\/)?AGENTS\.md(?:\s|$)/m.test(content);
+
+  return {
+    exists: true,
+    filename: found.filename,
+    isBridgeOnly,
+    hasAgentsBridge,
+    lineCount: countLines(content),
+    headings: extractMarkdownHeadings(content),
+  };
+}
+
+function inspectMarkdownPath(filePath) {
+  if (!isFile(filePath)) {
+    return {
+      exists: false,
+      lineCount: 0,
+      headings: [],
+    };
+  }
+
+  const content = readTextIfExists(filePath);
+  if (content === null) {
+    return {
+      exists: false,
+      lineCount: 0,
+      headings: [],
+    };
+  }
+
+  return {
+    exists: true,
+    lineCount: countLines(content),
+    headings: extractMarkdownHeadings(content),
+  };
+}
+
+function detectCursorRuleFiles(rootDir) {
+  const rulesDir = path.join(rootDir, '.cursor', 'rules');
+  if (!isDirectory(rulesDir)) {
+    return [];
+  }
+
+  const ruleFiles = [];
+  function walkRules(currentDir, relPrefix) {
+    let entries;
+    try {
+      entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) {
+        continue;
+      }
+      const fullPath = path.join(currentDir, entry.name);
+      const relPath = `${relPrefix}/${entry.name}`;
+      if (entry.isSymbolicLink()) {
+        continue;
+      }
+      if (entry.isDirectory()) {
+        walkRules(fullPath, relPath);
+      } else if (entry.isFile()) {
+        ruleFiles.push(relPath);
+      }
+    }
+  }
+
+  walkRules(rulesDir, '.cursor/rules');
+  return ruleFiles.sort(lexCompare);
 }
 
 function detectEslintConfig(rootDir) {
@@ -905,8 +1120,7 @@ function detectEslintConfig(rootDir) {
   return null;
 }
 
-function detectInstalledSkills(rootDir) {
-  const skillsDir = path.join(rootDir, '.agents', 'skills');
+function scanSkillsDirectory(skillsDir) {
   if (!isDirectory(skillsDir)) {
     return [];
   }
@@ -924,12 +1138,342 @@ function detectInstalledSkills(rootDir) {
       continue;
     }
     const candidateDir = path.join(skillsDir, entry.name);
-    if ((entry.isDirectory() || isDirectory(candidateDir)) && isFile(path.join(candidateDir, 'SKILL.md'))) {
+    if (
+      (entry.isDirectory() || isDirectory(candidateDir)) &&
+      isFile(path.join(candidateDir, 'SKILL.md'))
+    ) {
       installed.push(entry.name);
     }
   }
 
-  return installed.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return installed.sort(lexCompare);
+}
+
+function parseSkillsLock(rootDir) {
+  const lockPath = path.join(rootDir, 'skills-lock.json');
+  if (!isFile(lockPath)) {
+    return { exists: false, entries: [], rawEntries: [] };
+  }
+
+  const parsed = readJsonIfExists(lockPath);
+  if (
+    !parsed ||
+    typeof parsed.skills !== 'object' ||
+    parsed.skills === null ||
+    Array.isArray(parsed.skills)
+  ) {
+    return { exists: true, entries: [], rawEntries: [] };
+  }
+
+  const entries = [];
+  const rawEntries = [];
+  for (const name of Object.keys(parsed.skills).sort(lexCompare)) {
+    const raw = parsed.skills[name];
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      continue;
+    }
+    const source = typeof raw.source === 'string' ? raw.source.trim() : '';
+    if (source.length === 0) {
+      continue;
+    }
+    const sourceType =
+      typeof raw.sourceType === 'string' && raw.sourceType.trim().length > 0
+        ? raw.sourceType.trim()
+        : null;
+    const sourceUrl =
+      typeof raw.sourceUrl === 'string' && raw.sourceUrl.trim().length > 0
+        ? raw.sourceUrl.trim()
+        : null;
+
+    entries.push({ name, source, sourceType });
+    rawEntries.push({ name, source, sourceType, sourceUrl });
+  }
+
+  return { exists: true, entries, rawEntries };
+}
+
+function resolvePackMetaFromLock(source, sourceType, sourceUrl) {
+  if (CURATED_SPINES[source]) {
+    return {
+      source,
+      url: CURATED_SPINES[source].url,
+      kind: 'spine',
+    };
+  }
+  if (CURATED_SKILLS[source]) {
+    return {
+      source,
+      url: CURATED_SKILLS[source].url,
+      kind: CURATED_SKILLS[source].kind,
+    };
+  }
+
+  let url = null;
+  if (sourceUrl) {
+    url = sourceUrl;
+  } else if (
+    /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(source) &&
+    (sourceType === null || sourceType.toLowerCase() === 'github')
+  ) {
+    url = `https://github.com/${source.replace(/\.git$/i, '')}.git`;
+  }
+
+  return {
+    source,
+    url,
+    kind: 'custom',
+  };
+}
+
+function classifyBrownfieldSkills({ agentsSkills, claudeSkills, skillsLockParsed }) {
+  const skillLocations = new Map();
+  for (const name of agentsSkills) {
+    if (name === 'reporig') {
+      continue;
+    }
+    skillLocations.set(name, new Set(['.agents/skills']));
+  }
+  for (const name of claudeSkills) {
+    if (name === 'reporig') {
+      continue;
+    }
+    if (!skillLocations.has(name)) {
+      skillLocations.set(name, new Set());
+    }
+    skillLocations.get(name).add('.claude/skills');
+  }
+
+  const packMap = new Map();
+  const attributedSkills = new Set();
+
+  function recordPackMatch(meta, skillName, via) {
+    if (!packMap.has(meta.source)) {
+      packMap.set(meta.source, {
+        source: meta.source,
+        url: meta.url,
+        kind: meta.kind,
+        matchedSkills: new Set([skillName]),
+        via,
+      });
+    } else {
+      const existing = packMap.get(meta.source);
+      existing.matchedSkills.add(skillName);
+      if (via === 'skills-lock') {
+        existing.via = 'skills-lock';
+      }
+      if (!existing.url && meta.url) {
+        existing.url = meta.url;
+      }
+    }
+    attributedSkills.add(skillName);
+  }
+
+  for (const entry of skillsLockParsed.rawEntries) {
+    if (entry.name === 'reporig' || entry.source === 'timothyjordan/reporig') {
+      continue;
+    }
+    const meta = resolvePackMetaFromLock(
+      entry.source,
+      entry.sourceType,
+      entry.sourceUrl,
+    );
+    recordPackMatch(meta, entry.name, 'skills-lock');
+  }
+
+  const remainingAfterLock = [...skillLocations.keys()].filter(
+    (name) => !attributedSkills.has(name),
+  );
+
+  for (const skillName of remainingAfterLock) {
+    const curatedSkill = CURATED_SKILL_BY_SLUG.get(skillName);
+    if (curatedSkill) {
+      recordPackMatch(
+        {
+          source: curatedSkill.source,
+          url: curatedSkill.url,
+          kind: curatedSkill.kind,
+        },
+        skillName,
+        'catalog-match',
+      );
+    }
+  }
+
+  const remainingForSpines = remainingAfterLock.filter(
+    (name) => !attributedSkills.has(name),
+  );
+
+  const spineSources = Object.keys(CURATED_SPINES);
+  const candidateSpinesBySkill = new Map();
+  for (const skillName of remainingForSpines) {
+    candidateSpinesBySkill.set(
+      skillName,
+      spineSources.filter((src) => SPINE_SKILL_SETS.get(src).has(skillName)),
+    );
+  }
+
+  const spineStats = new Map();
+  const assignedToSpine = new Map();
+  for (const source of spineSources) {
+    const hasLockMatch =
+      packMap.has(source) && packMap.get(source).via === 'skills-lock';
+    const lockCount = hasLockMatch ? packMap.get(source).matchedSkills.size : 0;
+    const potentialMatches = remainingForSpines.filter((name) =>
+      SPINE_SKILL_SETS.get(source).has(name),
+    );
+    const unambiguousCount =
+      lockCount +
+      potentialMatches.filter(
+        (name) => candidateSpinesBySkill.get(name).length === 1,
+      ).length;
+    const qualifies = hasLockMatch
+      ? potentialMatches.length >= 1
+      : potentialMatches.length >= 2;
+
+    spineStats.set(source, {
+      source,
+      hasLockMatch,
+      unambiguousCount,
+      qualifies,
+      recommended: Boolean(CURATED_SPINES[source].recommended),
+    });
+    assignedToSpine.set(source, []);
+  }
+
+  for (const skillName of remainingForSpines) {
+    let candidates = candidateSpinesBySkill
+      .get(skillName)
+      .map((src) => spineStats.get(src))
+      .filter((st) => st.qualifies);
+
+    if (candidates.length === 0) {
+      continue;
+    }
+
+    if (candidates.length > 1) {
+      const withUnambiguousSibling = candidates.filter(
+        (st) => st.unambiguousCount > 0,
+      );
+      if (withUnambiguousSibling.length > 0) {
+        candidates = withUnambiguousSibling;
+      }
+      candidates.sort((a, b) => {
+        if (a.recommended !== b.recommended) {
+          return a.recommended ? -1 : 1;
+        }
+        if (a.unambiguousCount !== b.unambiguousCount) {
+          return b.unambiguousCount > a.unambiguousCount ? 1 : -1;
+        }
+        return lexCompare(a.source, b.source);
+      });
+    }
+
+    assignedToSpine.get(candidates[0].source).push(skillName);
+  }
+
+  for (const [source, assignedSkills] of assignedToSpine.entries()) {
+    const stats = spineStats.get(source);
+    const minRequired = stats.hasLockMatch ? 1 : 2;
+    if (assignedSkills.length >= minRequired) {
+      const spine = CURATED_SPINES[source];
+      for (const skillName of assignedSkills) {
+        recordPackMatch(
+          { source, url: spine.url, kind: 'spine' },
+          skillName,
+          'catalog-match',
+        );
+      }
+    }
+  }
+
+  const recognizedPacks = [...packMap.values()]
+    .map((pack) => ({
+      source: pack.source,
+      url: pack.url,
+      kind: pack.kind,
+      matchedSkills: [...pack.matchedSkills].sort(lexCompare),
+      via: pack.via,
+    }))
+    .sort((a, b) => lexCompare(a.source, b.source));
+
+  const customSkills = [...skillLocations.entries()]
+    .filter(([name]) => !attributedSkills.has(name))
+    .sort(([a], [b]) => lexCompare(a, b))
+    .map(([name, locs]) => ({
+      name,
+      locations: [...locs].sort(lexCompare),
+    }));
+
+  return { recognizedPacks, customSkills };
+}
+
+function inspectBrownfield(
+  rootDir,
+  { reporigJsonExists, agentsMdDetail, claudeMdDetail, agentsSkills },
+) {
+  const cursorRules = {
+    legacyFile: inspectMarkdownPath(path.join(rootDir, '.cursorrules')),
+    ruleFiles: detectCursorRuleFiles(rootDir),
+  };
+  const copilotInstructions = inspectMarkdownPath(
+    path.join(rootDir, '.github', 'copilot-instructions.md'),
+  );
+
+  const agentsSkillsDir = path.join(rootDir, '.agents', 'skills');
+  const claudeSkillsDir = path.join(rootDir, '.claude', 'skills');
+  let claudeSkillsIsSymlinkToAgents = false;
+  if (isDirectory(claudeSkillsDir) && isDirectory(agentsSkillsDir)) {
+    try {
+      claudeSkillsIsSymlinkToAgents =
+        fs.realpathSync(claudeSkillsDir) === fs.realpathSync(agentsSkillsDir);
+    } catch {
+      claudeSkillsIsSymlinkToAgents = false;
+    }
+  }
+
+  const claudeSkills = claudeSkillsIsSymlinkToAgents
+    ? []
+    : scanSkillsDirectory(claudeSkillsDir);
+  const skillsLockParsed = parseSkillsLock(rootDir);
+  const { recognizedPacks, customSkills } = classifyBrownfieldSkills({
+    agentsSkills,
+    claudeSkills,
+    skillsLockParsed,
+  });
+
+  const skills = {
+    agentsSkills,
+    claudeSkills,
+    claudeSkillsIsSymlinkToAgents,
+    skillsLock: {
+      exists: skillsLockParsed.exists,
+      entries: skillsLockParsed.entries,
+    },
+    recognizedPacks,
+    customSkills,
+  };
+
+  const hasFootprint = Boolean(
+    (agentsMdDetail.exists && (!agentsMdDetail.hasReporigFence || !reporigJsonExists)) ||
+      (claudeMdDetail.exists && !claudeMdDetail.isBridgeOnly) ||
+      cursorRules.legacyFile.exists ||
+      cursorRules.ruleFiles.length > 0 ||
+      copilotInstructions.exists ||
+      skills.claudeSkills.length > 0 ||
+      skills.skillsLock.exists ||
+      (!reporigJsonExists && skills.agentsSkills.some((name) => name !== 'reporig')),
+  );
+
+  return {
+    hasFootprint,
+    instructionFiles: {
+      agentsMd: agentsMdDetail,
+      claudeMd: claudeMdDetail,
+      cursorRules,
+      copilotInstructions,
+    },
+    skills,
+  };
 }
 
 export async function inspectRepo(cwd) {
@@ -986,15 +1530,28 @@ export async function inspectRepo(cwd) {
   const gitRemoteHost = detectGitRemoteHost(rootDir);
   const ciProvider = detectCiProvider(rootDir);
 
+  const agentsMdDetail = inspectAgentsMdDetail(rootDir);
+  const claudeMdDetail = inspectClaudeMdDetail(rootDir);
+
   const existingFiles = {
-    agentsMd: inspectAgentsMd(rootDir),
-    claudeMd: isFile(path.join(rootDir, 'CLAUDE.md')),
+    agentsMd: {
+      exists: agentsMdDetail.exists,
+      hasReporigFence: agentsMdDetail.hasReporigFence,
+      lineCount: agentsMdDetail.lineCount,
+    },
+    claudeMd: claudeMdDetail.exists,
     reporigJson: parsedConfig.exists,
     eslintConfig: detectEslintConfig(rootDir),
     gitignore: isFile(path.join(rootDir, '.gitignore')),
   };
 
-  const installedSkills = detectInstalledSkills(rootDir);
+  const installedSkills = scanSkillsDirectory(path.join(rootDir, '.agents', 'skills'));
+  const brownfield = inspectBrownfield(rootDir, {
+    reporigJsonExists: parsedConfig.exists,
+    agentsMdDetail,
+    claudeMdDetail,
+    agentsSkills: [...installedSkills],
+  });
 
   return {
     mode,
@@ -1011,5 +1568,6 @@ export async function inspectRepo(cwd) {
     ciProvider,
     existingFiles,
     installedSkills,
+    brownfield,
   };
 }

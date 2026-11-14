@@ -55,7 +55,7 @@ Run `/reporig` inside any greenfield or existing repository. Step 0 runs `cli.mj
 
 ### Setup Mode (when `.agents/reporig.json` is absent)
 
-`/reporig` inspects languages, scripts, package manager, git remote host, CI workflows, and existing `AGENTS.md` files, offers an optional scan of your local harness files (`~/.claude/`, `~/.gemini/`, `~/.agents/`, `~/.codex/`, `~/.cursor/`) to tailor recommendations, and then walks through a 3-stage funnel:
+`/reporig` inspects languages, scripts, package manager, git remote host, CI workflows, and any brownfield agent footprint (`AGENTS.md` / `agents.md`, `CLAUDE.md`, `.cursorrules`, `.cursor/rules/*`, `.github/copilot-instructions.md`, `.agents/skills/*`, `.claude/skills/*`, and `skills-lock.json`), summarizes what rules, recognized skill packs, and custom skills the repository already has, offers an optional scan of your local harness files (`~/.claude/`, `~/.gemini/`, `~/.agents/`, `~/.codex/`, `~/.cursor/`) to tailor recommendations, and then walks through a 3-stage funnel:
 
 1. **Stage 1: Curated Skill Packs and Spines**
   1. **Lifecycle spines** (`0`, `1`, or multiple, plus custom `<owner>/<repo>` write-ins): `obra/superpowers` (recommended default), `mattpocock/skills`, `addyosmani/agent-skills`. Selecting 2 or more spines prompts 4-stage ownership (`discoverySpec`, `taskBreakdown`, `implementation`, `codeReview`) and vendors only winning stage skills plus non-overlapping utilities so competing `SKILL.md` triggers never collide.
@@ -67,7 +67,7 @@ Run `/reporig` inside any greenfield or existing repository. Step 0 runs `cli.mj
   1. Select active harnesses (`claude-code`, `antigravity`, `codex`, `cursor`, `github-copilot`, or custom write-in).
   2. Confirm **Source/PRs** (`github`, `gitlab`, `bitbucket`, `git-only`, `custom`), **Issues** (`linear`, `github-issues`, `jira`, `local-markdown`, `none`, `custom`), **CI** (`github-actions`, `gitlab-ci`, `circleci`, `local-only`, `none`, `custom`), and **Specs/Plans** (`in-repo`, `linear-docs`, `notion`, `confluence`, `none`, `custom`).
 
-Before mutating any files, `/reporig` validates the draft JSON, runs `apply --dry-run` to preview `AGENTS.md` changes, unfenced append notices, line budgets, and ESLint ignore hygiene, and then runs `apply`.
+In brownfield repositories, `/reporig` presents what changes are needed based on your choices and offers reconciliation options: deduplicate overlapping rules and consolidate your repo-specific superset into a scratch header (`--non-managed-header`, `--replace-claude-md`, and user-confirmed `--remove-legacy-files`), preserve existing prose verbatim, or customize section by section, while adopting overlapping pack skills cleanly in place (`--adopt-skills`), consolidating `.claude/skills/` (`--migrate-claude-skills`), and optionally pruning deselected pack skills (`--prune-skills`). Before mutating any files, `/reporig` validates the draft JSON, runs `apply --dry-run` to preview `AGENTS.md` changes, skill operations, line budgets, and ESLint ignore hygiene, and then runs `apply`.
 
 ### Update Mode (when `.agents/reporig.json` is present)
 
@@ -81,10 +81,10 @@ Always invoke `cli.mjs` through `node` (never as a bare script path):
 
 | Subcommand | Example invocation | Purpose |
 |---|---|---|
-| `inspect` | `node skills/reporig/scripts/cli.mjs inspect --cwd <repo>` | Scan stack, commands, git remote, CI, existing files, and route `"setup"`, `"update"`, or `"invalid-config"`. |
+| `inspect` | `node skills/reporig/scripts/cli.mjs inspect --cwd <repo>` | Scan stack, commands, git remote, CI, brownfield instruction/skill footprint, and route `"setup"`, `"update"`, or `"invalid-config"`. |
 | `preset` | `node skills/reporig/scripts/cli.mjs preset --id adversarial-zero-trust --cwd <repo>` | Emit a valid starter `reporig.json` populated from detected repo signals and smart skill defaults. |
 | `validate` | `node skills/reporig/scripts/cli.mjs validate --config <path>` | Validate schema rules, multi-spine stage ownership, and secret-token exclusion (`exit 0` or `1`). |
-| `apply` | `node skills/reporig/scripts/cli.mjs apply --cwd <repo> [--config <path>] [--dry-run] [--skip-skills]` | Vendor skill packs + `reporig`, splice fenced `AGENTS.md`, sync `CLAUDE.md`, `.agents/references/*`, `.gitignore`, and `.agents/reporig.json`. |
+| `apply` | `node skills/reporig/scripts/cli.mjs apply --cwd <repo> [--config <path>] [--dry-run] [--skip-skills] [--non-managed-header <path>] [--replace-claude-md] [--adopt-skills <all\|csv>] [--migrate-claude-skills <all\|csv>] [--prune-skills <csv>] [--remove-legacy-files <csv>]` | Vendor/adopt/migrate/prune skills + `reporig`, splice or reconcile fenced `AGENTS.md`, sync `CLAUDE.md`, `.agents/references/*`, `.gitignore`, legacy file cleanup, and `.agents/reporig.json`. |
 | `check-updates` | `node skills/reporig/scripts/cli.mjs check-updates --cwd <repo> [--self-url <url\|none>]` | Compare recorded `commitSha` values against upstream `HEAD` commits and report harness notes. |
 | `update-skills` | `node skills/reporig/scripts/cli.mjs update-skills --cwd <repo> [--packs <a,b>] [--self-url <url\|none>]` | Re-clone outdated packs, prune upstream-removed skill folders, and update `commitSha` in `.agents/reporig.json`. |
 

@@ -5,8 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
-import { inspectRepo } from '../skills/reporig/scripts/inspect.mjs';
+import * as inspectMod from '../skills/reporig/scripts/inspect.mjs';
 import { applyAgentsMd } from '../skills/reporig/scripts/render-agents-md.mjs';
+
+const { inspectRepo } = inspectMod;
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -25,6 +27,7 @@ const EXPECTED_TOP_KEYS = [
   'ciProvider',
   'existingFiles',
   'installedSkills',
+  'brownfield',
 ];
 
 const EXPECTED_COMMAND_KEYS = [
@@ -131,6 +134,7 @@ test('Fixture 1: inspects JS/TS + Vite + Playwright + pnpm + GitHub Actions repo
       gitignore: true,
     });
     assert.deepEqual(result.installedSkills, []);
+    assert.equal(result.brownfield.hasFootprint, false);
   });
 });
 
@@ -170,6 +174,7 @@ test('Fixture 2: inspects Python + uv.lock + pyproject.toml backend repo without
     assert.equal(result.commands.testUnit, 'uv run pytest');
     assert.equal(result.commands.lint, 'uv run ruff check .');
     assert.equal(result.commands.testE2e, null);
+    assert.equal(result.brownfield.hasFootprint, false);
   });
 });
 
@@ -224,6 +229,7 @@ test('Fixture 3: detects update mode, valid currentConfig, fenced AGENTS.md, CLA
     assert.equal(result.existingFiles.claudeMd, true);
     assert.equal(result.existingFiles.reporigJson, true);
     assert.deepEqual(result.installedSkills, ['reporig', 'testbotpro']);
+    assert.equal(result.brownfield.hasFootprint, false);
   });
 });
 
@@ -492,6 +498,353 @@ test('resolves git worktree commondir remotes, ignores dot-directory scripts in 
       /does not exist/,
     );
     await assert.rejects(() => inspectRepo(''), /non-empty cwd/);
+  });
+});
+
+test('exports findCaseInsensitiveRootFile and extractMarkdownHeadings with fence and limit handling', async () => {
+  assert.equal(typeof inspectMod.findCaseInsensitiveRootFile, 'function');
+  assert.equal(typeof inspectMod.extractMarkdownHeadings, 'function');
+
+  await withTempDir('reporig-inspect-helpers-', async (dir) => {
+    assert.deepEqual(inspectMod.findCaseInsensitiveRootFile(dir, 'AGENTS.md'), {
+      exists: false,
+      filename: null,
+      fullPath: null,
+    });
+
+    fs.mkdirSync(path.join(dir, 'AGENTS.md'), { recursive: true });
+    assert.deepEqual(inspectMod.findCaseInsensitiveRootFile(dir, 'AGENTS.md'), {
+      exists: false,
+      filename: null,
+      fullPath: null,
+    });
+    fs.rmSync(path.join(dir, 'AGENTS.md'), { recursive: true, force: true });
+
+    writeFiles(dir, {
+      'agents.md': '# Guide\n',
+    });
+    assert.deepEqual(inspectMod.findCaseInsensitiveRootFile(dir, 'AGENTS.md'), {
+      exists: true,
+      filename: 'agents.md',
+      fullPath: path.join(dir, 'agents.md'),
+    });
+  });
+
+  const mdSample = [
+    '# Guide',
+    '',
+    '```bash',
+    '# shell comment',
+    '## fake subheading inside bash fence',
+    '```',
+    '',
+    '````markdown',
+    '```sh',
+    '# nested fence comment',
+    '```',
+    '````',
+    '',
+    '## Workflow',
+    '~~~python',
+    '# python comment inside tilde fence',
+    '~~~',
+    '   ### Checklist   ',
+    '#### Level Four Ignored',
+  ].join('\n');
+
+  assert.deepEqual(inspectMod.extractMarkdownHeadings(mdSample), [
+    '# Guide',
+    '## Workflow',
+    '### Checklist',
+  ]);
+  assert.deepEqual(inspectMod.extractMarkdownHeadings(mdSample, 2), [
+    '# Guide',
+    '## Workflow',
+  ]);
+
+  const thirtyHeadings = Array.from({ length: 30 }, (_, idx) => `## Section ${idx + 1}`).join(
+    '\n',
+  );
+  assert.equal(inspectMod.extractMarkdownHeadings(thirtyHeadings).length, 25);
+});
+
+test('detects brownfield instruction files, case variants, CLAUDE.md bridge modes, Cursor rules, and Copilot instructions', async () => {
+  await withTempDir('reporig-inspect-brownfield-docs-', async (baseDir) => {
+    const repoA = path.join(baseDir, 'repo-a');
+    writeFiles(repoA, {
+      'agents.md': [
+        '# Guide',
+        '',
+        '```bash',
+        '# shell comment',
+        'npm test',
+        '```',
+        '',
+        '## Workflow',
+        'Run tests before committing.',
+        '',
+      ].join('\n'),
+      'claude.md': ['# Claude Guide', '', '## Testing', 'Use vitest.'].join('\n'),
+      '.cursorrules': '# Cursor Legacy\nAlways run lint.\n',
+      '.cursor/rules/api.mdc': '---\ndescription: API conventions\n---\n# API Rule\n',
+      '.cursor/rules/.DS_Store': '',
+      '.github/copilot-instructions.md': '# Copilot Rules\n## Formatting\n',
+    });
+
+    const resA = await inspectRepo(repoA);
+    assert.equal(resA.existingFiles.agentsMd.exists, true);
+    assert.equal(resA.existingFiles.agentsMd.hasReporigFence, false);
+    assert.equal(resA.existingFiles.agentsMd.lineCount, 9);
+    assert.equal(resA.existingFiles.claudeMd, true);
+    assert.equal(resA.brownfield.hasFootprint, true);
+
+    assert.deepEqual(resA.brownfield.instructionFiles, {
+      agentsMd: {
+        exists: true,
+        filename: 'agents.md',
+        hasReporigFence: false,
+        lineCount: 9,
+        headings: ['# Guide', '## Workflow'],
+      },
+      claudeMd: {
+        exists: true,
+        filename: 'claude.md',
+        isBridgeOnly: false,
+        hasAgentsBridge: false,
+        lineCount: 4,
+        headings: ['# Claude Guide', '## Testing'],
+      },
+      cursorRules: {
+        legacyFile: {
+          exists: true,
+          lineCount: 2,
+          headings: ['# Cursor Legacy'],
+        },
+        ruleFiles: ['.cursor/rules/api.mdc'],
+      },
+      copilotInstructions: {
+        exists: true,
+        lineCount: 2,
+        headings: ['# Copilot Rules', '## Formatting'],
+      },
+    });
+
+    const repoBridgeOnly = path.join(baseDir, 'repo-bridge-only');
+    writeFiles(repoBridgeOnly, {
+      'CLAUDE.md': '@AGENTS.md\n',
+    });
+    const resBridgeOnly = await inspectRepo(repoBridgeOnly);
+    assert.deepEqual(resBridgeOnly.brownfield.instructionFiles.claudeMd, {
+      exists: true,
+      filename: 'CLAUDE.md',
+      isBridgeOnly: true,
+      hasAgentsBridge: true,
+      lineCount: 1,
+      headings: [],
+    });
+    assert.equal(resBridgeOnly.brownfield.hasFootprint, false);
+
+    const repoBridgePlusNotes = path.join(baseDir, 'repo-bridge-plus-notes');
+    writeFiles(repoBridgePlusNotes, {
+      'CLAUDE.md': '@./AGENTS.md\n\n## Claude Notes\nKeep answers concise.\n',
+    });
+    const resBridgePlusNotes = await inspectRepo(repoBridgePlusNotes);
+    assert.deepEqual(resBridgePlusNotes.brownfield.instructionFiles.claudeMd, {
+      exists: true,
+      filename: 'CLAUDE.md',
+      isBridgeOnly: false,
+      hasAgentsBridge: true,
+      lineCount: 4,
+      headings: ['## Claude Notes'],
+    });
+    assert.equal(resBridgePlusNotes.brownfield.hasFootprint, true);
+  });
+});
+
+test('classifies brownfield skills via skills-lock.json, catalog matching, shared-skill disambiguation, and symlink deduplication', async () => {
+  await withTempDir('reporig-inspect-brownfield-skills-', async (baseDir) => {
+    const lockRepo = path.join(baseDir, 'lock-repo');
+    writeFiles(lockRepo, {
+      'skills-lock.json': JSON.stringify(
+        {
+          version: 1,
+          skills: {
+            brainstorming: {
+              source: 'obra/superpowers',
+              sourceType: 'github',
+            },
+            'internal-helper': {
+              source: 'acme/internal-pack',
+            },
+            'gitlab-pack': {
+              source: 'ops/gitlab-pack',
+              sourceType: 'gitlab',
+              sourceUrl: 'https://gitlab.com/ops/gitlab-pack.git',
+            },
+            'local-only': {
+              source: 'local/pack',
+              sourceType: 'local',
+            },
+            reporig: {
+              source: 'timothyjordan/reporig',
+              sourceType: 'github',
+            },
+          },
+        },
+        null,
+        2,
+      ),
+      '.agents/skills/brainstorming/SKILL.md': '---\nname: brainstorming\n---\n',
+      '.agents/skills/writing-plans/SKILL.md': '---\nname: writing-plans\n---\n',
+      '.agents/skills/internal-helper/SKILL.md': '---\nname: internal-helper\n---\n',
+      '.agents/skills/reporig/SKILL.md': '---\nname: reporig\n---\n',
+      '.agents/skills/local-audit/SKILL.md': '---\nname: local-audit\n---\n',
+      '.claude/skills/local-audit/SKILL.md': '---\nname: local-audit\n---\n',
+    });
+
+    const lockRes = await inspectRepo(lockRepo);
+    assert.equal(lockRes.brownfield.hasFootprint, true);
+    assert.equal(lockRes.brownfield.skills.skillsLock.exists, true);
+    assert.deepEqual(lockRes.brownfield.skills.recognizedPacks, [
+      {
+        source: 'acme/internal-pack',
+        url: 'https://github.com/acme/internal-pack.git',
+        kind: 'custom',
+        matchedSkills: ['internal-helper'],
+        via: 'skills-lock',
+      },
+      {
+        source: 'local/pack',
+        url: null,
+        kind: 'custom',
+        matchedSkills: ['local-only'],
+        via: 'skills-lock',
+      },
+      {
+        source: 'obra/superpowers',
+        url: 'https://github.com/obra/superpowers.git',
+        kind: 'spine',
+        matchedSkills: ['brainstorming', 'writing-plans'],
+        via: 'skills-lock',
+      },
+      {
+        source: 'ops/gitlab-pack',
+        url: 'https://gitlab.com/ops/gitlab-pack.git',
+        kind: 'custom',
+        matchedSkills: ['gitlab-pack'],
+        via: 'skills-lock',
+      },
+    ]);
+    assert.deepEqual(lockRes.brownfield.skills.customSkills, [
+      { name: 'local-audit', locations: ['.agents/skills', '.claude/skills'] },
+    ]);
+
+    const singleSpineSkillRepo = path.join(baseDir, 'single-spine-skill');
+    writeFiles(singleSpineSkillRepo, {
+      '.agents/skills/code-review/SKILL.md': '---\nname: code-review\n---\n',
+    });
+    const singleRes = await inspectRepo(singleSpineSkillRepo);
+    assert.equal(singleRes.brownfield.hasFootprint, true);
+    assert.deepEqual(singleRes.brownfield.skills.recognizedPacks, []);
+    assert.deepEqual(singleRes.brownfield.skills.customSkills, [
+      { name: 'code-review', locations: ['.agents/skills'] },
+    ]);
+
+    const catalogRepo = path.join(baseDir, 'catalog-repo');
+    writeFiles(catalogRepo, {
+      '.agents/skills/to-spec/SKILL.md': '---\nname: to-spec\n---\n',
+      '.agents/skills/code-review/SKILL.md': '---\nname: code-review\n---\n',
+      '.agents/skills/impeccable/SKILL.md': '---\nname: impeccable\n---\n',
+      '.claude/skills/deploy-helper/SKILL.md': '---\nname: deploy-helper\n---\n',
+    });
+    const catalogRes = await inspectRepo(catalogRepo);
+    assert.equal(catalogRes.brownfield.hasFootprint, true);
+    assert.equal(catalogRes.brownfield.skills.claudeSkillsIsSymlinkToAgents, false);
+    assert.deepEqual(catalogRes.brownfield.skills.agentsSkills, [
+      'code-review',
+      'impeccable',
+      'to-spec',
+    ]);
+    assert.deepEqual(catalogRes.brownfield.skills.claudeSkills, ['deploy-helper']);
+    assert.deepEqual(catalogRes.brownfield.skills.recognizedPacks, [
+      {
+        source: 'mattpocock/skills',
+        url: 'https://github.com/mattpocock/skills.git',
+        kind: 'spine',
+        matchedSkills: ['code-review', 'to-spec'],
+        via: 'catalog-match',
+      },
+      {
+        source: 'pbakaus/impeccable',
+        url: 'https://github.com/pbakaus/impeccable.git',
+        kind: 'craft',
+        matchedSkills: ['impeccable'],
+        via: 'catalog-match',
+      },
+    ]);
+    assert.deepEqual(catalogRes.brownfield.skills.customSkills, [
+      { name: 'deploy-helper', locations: ['.claude/skills'] },
+    ]);
+
+    const disambigAddyRepo = path.join(baseDir, 'disambig-addy');
+    writeFiles(disambigAddyRepo, {
+      '.agents/skills/interview-me/SKILL.md': '---\nname: interview-me\n---\n',
+      '.agents/skills/test-driven-development/SKILL.md':
+        '---\nname: test-driven-development\n---\n',
+    });
+    const disambigAddyRes = await inspectRepo(disambigAddyRepo);
+    assert.deepEqual(disambigAddyRes.brownfield.skills.recognizedPacks, [
+      {
+        source: 'addyosmani/agent-skills',
+        url: 'https://github.com/addyosmani/agent-skills.git',
+        kind: 'spine',
+        matchedSkills: ['interview-me', 'test-driven-development'],
+        via: 'catalog-match',
+      },
+    ]);
+
+    const disambigTieRepo = path.join(baseDir, 'disambig-tie');
+    writeFiles(disambigTieRepo, {
+      '.agents/skills/brainstorming/SKILL.md': '---\nname: brainstorming\n---\n',
+      '.agents/skills/writing-plans/SKILL.md': '---\nname: writing-plans\n---\n',
+      '.agents/skills/interview-me/SKILL.md': '---\nname: interview-me\n---\n',
+      '.agents/skills/idea-refine/SKILL.md': '---\nname: idea-refine\n---\n',
+      '.agents/skills/test-driven-development/SKILL.md':
+        '---\nname: test-driven-development\n---\n',
+    });
+    const disambigTieRes = await inspectRepo(disambigTieRepo);
+    assert.deepEqual(disambigTieRes.brownfield.skills.recognizedPacks, [
+      {
+        source: 'addyosmani/agent-skills',
+        url: 'https://github.com/addyosmani/agent-skills.git',
+        kind: 'spine',
+        matchedSkills: ['idea-refine', 'interview-me'],
+        via: 'catalog-match',
+      },
+      {
+        source: 'obra/superpowers',
+        url: 'https://github.com/obra/superpowers.git',
+        kind: 'spine',
+        matchedSkills: ['brainstorming', 'test-driven-development', 'writing-plans'],
+        via: 'catalog-match',
+      },
+    ]);
+
+    const symlinkRepo = path.join(baseDir, 'symlink-repo');
+    writeFiles(symlinkRepo, {
+      '.agents/skills/brainstorming/SKILL.md': '---\nname: brainstorming\n---\n',
+      '.agents/skills/writing-plans/SKILL.md': '---\nname: writing-plans\n---\n',
+    });
+    fs.mkdirSync(path.join(symlinkRepo, '.claude'), { recursive: true });
+    fs.symlinkSync('../.agents/skills', path.join(symlinkRepo, '.claude', 'skills'));
+
+    const symlinkRes = await inspectRepo(symlinkRepo);
+    assert.equal(symlinkRes.brownfield.skills.claudeSkillsIsSymlinkToAgents, true);
+    assert.deepEqual(symlinkRes.brownfield.skills.claudeSkills, []);
+    assert.deepEqual(symlinkRes.brownfield.skills.agentsSkills, [
+      'brainstorming',
+      'writing-plans',
+    ]);
   });
 });
 
