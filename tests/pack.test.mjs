@@ -31,6 +31,7 @@ test('npm pack --dry-run includes exact public files and excludes repo-internal 
     '.claude-plugin/plugin.json',
     'skills/reporig/SKILL.md',
     'skills/reporig/scripts/cli.mjs',
+    'skills/reporig/scripts/upgrades.mjs',
     'skills/reporig/scripts/templates/linear-cli.mjs',
   ];
   for (const requiredPath of requiredPaths) {
@@ -119,7 +120,12 @@ test('bin.reporig points to an executable Node ESM entrypoint documented in READ
   const readmeContent = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
   assert.match(readmeContent, /npx reporig\b/, 'Expected README.md to document npx reporig');
 
-  for (const checkPath of [path.join(REPO_ROOT, 'LICENSE'), SELF_PATH]) {
+  for (const checkPath of [
+    path.join(REPO_ROOT, 'LICENSE'),
+    SELF_PATH,
+    path.join(REPO_ROOT, 'tests', 'upgrades.test.mjs'),
+    path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'upgrades.mjs'),
+  ]) {
     assert.equal(fs.existsSync(checkPath), true, `Expected file to exist: ${checkPath}`);
     const text = fs.readFileSync(checkPath, 'utf8');
     assert.equal(text.includes('\u2014'), false, `Found em dash in ${checkPath}`);
