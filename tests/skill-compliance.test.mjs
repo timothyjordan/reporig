@@ -118,6 +118,7 @@ test('skills/reporig/SKILL.md enforces <skill-dir>/scripts/cli.mjs invocation an
     'apply',
     'check-updates',
     'update-skills',
+    'profiles',
   ]) {
     const cmdPattern = new RegExp(
       `node\\s+"?<skill-dir>/scripts/cli\\.mjs"?\\s+${subcommand}\\b`,
@@ -545,12 +546,18 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
     'apply',
     'check-updates',
     'update-skills',
+    'profiles',
   ]) {
     assert.ok(
       readme.includes(subcommand),
       `Expected README.md to document ${subcommand}`,
     );
   }
+  assert.match(
+    readme,
+    /~\/\.config\/reporig\/profiles\.json/,
+    'Expected README.md to document ~/.config/reporig/profiles.json',
+  );
 });
 
 test('skills/reporig/SKILL.md and README.md stay neutral, omit testbotpro and em-dash setup callouts, and gate local file scanning on opt-in', () => {
@@ -611,6 +618,31 @@ test('skills/reporig/SKILL.md and README.md stay neutral, omit testbotpro and em
     setupModeSection,
     /outside\s+`<repo>`/i,
     'Expected Setup Mode to state the outside <repo> consent boundary explicitly',
+  );
+  assert.match(
+    setupModeSection,
+    /node\s+<skill-dir>\/scripts\/cli\.mjs\s+profiles\s+list\b/,
+    'Expected Setup Mode to list saved profiles upfront',
+  );
+  assert.match(
+    setupModeSection,
+    /node\s+<skill-dir>\/scripts\/cli\.mjs\s+profiles\s+draft\b/,
+    'Expected Setup Mode to build starter draft from a selected profile',
+  );
+  assert.match(
+    setupModeSection,
+    /providers\.issues\.projectHint/,
+    'Expected Setup Mode profile fast path to confirm providers.issues.projectHint',
+  );
+  assert.match(
+    setupModeSection,
+    /node\s+<skill-dir>\/scripts\/cli\.mjs\s+profiles\s+match\b/,
+    'Expected Setup Mode Stage 4 to check profiles match after apply',
+  );
+  assert.match(
+    setupModeSection,
+    /node\s+<skill-dir>\/scripts\/cli\.mjs\s+profiles\s+save\b/,
+    'Expected Setup Mode Stage 4 to save new named profiles via cli.mjs profiles save',
   );
 
   // Reference JSON example in SKILL.md must validate and use neutral defaults
