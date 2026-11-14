@@ -10,7 +10,7 @@ Rig a repository with portable, zero-trust agent rules, curated vendored skills,
 ## Core Rules
 
 1. **Resolve `<skill-dir>` first:** Set `<skill-dir>` to the directory containing this `SKILL.md` file (whether loaded from a global skill folder, a harness plugin, `skills/reporig`, or a repo-vendored `.agents/skills/reporig` copy).
-2. **Always invoke the engine via `node`:** Run `node <skill-dir>/scripts/cli.mjs <subcommand> ...` for every inspection, preset draft, validation, apply, and update check. Never invoke bare script paths without `node` and `<skill-dir>/`, because plugin packagers strip executable bits and current working directories vary.
+2. **Always invoke the engine via `node`:** Run `node <skill-dir>/scripts/cli.mjs <subcommand> ...` for every inspection, preset draft, validation, apply, `check-upgrades`, `draft-upgrades`, `ack-upgrades`, and update check. Never invoke bare script paths without `node` and `<skill-dir>/`, because plugin packagers strip executable bits and current working directories vary.
 3. **Deterministic rendering only:** Never hand-edit content inside `<!-- reporig:start -->` and `<!-- reporig:end -->`, never invent bespoke `.harness/` manifests or custom hook scripts, and never hand-write stub skills in `.agents/skills/` for upstream packs. Always write configuration drafts to a temporary scratch `<draft-json>` file outside `<repo>/.agents/reporig.json` (never edit `<repo>/.agents/reporig.json` directly prior to `cli.mjs apply`), and pass `--config <draft-json>` to `validate`, `apply --dry-run`, and `apply` so `node <skill-dir>/scripts/cli.mjs apply` generates `AGENTS.md`, `CLAUDE.md`, `.agents/references/*`, `.gitignore` hygiene, `.agents/skills/*`, and normalized `.agents/reporig.json`.
 4. **Preserve human repo notes:** Content outside `<!-- reporig:start -->` and `<!-- reporig:end -->` belongs to maintainers. Never delete or overwrite existing custom sections in `AGENTS.md` or `CLAUDE.md`.
 5. **Zero secrets in tracked files:** Never write API keys, tokens, or `.env` values into `.agents/reporig.json`, `AGENTS.md`, or `.agents/references/`.
@@ -33,7 +33,7 @@ Route strictly on the JSON output and user arguments:
 
 ### Non-Interactive and Autonomous Invocations
 
-If the user or an automated test harness provides explicit configuration choices upfront and instructs `/reporig` to run non-interactively (without pausing for interview questions), still execute the full `cli.mjs` pipeline (`inspect` -> `preset` -> customize JSON -> `validate` -> `apply --dry-run` -> `apply` in Setup Mode, or `inspect` -> optional `validate` + `apply` -> `check-updates` -> `update-skills` in Update Mode). Never bypass `cli.mjs` or hand-craft `AGENTS.md` when running headlessly.
+If the user or an automated test harness provides explicit configuration choices upfront and instructs `/reporig` to run non-interactively (without pausing for interview questions), still execute the full `cli.mjs` pipeline (`inspect` -> `preset` -> customize JSON -> `validate` -> `apply --dry-run` -> `apply` in Setup Mode, or `inspect` -> `check-updates` -> `check-upgrades` -> `draft-upgrades` / `ack-upgrades` / `apply` -> `update-skills` in Update Mode). When invoked headlessly to check updates or inspect, report pending `check-upgrades` items without mutating workflow rules unless explicit caller instructions accept specific upgrades. Never bypass `cli.mjs` or hand-craft `AGENTS.md` when running headlessly.
 
 If `cli.mjs apply` fails solely because `github.com` is unreachable in an offline sandbox (and no local git pack URLs were supplied):
 1. In interactive runs, report the network error and ask whether to retry with network permission or run `node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --skip-skills`.
@@ -118,32 +118,62 @@ Confirm harnesses and provider slots (every slot supports `custom` write-ins):
 
 ## Update Mode (`mode === "update"`)
 
-1. Present a concise summary of `currentConfig` from `inspect` (`sdlc.preset`, `sdlc.prGate`, `harnesses`, `providers`, and installed `skills.packs` with short SHAs).
-2. Ask: *"Do you want to change any part of your workflow, SDLC gates, providers, harnesses, or selected skills?"*
-3. **If Yes:** Ask only the targeted questions for the area(s) being changed, write the updated config to a temporary scratch `<draft-json>` outside `<repo>/.agents/reporig.json` (never edit `<repo>/.agents/reporig.json` in place before `cli.mjs apply`, because `cli.mjs apply` reads the prior `<repo>/.agents/reporig.json` to diff `previousPacks` and prune removed `installedDirs`, and `--dry-run` must not mutate repository files), validate, and preview with `--dry-run`:
-   ```bash
-   node <skill-dir>/scripts/cli.mjs validate --config <draft-json>
-   node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --dry-run
-   ```
-   1. **Workflow, provider, or harness edits only (`skills.packs` and `skills.spinePrecedence` unchanged):** Pass `--skip-skills` so `AGENTS.md`, `CLAUDE.md`, and `.agents/references/*` update immediately and offline without silently upgrading vendored packs before Step 4/5 confirmation:
+1. **Step 1 (Check upstream updates and sync self-vendored `reporig` first when outdated):**
+   1. Run upstream update inspection:
       ```bash
-      node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --skip-skills
+      node <skill-dir>/scripts/cli.mjs check-updates --cwd <repo>
       ```
-   2. **Skill pack or spine stage changes (`skills.packs` or `skills.spinePrecedence` added, removed, or re-ordered):** Omit `--skip-skills` so added packs install and removed packs (`skills.removedDirs`) prune cleanly:
+      (Pass `--self-url <url|none>` only when directed to check a custom self-repo remote or skip remote self-checks.)
+   2. If `updates` contains `source === "timothyjordan/reporig"` with `hasUpdate: true`, inform the user (`currentSha` -> `remoteSha`) and ask to refresh `.agents/skills/reporig` first:
       ```bash
-      node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json>
+      node <skill-dir>/scripts/cli.mjs update-skills --cwd <repo> --packs timothyjordan/reporig
       ```
-   Remove the temporary `<draft-json>` file after `apply` succeeds, and show the user the resulting `AGENTS.md` changes and any added or removed `.agents/skills/` directories.
-4. **Always check upstream skill updates (whether workflow settings changed or not):**
-   ```bash
-   node <skill-dir>/scripts/cli.mjs check-updates --cwd <repo>
-   ```
-   (Pass `--self-url <url|none>` only when directed to check a custom self-repo remote or skip remote self-checks.) Present each entry in `updates` (`source`, `currentSha` -> `remoteSha`, `hasUpdate`, `error`), plus `harnessNotes` and `externalLockCheck` when non-null.
-5. If any pack (including self-vendored `timothyjordan/reporig`) has `hasUpdate: true`, ask the user whether to update all outdated packs or specific ones, then run:
-   ```bash
-   node <skill-dir>/scripts/cli.mjs update-skills --cwd <repo> --packs <comma-separated-sources>
-   ```
-   (Omit `--packs` to refresh all configured packs and self-vendored `timothyjordan/reporig`; when passing `--packs` selectively, include `timothyjordan/reporig` in the comma-separated list whenever updating it; pass `--self-url <url|none>` when using a custom self-repo URL or skipping remote self-checks.) Report updated SHAs and refreshed skill directories.
+      When updated, set `<skill-dir>` to `<repo>/.agents/skills/reporig` for the rest of the run so `check-upgrades`, `validate`, and `apply` use the newly fetched rules.
+2. **Step 2 (Evaluate `reporig` improvements, deprecations, and new options):**
+   1. Run upgrade check:
+      ```bash
+      node <skill-dir>/scripts/cli.mjs check-upgrades --cwd <repo>
+      ```
+   2. Present a concise summary of `currentConfig` (`sdlc.preset`, `sdlc.prGate`, `harnesses`, `providers`, installed `skills.packs` with short SHAs, and `previousReporigVersion` -> `currentReporigVersion`).
+   3. If `vetoItems` is non-empty, present them as a numbered `[x]` **line-item veto list** (`title`, `rationale`, `recommendedAction`) so the user can accept all with a single "yes" or turn specific items off by number.
+   4. If `questionnaireItems` is non-empty, ask each item in **questionnaire format** using its structured `options` (recommended option first).
+3. **Step 3 (Additional manual changes, deterministic draft preview, and apply or ack):**
+   1. Ask: *"Do you want to change any other part of your workflow, SDLC gates, providers, harnesses, or selected skills?"*
+   2. If any upgrade item (`requiresApply: true`), questionnaire selection, or manual edit is being applied:
+      1. Build `<draft-json>` outside `<repo>/.agents/reporig.json` via:
+         ```bash
+         node <skill-dir>/scripts/cli.mjs draft-upgrades --cwd <repo> --out <draft-json>
+         ```
+         (Passing `[--veto <ids> | --accept <ids|none>]` and `[--answer <id=optionId> ...]`), and layer any requested manual edits onto `<draft-json>` (never editing `<repo>/.agents/reporig.json` in place prior to `apply`, because `apply` reads prior `<repo>/.agents/reporig.json` to diff `previousPacks` and prune removed `installedDirs`, and `--dry-run` must not mutate repository files).
+      2. Run validation and dry-run preview:
+         ```bash
+         node <skill-dir>/scripts/cli.mjs validate --config <draft-json>
+         node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --dry-run
+         ```
+         Surface any warnings (`appendedToUnfencedFile`, `eslintWarning`, budgets).
+      3. Run `apply`:
+         1. Workflow, provider, or harness edits only (`skills.packs` and `skills.spinePrecedence` unchanged): pass `--skip-skills` so `AGENTS.md`, `CLAUDE.md`, and `.agents/references/*` update immediately without re-cloning packs:
+            ```bash
+            node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --skip-skills
+            ```
+         2. Skill pack or spine stage changes (`skills.packs` or `skills.spinePrecedence` added, removed, or re-ordered): omit `--skip-skills` so added packs install and removed packs (`skills.removedDirs`) prune cleanly:
+            ```bash
+            node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json>
+            ```
+         Remove the temporary `<draft-json>` file after `apply` succeeds, and apply any accepted `externalActions` (such as adding `.agents/**` to ESLint `ignores`).
+   3. Else if `hasRecommendations` was `true` and the user vetoed all `requiresApply` items with zero manual edits:
+      1. Apply any accepted `externalActions` if present, then run `ack-upgrades`:
+         ```bash
+         node <skill-dir>/scripts/cli.mjs ack-upgrades --cwd <repo>
+         ```
+         This saves vetoed IDs in `.agents/reporig.json` without mutating `AGENTS.md` or `.agents/references/*`.
+4. **Step 4 (Remaining upstream skill pack updates):**
+   1. Using the `check-updates` report (or re-running `node <skill-dir>/scripts/cli.mjs check-updates --cwd <repo>` if `skills.packs` changed in Step 3), present remaining packs with `hasUpdate: true`, plus `harnessNotes` and `externalLockCheck` when non-null.
+   2. Ask which outdated packs to update and run:
+      ```bash
+      node <skill-dir>/scripts/cli.mjs update-skills --cwd <repo> --packs <comma-separated-sources>
+      ```
+      (Include `timothyjordan/reporig` in selective `--packs` if it was not already updated in Step 1, or omit `--packs` to refresh all configured packs and self-vendored `timothyjordan/reporig`; pass `--self-url <url|none>` when using a custom self-repo URL or skipping remote self-checks.) Report updated SHAs and refreshed skill directories.
 
 ## `.agents/reporig.json` Reference Example
 
@@ -152,7 +182,8 @@ Start from `node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo
 ```json
 {
   "schemaVersion": 1,
-  "reporigVersion": "0.1.0",
+  "reporigVersion": "0.1.1",
+  "evaluatedUpgrades": [],
   "project": {
     "name": "orbital-api",
     "description": "TypeScript ephemeris and telemetry service.",
@@ -225,6 +256,8 @@ When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecede
 | "I can edit `<repo>/.agents/reporig.json` directly before running `cli.mjs apply`." | Overwriting `.agents/reporig.json` in place erases `previousPacks` before `apply` can prune deselected `installedDirs` and mutates repo state before `--dry-run`. Always write `<draft-json>` to a scratch file outside `<repo>/.agents/reporig.json`. |
 | "I can skip `--dry-run` or skip `check-updates` when the user says no workflow edits." | `--dry-run` catches unfenced `AGENTS.md` overlaps, budget warnings, and ESLint ignore issues before mutation; `check-updates` is mandatory on every Update Mode run. |
 | "I will rewrite preset descriptions around one user's global rules or scan `$HOME` silently." | Presets stay neutral across developers; ask for explicit opt-in before reading local files outside `<repo>`, and present personal matches as recommendations rather than baked-in defaults. |
+| "I will skip running `check-upgrades` on Update Mode." | Skipping `check-upgrades` leaves repositories on obsolete settings, misses new workflow capabilities, and fails to record evaluated advisories. Always run `node <skill-dir>/scripts/cli.mjs check-upgrades --cwd <repo>`. |
+| "I will run `check-upgrades` before refreshing outdated self-vendored `reporig`." | Running `check-upgrades` using stale local rules misses newly added upstream advisories. Always check updates and refresh `timothyjordan/reporig` first when outdated so `<skill-dir>` runs the latest upgrade rules. |
 
 ## Red Flags: Stop and Run `cli.mjs`
 
@@ -232,4 +265,4 @@ When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecede
 - About to overwrite `<repo>/.agents/reporig.json` in place instead of passing a scratch `--config <draft-json>` outside `<repo>/.agents/reporig.json`
 - About to create `.harness/`, `.claude/rules/`, custom update scripts, or custom fence comments
 - About to write a synthetic `SKILL.md` inside `.agents/skills/` instead of vendoring via `skills.packs`
-- Skipping `inspect`, `validate`, `apply --dry-run`, the interactive `prGate` question, or Update Mode `check-updates`
+- Skipping `inspect`, `validate`, `apply --dry-run`, the interactive `prGate` question, or Update Mode `check-updates` or `check-upgrades`
