@@ -61,6 +61,7 @@ function runCli(args, options = {}) {
     env: {
       ...process.env,
       GIT_TERMINAL_PROMPT: '0',
+      ...(options.env ?? {}),
     },
     encoding: 'utf8',
     timeout: 30000,
@@ -1211,6 +1212,314 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
   ]);
   assert.equal(mirrorDryRun.status, 0);
   assert.match(mirrorDryRun.json.eslintWarning ?? '', /\.claude\/\*\*/);
+});
+
+test('E2E profiles lifecycle: list, match, save, overwrite, cross-repo draft with e2eTool adaptation, and delete', (t) => {
+  const profilesDir = createTempDir(t, 'reporig-e2e-profiles-home-');
+  const profilesPath = path.join(profilesDir, 'reporig', 'profiles.json');
+  const env = { REPORIG_PROFILES_PATH: profilesPath };
+
+  const webRepo = createTempDir(t, 'reporig-e2e-profiles-web-');
+  const pyRepo = createTempDir(t, 'reporig-e2e-profiles-py-');
+  const scratchDir = createTempDir(t, 'reporig-e2e-profiles-scratch-');
+
+  writeFiles(webRepo, {
+    'package.json': JSON.stringify(
+      {
+        name: 'portal-web',
+        version: '0.1.0',
+        scripts: {
+          dev: 'vite',
+          build: 'vite build',
+          'test:unit': 'vitest run',
+          'test:e2e': 'playwright test',
+        },
+        dependencies: { react: '^19.0.0' },
+        devDependencies: { '@playwright/test': '^1.50.0' },
+      },
+      null,
+      2,
+    ),
+    'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
+    'playwright.config.ts': 'export default {};\n',
+    '.github/workflows/ci.yml': 'name: CI\non: [push]\n',
+    'src/App.tsx': 'export const App = () => null;\n',
+  });
+
+  writeFiles(pyRepo, {
+    'pyproject.toml': [
+      '[project]',
+      'name = "py-worker"',
+      'version = "0.1.0"',
+      '',
+      '[tool.uv]',
+      'dev-dependencies = ["pytest", "ruff"]',
+    ].join('\n'),
+    'uv.lock': 'version = 1\n',
+    'tests/test_worker.py': 'def test_ok():\n    assert True\n',
+  });
+
+  // 1. profiles list on missing file exits 0 without creating profiles.json
+  const emptyList = runCli(['profiles', 'list'], { env });
+  assert.equal(emptyList.status, 0, `profiles list failed: ${emptyList.stderr}`);
+  assert.deepEqual(emptyList.json, {
+    ok: true,
+    profilesPath,
+    exists: false,
+    profiles: [],
+  });
+  assert.equal(fs.existsSync(profilesPath), false);
+
+  // 2. Rig webRepo with Linear + protectedPaths + Playwright
+  const webPreset = runCli(['preset', '--id', 'adversarial-zero-trust', '--cwd', webRepo], { env });
+  assert.equal(webPreset.status, 0);
+
+  const webDraft = {
+    ...webPreset.json,
+    project: {
+      ...webPreset.json.project,
+      description: 'Portal web app.',
+    },
+    harnesses: ['claude-code', 'antigravity'],
+    sdlc: {
+      ...webPreset.json.sdlc,
+      prGate: 'local-test-before-pr',
+      e2eTool: 'playwright',
+      autonomy: {
+        ...webPreset.json.sdlc.autonomy,
+        protectedPaths: ['src/gen/**'],
+      },
+    },
+    providers: {
+      ...webPreset.json.providers,
+      issues: {
+        id: 'linear',
+        projectHint: 'portal',
+        customName: null,
+        notes: null,
+      },
+    },
+  };
+  const webDraftPath = path.join(scratchDir, 'web-draft.json');
+  fs.writeFileSync(webDraftPath, JSON.stringify(webDraft, null, 2), 'utf8');
+
+  const webApply = runCli(
+    ['apply', '--cwd', webRepo, '--config', webDraftPath, '--skip-skills'],
+    { env },
+  );
+  assert.equal(webApply.status, 0);
+  const webReporigJson = path.join(webRepo, '.agents', 'reporig.json');
+
+  // 3. profiles match before saving reports matched: false
+  const unmatched = runCli(
+    ['profiles', 'match', '--config', webReporigJson, '--cwd', webRepo],
+    { env },
+  );
+  assert.equal(unmatched.status, 0);
+  assert.equal(unmatched.json?.matched, false);
+  assert.equal(unmatched.json?.matchedProfile, null);
+  assert.equal(unmatched.json?.profileCount, 0);
+
+  // 4. profiles save creates profiles.json, strips protectedPaths & commitSha, and blocks duplicate save without --overwrite
+  const saved = runCli(
+    ['profiles', 'save', '--name', 'personal', '--config', webReporigJson],
+    { env },
+  );
+  assert.equal(saved.status, 0, `profiles save failed: ${saved.stderr}`);
+  assert.equal(saved.json?.ok, true);
+  assert.equal(saved.json?.overwritten, false);
+  assert.equal(saved.json?.profile?.name, 'personal');
+  assert.equal(
+    Object.hasOwn(saved.json.profile.preferences.sdlc.autonomy, 'protectedPaths'),
+    false,
+  );
+
+  const dupSave = runCli(
+    ['profiles', 'save', '--name', 'personal', '--config', webReporigJson],
+    { env },
+  );
+  assert.equal(dupSave.status, 1);
+  assert.equal(dupSave.json?.ok, false);
+
+  const overwriteSave = runCli(
+    ['profiles', 'save', '--name', 'personal', '--config', webReporigJson, '--overwrite'],
+    { env },
+  );
+  assert.equal(overwriteSave.status, 0);
+  assert.equal(overwriteSave.json?.overwritten, true);
+
+  // 5. profiles match on webRepo now reports matched: true ("personal")
+  const webMatch = runCli(
+    ['profiles', 'match', '--config', webReporigJson, '--cwd', webRepo],
+    { env },
+  );
+  assert.equal(webMatch.status, 0);
+  assert.equal(webMatch.json?.matched, true);
+  assert.equal(webMatch.json?.matchedProfile, 'personal');
+  assert.equal(webMatch.json?.profileCount, 1);
+
+  // 6. On pyRepo (no Playwright, no frontend UI), profiles draft adapts e2eTool -> 'none' and flags projectHint
+  const pyDraftRes = runCli(
+    ['profiles', 'draft', '--name', 'personal', '--cwd', pyRepo],
+    { env },
+  );
+  assert.equal(pyDraftRes.status, 0, `profiles draft failed: ${pyDraftRes.stderr}`);
+  assert.equal(pyDraftRes.json?.ok, true);
+  assert.equal(pyDraftRes.json?.config?.project?.name, 'py-worker');
+  assert.equal(pyDraftRes.json?.config?.project?.packageManager, 'uv');
+  assert.equal(pyDraftRes.json?.config?.project?.commands?.testUnit, 'uv run pytest');
+  assert.equal(pyDraftRes.json?.config?.sdlc?.e2eTool, 'none');
+  assert.deepEqual(pyDraftRes.json?.config?.sdlc?.autonomy?.protectedPaths, []);
+  assert.deepEqual(pyDraftRes.json?.confirmationsNeeded, ['providers.issues.projectHint']);
+
+  // 7. Apply pyRepo draft with updated projectHint ('py-worker') and verify profiles match --cwd pyRepo STILL matches 'personal'
+  const pyCustomized = {
+    ...pyDraftRes.json.config,
+    project: {
+      ...pyDraftRes.json.config.project,
+      description: 'Python background worker.',
+    },
+    providers: {
+      ...pyDraftRes.json.config.providers,
+      issues: {
+        ...pyDraftRes.json.config.providers.issues,
+        projectHint: 'py-worker',
+      },
+    },
+  };
+  const pyDraftPath = path.join(scratchDir, 'py-draft.json');
+  fs.writeFileSync(pyDraftPath, JSON.stringify(pyCustomized, null, 2), 'utf8');
+
+  const pyApply = runCli(
+    ['apply', '--cwd', pyRepo, '--config', pyDraftPath, '--skip-skills'],
+    { env },
+  );
+  assert.equal(pyApply.status, 0);
+
+  const pyReporigJson = path.join(pyRepo, '.agents', 'reporig.json');
+  const pyMatch = runCli(
+    ['profiles', 'match', '--config', pyReporigJson, '--cwd', pyRepo],
+    { env },
+  );
+  assert.equal(pyMatch.status, 0);
+  assert.equal(pyMatch.json?.matched, true);
+  assert.equal(pyMatch.json?.matchedProfile, 'personal');
+
+  // 8. Different workflow preset reports matched: false, saves as second profile 'oss', and deletes cleanly
+  const ossPreset = runCli(['preset', '--id', 'lightweight', '--cwd', pyRepo], { env });
+  assert.equal(ossPreset.status, 0);
+  const ossCfgPath = path.join(scratchDir, 'oss.json');
+  fs.writeFileSync(ossCfgPath, JSON.stringify(ossPreset.json, null, 2), 'utf8');
+
+  const ossMatch = runCli(['profiles', 'match', '--config', ossCfgPath, '--cwd', pyRepo], { env });
+  assert.equal(ossMatch.status, 0);
+  assert.equal(ossMatch.json?.matched, false);
+
+  const ossSave = runCli(
+    ['profiles', '--action', 'save', '--name', 'oss', '--config', ossCfgPath],
+    { env },
+  );
+  assert.equal(ossSave.status, 0);
+
+  const twoList = runCli(['profiles', 'list'], { env });
+  assert.equal(twoList.status, 0);
+  assert.deepEqual(
+    twoList.json?.profiles.map((p) => p.name),
+    ['oss', 'personal'],
+  );
+
+  const delRes = runCli(['profiles', 'delete', '--name', 'oss'], { env });
+  assert.equal(delRes.status, 0);
+  assert.deepEqual(delRes.json?.remainingProfiles, ['personal']);
+});
+
+test('profiles CLI error handling and strict repo-only isolation when REPORIG_PROFILES_PATH is corrupted', (t) => {
+  const tempDir = createTempDir(t, 'reporig-e2e-profiles-err-');
+  const repoDir = createTempDir(t, 'reporig-e2e-profiles-iso-repo-');
+  const corruptedProfilesPath = path.join(tempDir, 'corrupted-profiles.json');
+  fs.writeFileSync(corruptedProfilesPath, '{not-valid-json', 'utf8');
+  const env = { REPORIG_PROFILES_PATH: corruptedProfilesPath };
+
+  // Existing repo-scoped subcommands never read or modify REPORIG_PROFILES_PATH
+  const inspectRes = runCli(['inspect', '--cwd', repoDir], { env });
+  assert.equal(inspectRes.status, 0);
+
+  const presetRes = runCli(['preset', '--id', 'lightweight', '--cwd', repoDir], { env });
+  assert.equal(presetRes.status, 0);
+  const cfgPath = path.join(tempDir, 'valid.json');
+  fs.writeFileSync(cfgPath, JSON.stringify(presetRes.json, null, 2), 'utf8');
+
+  const validateRes = runCli(['validate', '--config', cfgPath], { env });
+  assert.equal(validateRes.status, 0);
+
+  const applyRes = runCli(
+    ['apply', '--cwd', repoDir, '--config', cfgPath, '--skip-skills'],
+    { env },
+  );
+  assert.equal(applyRes.status, 0);
+  assert.equal(
+    fs.readFileSync(corruptedProfilesPath, 'utf8'),
+    '{not-valid-json',
+    'Expected apply not to touch REPORIG_PROFILES_PATH',
+  );
+
+  // Explicit profiles commands fail cleanly with exit 1 on corrupted profiles.json or invalid args
+  const missingAction = runCli(['profiles'], { env });
+  assert.equal(missingAction.status, 1);
+  assert.match(missingAction.json?.error ?? '', /Missing required profiles action/i);
+
+  const badAction = runCli(['profiles', 'unknown'], { env });
+  assert.equal(badAction.status, 1);
+  assert.match(badAction.json?.error ?? '', /Unknown profiles action/i);
+
+  const corruptedList = runCli(['profiles', 'list'], { env });
+  assert.equal(corruptedList.status, 1);
+  assert.match(corruptedList.json?.error ?? '', /Invalid JSON in profiles file/i);
+
+  const missingNameDraft = runCli(['profiles', 'draft', '--cwd', repoDir], { env });
+  assert.equal(missingNameDraft.status, 1);
+  assert.match(missingNameDraft.json?.error ?? '', /--name/i);
+
+  const missingCfgMatch = runCli(['profiles', 'match'], { env });
+  assert.equal(missingCfgMatch.status, 1);
+  assert.match(missingCfgMatch.json?.error ?? '', /--config/i);
+
+  const reservedSave = runCli(['profiles', 'save', '--name', '__proto__', '--config', cfgPath]);
+  assert.equal(reservedSave.status, 1);
+  assert.match(reservedSave.json?.error ?? '', /reserved/i);
+
+  const cleanProfilesPath = path.join(tempDir, 'clean-profiles.json');
+  const fakeSecret = `gh${'p_'}1234567890abcdef1234567890`;
+  const secretCfgPath = path.join(tempDir, 'secret.json');
+  fs.writeFileSync(
+    secretCfgPath,
+    JSON.stringify(
+      {
+        ...presetRes.json,
+        project: { ...presetRes.json.project, description: fakeSecret },
+      },
+      null,
+      2,
+    ),
+    'utf8',
+  );
+  const secretSave = runCli([
+    'profiles',
+    'save',
+    '--name',
+    'leaked',
+    '--config',
+    secretCfgPath,
+    '--profiles-file',
+    cleanProfilesPath,
+  ]);
+  assert.equal(secretSave.status, 1);
+  assert.equal(secretSave.json?.ok, false);
+  assert.match(
+    `${secretSave.json?.error ?? ''} ${(secretSave.json?.errors ?? []).join(' ')}`,
+    /Secret or API token/i,
+  );
+  assert.equal(fs.existsSync(cleanProfilesPath), false);
 });
 
 test('E2E brownfield lifecycle: inspect -> preset -> apply --dry-run -> apply -> offline prune and claude.md normalization', (t) => {

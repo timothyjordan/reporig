@@ -18,6 +18,15 @@ import {
   syncReferences,
 } from './render-references.mjs';
 import {
+  ProfileError,
+  deleteNamedProfile,
+  draftNamedProfile,
+  listSavedProfiles,
+  matchSavedProfiles,
+  resolveProfilesPath,
+  saveNamedProfile,
+} from './profiles.mjs';
+import {
   buildConfigFromPreset,
   parseConfigFile,
   validateConfig,
@@ -40,7 +49,10 @@ const SUBCOMMANDS = [
   'apply',
   'check-updates',
   'update-skills',
+  'profiles',
 ];
+
+const PROFILE_ACTIONS = ['list', 'draft', 'match', 'save', 'delete'];
 
 const FLAT_ESLINT_CONFIG_FILES = [
   'eslint.config.js',
@@ -1392,6 +1404,160 @@ async function handleUpdateSkills(restArgs) {
   );
 }
 
+function resolveOptionalProfilesFlag(rawProfilesFile) {
+  if (rawProfilesFile === undefined) {
+    return resolveProfilesPath();
+  }
+  if (typeof rawProfilesFile !== 'string' || rawProfilesFile.trim().length === 0) {
+    throw new CliError('Flag --profiles-file must be a non-empty file path.');
+  }
+  return resolveProfilesPath(rawProfilesFile);
+}
+
+async function handleProfiles(restArgs) {
+  let action = null;
+  let flagArgs = restArgs;
+  let usedActionFlag = false;
+
+  if (restArgs.length > 0 && !restArgs[0].startsWith('-')) {
+    action = restArgs[0];
+    flagArgs = restArgs.slice(1);
+  } else {
+    const actionIdx = restArgs.findIndex(
+      (arg) => arg === '--action' || arg.startsWith('--action='),
+    );
+    if (actionIdx !== -1) {
+      usedActionFlag = true;
+      if (restArgs[actionIdx].startsWith('--action=')) {
+        action = restArgs[actionIdx].slice('--action='.length);
+      } else if (actionIdx + 1 < restArgs.length) {
+        action = restArgs[actionIdx + 1];
+      }
+    }
+  }
+
+  if (typeof action !== 'string' || action.trim().length === 0) {
+    throw new CliError(
+      `Missing required profiles action. Expected one of: ${PROFILE_ACTIONS.join(', ')}.`,
+    );
+  }
+
+  const normalizedAction = action.trim();
+  if (!PROFILE_ACTIONS.includes(normalizedAction)) {
+    throw new CliError(
+      `Unknown profiles action "${normalizedAction}". Expected one of: ${PROFILE_ACTIONS.join(', ')}.`,
+    );
+  }
+
+  const baseSpec = {
+    'profiles-file': { type: 'string' },
+    ...(usedActionFlag ? { action: { type: 'string' } } : {}),
+  };
+
+  if (normalizedAction === 'list') {
+    const values = parseSubcommandFlags(flagArgs, baseSpec);
+    const profilesPath = resolveOptionalProfilesFlag(values['profiles-file']);
+    writeJson(listSavedProfiles({ profilesPath }), 0);
+    return;
+  }
+
+  if (normalizedAction === 'draft') {
+    const values = parseSubcommandFlags(flagArgs, {
+      ...baseSpec,
+      name: { type: 'string' },
+      cwd: { type: 'string' },
+    });
+    if (typeof values.name !== 'string' || values.name.trim().length === 0) {
+      throw new CliError('Missing required --name <profileName> flag.');
+    }
+    const cwd = resolveExistingCwd(values.cwd);
+    const profilesPath = resolveOptionalProfilesFlag(values['profiles-file']);
+    const inspection = await inspectRepo(cwd);
+    writeJson(
+      draftNamedProfile({
+        name: values.name,
+        inspection,
+        profilesPath,
+      }),
+      0,
+    );
+    return;
+  }
+
+  if (normalizedAction === 'match') {
+    const values = parseSubcommandFlags(flagArgs, {
+      ...baseSpec,
+      config: { type: 'string' },
+      cwd: { type: 'string' },
+    });
+    if (typeof values.config !== 'string' || values.config.trim().length === 0) {
+      throw new CliError('Missing required --config <path> flag.');
+    }
+    const configPath = path.resolve(values.config);
+    const config = loadRequiredConfig(configPath);
+    const profilesPath = resolveOptionalProfilesFlag(values['profiles-file']);
+    const inspection =
+      values.cwd !== undefined
+        ? await inspectRepo(resolveExistingCwd(values.cwd))
+        : null;
+    writeJson(
+      matchSavedProfiles({
+        config,
+        inspection,
+        profilesPath,
+      }),
+      0,
+    );
+    return;
+  }
+
+  if (normalizedAction === 'save') {
+    const values = parseSubcommandFlags(flagArgs, {
+      ...baseSpec,
+      name: { type: 'string' },
+      config: { type: 'string' },
+      overwrite: { type: 'boolean', default: false },
+    });
+    if (typeof values.name !== 'string' || values.name.trim().length === 0) {
+      throw new CliError('Missing required --name <profileName> flag.');
+    }
+    if (typeof values.config !== 'string' || values.config.trim().length === 0) {
+      throw new CliError('Missing required --config <path> flag.');
+    }
+    const configPath = path.resolve(values.config);
+    const config = loadRequiredConfig(configPath);
+    const profilesPath = resolveOptionalProfilesFlag(values['profiles-file']);
+    writeJson(
+      saveNamedProfile({
+        name: values.name,
+        config,
+        overwrite: Boolean(values.overwrite),
+        profilesPath,
+      }),
+      0,
+    );
+    return;
+  }
+
+  if (normalizedAction === 'delete') {
+    const values = parseSubcommandFlags(flagArgs, {
+      ...baseSpec,
+      name: { type: 'string' },
+    });
+    if (typeof values.name !== 'string' || values.name.trim().length === 0) {
+      throw new CliError('Missing required --name <profileName> flag.');
+    }
+    const profilesPath = resolveOptionalProfilesFlag(values['profiles-file']);
+    writeJson(
+      deleteNamedProfile({
+        name: values.name,
+        profilesPath,
+      }),
+      0,
+    );
+  }
+}
+
 async function main(argv) {
   if (argv.length === 0 || argv[0].startsWith('-')) {
     throw new CliError(
@@ -1421,6 +1587,9 @@ async function main(argv) {
     case 'update-skills':
       await handleUpdateSkills(restArgs);
       break;
+    case 'profiles':
+      await handleProfiles(restArgs);
+      break;
     default:
       throw new CliError(
         `Unknown subcommand "${subcommand}". Expected one of: ${SUBCOMMANDS.join(', ')}.`,
@@ -1430,6 +1599,7 @@ async function main(argv) {
 
 main(process.argv.slice(2)).catch((err) => {
   const message = err?.message || 'Unexpected CLI failure.';
-  const errors = err instanceof CliError ? err.errors : null;
+  const errors =
+    err instanceof CliError || err instanceof ProfileError ? err.errors : null;
   writeError(message, errors);
 });
