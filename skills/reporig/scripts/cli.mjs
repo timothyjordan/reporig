@@ -9,7 +9,7 @@ import {
   CURATED_SPINES,
   REPORIG_REPO_URL,
 } from './catalog.mjs';
-import { inspectRepo } from './inspect.mjs';
+import { findCaseInsensitiveRootFile, inspectRepo } from './inspect.mjs';
 import { applyAgentsMd, applyClaudeMd } from './render-agents-md.mjs';
 import {
   LEGACY_MANAGED_REFERENCE_FILES,
@@ -24,6 +24,7 @@ import {
 } from './schema.mjs';
 import {
   checkPackUpdates,
+  previewBrownfieldSkillOps,
   syncClaudeSkillsBridge,
   syncSkillPacks,
   updateInstalledPacks,
@@ -49,6 +50,10 @@ const FLAT_ESLINT_CONFIG_FILES = [
   'eslint.config.mts',
   'eslint.config.cts',
 ];
+
+const SAFE_SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const LEGACY_FILE_ALLOWLIST_RE =
+  /^(?:\.cursorrules|\.github\/copilot-instructions\.md|skills-lock\.json|\.cursor\/rules\/[A-Za-z0-9_.-]+)$/;
 
 class CliError extends Error {
   constructor(message, errors = null) {
@@ -389,6 +394,229 @@ async function handleValidate(restArgs) {
   );
 }
 
+function lexCompare(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function pathExistsOrSymlink(targetPath) {
+  try {
+    fs.lstatSync(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function parseAllOrSkillListFlag(rawValue, flagName) {
+  if (rawValue === undefined) {
+    return null;
+  }
+  if (typeof rawValue !== 'string' || rawValue.trim().length === 0) {
+    throw new CliError(
+      `Flag ${flagName} must be "all" or a non-empty comma-separated list of skill directory names.`,
+    );
+  }
+  const trimmed = rawValue.trim();
+  if (trimmed === 'all') {
+    return 'all';
+  }
+  const segments = rawValue.split(',').map((entry) => entry.trim());
+  if (segments.some((entry) => entry.length === 0)) {
+    throw new CliError(
+      `Flag ${flagName} contains an empty skill directory entry.`,
+    );
+  }
+  const unique = new Set();
+  for (const entry of segments) {
+    if (!SAFE_SKILL_NAME_RE.test(entry)) {
+      throw new CliError(
+        `Unsafe skill directory name in ${flagName}: "${entry}".`,
+      );
+    }
+    unique.add(entry);
+  }
+  return [...unique].sort(lexCompare);
+}
+
+function parseSkillCsvFlag(rawValue, flagName) {
+  if (rawValue === undefined) {
+    return [];
+  }
+  if (typeof rawValue !== 'string' || rawValue.trim().length === 0) {
+    throw new CliError(
+      `Flag ${flagName} must be a non-empty comma-separated list of skill directory names.`,
+    );
+  }
+  const segments = rawValue.split(',').map((entry) => entry.trim());
+  if (segments.some((entry) => entry.length === 0)) {
+    throw new CliError(
+      `Flag ${flagName} contains an empty skill directory entry.`,
+    );
+  }
+  const unique = new Set();
+  for (const entry of segments) {
+    if (!SAFE_SKILL_NAME_RE.test(entry)) {
+      throw new CliError(
+        `Unsafe skill directory name in ${flagName}: "${entry}".`,
+      );
+    }
+    unique.add(entry);
+  }
+  return [...unique].sort(lexCompare);
+}
+
+function parseAndValidateLegacyFiles(rawValue, cwd) {
+  if (rawValue === undefined) {
+    return [];
+  }
+  if (typeof rawValue !== 'string' || rawValue.trim().length === 0) {
+    throw new CliError(
+      'Flag --remove-legacy-files must be a non-empty comma-separated list of allowlisted paths.',
+    );
+  }
+  const segments = rawValue.split(',').map((entry) => entry.trim());
+  if (segments.some((entry) => entry.length === 0)) {
+    throw new CliError(
+      'Flag --remove-legacy-files contains an empty path entry.',
+    );
+  }
+
+  const resolvedCwd = path.resolve(cwd);
+  const realCwd = fs.realpathSync(resolvedCwd);
+  const unique = new Set();
+
+  for (const rawEntry of segments) {
+    const normalizedEntry = rawEntry.replace(/^\.\//, '');
+    if (!LEGACY_FILE_ALLOWLIST_RE.test(normalizedEntry)) {
+      throw new CliError(
+        `Disallowed path in --remove-legacy-files: "${rawEntry}".`,
+      );
+    }
+    const parts = normalizedEntry.split('/');
+    if (parts.some((part) => part === '.' || part === '..')) {
+      throw new CliError(
+        `Path traversal rejected in --remove-legacy-files: "${rawEntry}".`,
+      );
+    }
+    const fullPath = path.resolve(resolvedCwd, normalizedEntry);
+    if (!fullPath.startsWith(`${resolvedCwd}${path.sep}`)) {
+      throw new CliError(
+        `Path escaped repository root in --remove-legacy-files: "${rawEntry}".`,
+      );
+    }
+
+    let currentParent = resolvedCwd;
+    for (const parentSegment of parts.slice(0, -1)) {
+      currentParent = path.join(currentParent, parentSegment);
+      let parentStat;
+      try {
+        parentStat = fs.lstatSync(currentParent);
+      } catch (err) {
+        if (err && err.code === 'ENOENT') {
+          break;
+        }
+        throw err;
+      }
+      if (!parentStat.isDirectory() && !parentStat.isSymbolicLink()) {
+        throw new CliError(
+          `Parent component is not a directory in --remove-legacy-files: "${rawEntry}".`,
+        );
+      }
+      let realParent;
+      try {
+        realParent = fs.realpathSync(currentParent);
+      } catch {
+        throw new CliError(
+          `Broken or unsafe parent symlink in --remove-legacy-files: "${rawEntry}".`,
+        );
+      }
+      if (
+        realParent !== realCwd &&
+        !realParent.startsWith(`${realCwd}${path.sep}`)
+      ) {
+        throw new CliError(
+          `Parent directory symlink escapes repository root in --remove-legacy-files: "${rawEntry}".`,
+        );
+      }
+      if (!fs.statSync(realParent).isDirectory()) {
+        throw new CliError(
+          `Parent component is not a directory in --remove-legacy-files: "${rawEntry}".`,
+        );
+      }
+    }
+
+    try {
+      const targetStat = fs.lstatSync(fullPath);
+      if (targetStat.isDirectory() && !targetStat.isSymbolicLink()) {
+        throw new CliError(
+          `Target in --remove-legacy-files is a directory, expected a file: "${rawEntry}".`,
+        );
+      }
+    } catch (err) {
+      if (err instanceof CliError) {
+        throw err;
+      }
+      if (!err || err.code !== 'ENOENT') {
+        throw err;
+      }
+    }
+
+    unique.add(normalizedEntry);
+  }
+
+  return [...unique].sort(lexCompare);
+}
+
+function renameCasePreserving(cwd, fromName, toName) {
+  if (!fromName || fromName === toName) {
+    return;
+  }
+  const fromPath = path.join(cwd, fromName);
+  const toPath = path.join(cwd, toName);
+  const tempPath = path.join(
+    cwd,
+    `.reporig-case-${process.pid}-${Date.now()}`,
+  );
+  try {
+    fs.renameSync(fromPath, tempPath);
+    fs.renameSync(tempPath, toPath);
+  } finally {
+    if (pathExistsOrSymlink(tempPath)) {
+      if (!pathExistsOrSymlink(fromPath) && !pathExistsOrSymlink(toPath)) {
+        try {
+          fs.renameSync(tempPath, fromPath);
+        } catch {
+          fs.rmSync(tempPath, { force: true });
+        }
+      } else {
+        fs.rmSync(tempPath, { force: true });
+      }
+    }
+  }
+}
+
+function writeCanonicalRootFile(cwd, canonicalName, existingFilename, content) {
+  const canonicalPath = path.join(cwd, canonicalName);
+  const renamedCase = Boolean(
+    existingFilename && existingFilename !== canonicalName,
+  );
+  if (renamedCase) {
+    renameCasePreserving(cwd, existingFilename, canonicalName);
+  }
+  try {
+    fs.writeFileSync(canonicalPath, content, 'utf8');
+  } catch (err) {
+    if (renamedCase && pathExistsOrSymlink(canonicalPath)) {
+      try {
+        renameCasePreserving(cwd, canonicalName, existingFilename);
+      } catch {
+        // Best-effort rollback of casing if file write fails.
+      }
+    }
+    throw err;
+  }
+}
+
 function restoreOptionalTextFile(filePath, previousContent) {
   if (previousContent === null || previousContent === undefined) {
     fs.rmSync(filePath, { force: true });
@@ -408,11 +636,38 @@ function safeLstat(targetPath) {
   }
 }
 
+function restoreRootTextFile(
+  cwd,
+  canonicalName,
+  previousFilename,
+  previousContent,
+) {
+  if (previousContent === null || previousContent === undefined) {
+    const currentFound = findCaseInsensitiveRootFile(cwd, canonicalName);
+    if (currentFound.exists && currentFound.fullPath) {
+      fs.rmSync(currentFound.fullPath, { force: true });
+    } else {
+      fs.rmSync(path.join(cwd, canonicalName), { force: true });
+    }
+    return;
+  }
+
+  const targetName = previousFilename || canonicalName;
+  const currentFound = findCaseInsensitiveRootFile(cwd, canonicalName);
+  if (currentFound.exists && currentFound.filename !== targetName) {
+    renameCasePreserving(cwd, currentFound.filename, targetName);
+  }
+  fs.writeFileSync(path.join(cwd, targetName), previousContent, 'utf8');
+}
+
 function capturePreApplySnapshot(
   cwd,
+  existingAgentsFilename,
   existingAgentsMd,
+  existingClaudeFilename,
   existingClaudeMd,
   existingGitignore,
+  legacyFilesToRemove,
 ) {
   const agentsDir = path.join(cwd, '.agents');
   const refsDir = path.join(agentsDir, 'references');
@@ -427,6 +682,9 @@ function capturePreApplySnapshot(
       ? fs.readlinkSync(claudeSkillsPath)
       : null;
   const hadClaudeSkillsEntry = claudeSkillsStat !== null;
+  const existingReporigJson = readTextIfExists(
+    path.join(agentsDir, 'reporig.json'),
+  );
   const managedReferences = new Map();
 
   if (hadReferencesDir) {
@@ -441,30 +699,92 @@ function capturePreApplySnapshot(
     }
   }
 
+  const legacyFiles = [];
+  for (const relPath of legacyFilesToRemove) {
+    const fullPath = path.join(cwd, relPath);
+    let stat;
+    try {
+      stat = fs.lstatSync(fullPath);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        continue;
+      }
+      throw err;
+    }
+    if (stat.isSymbolicLink()) {
+      legacyFiles.push({
+        relPath,
+        isSymlink: true,
+        linkTarget: fs.readlinkSync(fullPath),
+        content: null,
+      });
+    } else if (stat.isFile()) {
+      legacyFiles.push({
+        relPath,
+        isSymlink: false,
+        linkTarget: null,
+        content: fs.readFileSync(fullPath, 'utf8'),
+      });
+    }
+  }
+
   return {
+    existingAgentsFilename,
     existingAgentsMd,
+    existingClaudeFilename,
     existingClaudeMd,
     existingGitignore,
+    existingReporigJson,
     hadAgentsDir,
     hadReferencesDir,
     hadClaudeDir,
     hadClaudeSkillsEntry,
     claudeSkillsLinkTarget,
     managedReferences,
+    legacyFiles,
   };
 }
 
 function restorePreApplySnapshot(cwd, snapshot, mutationFlags) {
   if (mutationFlags.agentsMdWritten) {
-    restoreOptionalTextFile(path.join(cwd, 'AGENTS.md'), snapshot.existingAgentsMd);
+    restoreRootTextFile(
+      cwd,
+      'AGENTS.md',
+      snapshot.existingAgentsFilename,
+      snapshot.existingAgentsMd,
+    );
   }
   if (mutationFlags.claudeMdWritten) {
-    restoreOptionalTextFile(path.join(cwd, 'CLAUDE.md'), snapshot.existingClaudeMd);
+    restoreRootTextFile(
+      cwd,
+      'CLAUDE.md',
+      snapshot.existingClaudeFilename,
+      snapshot.existingClaudeMd,
+    );
   }
   if (mutationFlags.gitignoreWritten) {
     restoreOptionalTextFile(
       path.join(cwd, '.gitignore'),
       snapshot.existingGitignore,
+    );
+  }
+  if (mutationFlags.legacyFilesRemoved) {
+    for (const entry of snapshot.legacyFiles) {
+      const fullPath = path.join(cwd, entry.relPath);
+      if (!pathExistsOrSymlink(fullPath)) {
+        fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+        if (entry.isSymlink) {
+          fs.symlinkSync(entry.linkTarget, fullPath);
+        } else {
+          fs.writeFileSync(fullPath, entry.content, 'utf8');
+        }
+      }
+    }
+  }
+  if (mutationFlags.reporigJsonWritten) {
+    restoreOptionalTextFile(
+      path.join(cwd, '.agents', 'reporig.json'),
+      snapshot.existingReporigJson,
     );
   }
   if (mutationFlags.referencesSynced) {
@@ -537,12 +857,61 @@ function restorePreApplySnapshot(cwd, snapshot, mutationFlags) {
   }
 }
 
+function removeLegacyFilesOnDisk(cwd, legacyFilesToRemove, mutationFlags) {
+  const removed = [];
+  let removedCursorRuleFile = false;
+
+  for (const relPath of legacyFilesToRemove) {
+    const fullPath = path.join(cwd, relPath);
+    if (!pathExistsOrSymlink(fullPath)) {
+      continue;
+    }
+    mutationFlags.legacyFilesRemoved = true;
+    fs.unlinkSync(fullPath);
+    removed.push(relPath);
+    if (relPath.startsWith('.cursor/rules/')) {
+      removedCursorRuleFile = true;
+    }
+  }
+
+  if (removedCursorRuleFile) {
+    const cursorRulesDir = path.join(cwd, '.cursor', 'rules');
+    const cursorDir = path.join(cwd, '.cursor');
+    try {
+      if (
+        isDirectory(cursorRulesDir) &&
+        !fs.lstatSync(cursorRulesDir).isSymbolicLink() &&
+        fs.readdirSync(cursorRulesDir).length === 0
+      ) {
+        fs.rmdirSync(cursorRulesDir);
+      }
+      if (
+        isDirectory(cursorDir) &&
+        !fs.lstatSync(cursorDir).isSymbolicLink() &&
+        fs.readdirSync(cursorDir).length === 0
+      ) {
+        fs.rmdirSync(cursorDir);
+      }
+    } catch {
+      // Ignore non-empty or concurrent directory cleanup errors.
+    }
+  }
+
+  return removed.sort(lexCompare);
+}
+
 async function handleApply(restArgs) {
   const values = parseSubcommandFlags(restArgs, {
     cwd: { type: 'string' },
     config: { type: 'string' },
     'dry-run': { type: 'boolean', default: false },
     'skip-skills': { type: 'boolean', default: false },
+    'non-managed-header': { type: 'string' },
+    'replace-claude-md': { type: 'boolean', default: false },
+    'adopt-skills': { type: 'string' },
+    'migrate-claude-skills': { type: 'string' },
+    'prune-skills': { type: 'string' },
+    'remove-legacy-files': { type: 'string' },
   });
 
   const cwd = resolveExistingCwd(values.cwd);
@@ -552,6 +921,41 @@ async function handleApply(restArgs) {
   ) {
     throw new CliError('Flag --config must be a non-empty file path.');
   }
+
+  let nonManagedHeader = null;
+  if (values['non-managed-header'] !== undefined) {
+    if (
+      typeof values['non-managed-header'] !== 'string' ||
+      values['non-managed-header'].trim().length === 0
+    ) {
+      throw new CliError(
+        'Flag --non-managed-header must be a non-empty file path.',
+      );
+    }
+    const headerPath = path.resolve(values['non-managed-header']);
+    if (!isFile(headerPath)) {
+      throw new CliError(`Non-managed header file not found: ${headerPath}`);
+    }
+    nonManagedHeader = fs.readFileSync(headerPath, 'utf8');
+  }
+
+  const replaceClaudeMd = Boolean(values['replace-claude-md']);
+  const adoptSkills = parseAllOrSkillListFlag(
+    values['adopt-skills'],
+    '--adopt-skills',
+  );
+  const migrateClaudeSkills = parseAllOrSkillListFlag(
+    values['migrate-claude-skills'],
+    '--migrate-claude-skills',
+  );
+  const pruneSkills = parseSkillCsvFlag(
+    values['prune-skills'],
+    '--prune-skills',
+  );
+  const legacyFilesToRemove = parseAndValidateLegacyFiles(
+    values['remove-legacy-files'],
+    cwd,
+  );
 
   const targetReporigJsonPath = path.join(cwd, '.agents', 'reporig.json');
   const configPath =
@@ -566,18 +970,71 @@ async function handleApply(restArgs) {
   const priorParsed = parseConfigFile(targetReporigJsonPath);
   const previousPacks = priorParsed.valid ? priorParsed.config.skills.packs : [];
 
-  const existingAgentsMd = readTextIfExists(path.join(cwd, 'AGENTS.md'));
-  const existingClaudeMd = readTextIfExists(path.join(cwd, 'CLAUDE.md'));
+  const foundAgents = findCaseInsensitiveRootFile(cwd, 'AGENTS.md');
+  const existingAgentsFilename = foundAgents.exists ? foundAgents.filename : null;
+  const existingAgentsMd =
+    foundAgents.exists && foundAgents.fullPath
+      ? readTextIfExists(foundAgents.fullPath)
+      : null;
+
+  const foundClaude = findCaseInsensitiveRootFile(cwd, 'CLAUDE.md');
+  const existingClaudeFilename = foundClaude.exists ? foundClaude.filename : null;
+  const existingClaudeMd =
+    foundClaude.exists && foundClaude.fullPath
+      ? readTextIfExists(foundClaude.fullPath)
+      : null;
+
   const existingGitignore = readTextIfExists(path.join(cwd, '.gitignore'));
 
-  const agentsMdResult = applyAgentsMd({
-    existingContent: existingAgentsMd,
-    config,
-  });
-  const claudeMdResult = applyClaudeMd({
-    existingContent: existingClaudeMd,
-    includeClaudeBridge: true,
-  });
+  let agentsMdResult;
+  let claudeMdResult;
+  let skillPreview;
+  try {
+    agentsMdResult = applyAgentsMd({
+      existingContent: existingAgentsMd,
+      nonManagedHeader,
+      config,
+    });
+    claudeMdResult = applyClaudeMd({
+      existingContent: existingClaudeMd,
+      includeClaudeBridge: true,
+      replaceExisting: replaceClaudeMd,
+    });
+    skillPreview = previewBrownfieldSkillOps({
+      cwd,
+      config,
+      adoptExistingSkills: adoptSkills,
+      migrateClaudeSkills,
+      pruneSkills,
+      skipSkills,
+    });
+  } catch (err) {
+    throw err instanceof CliError ? err : new CliError(err.message);
+  }
+
+  const agentsWouldNormalizeCaseFrom =
+    existingAgentsFilename && existingAgentsFilename !== 'AGENTS.md'
+      ? existingAgentsFilename
+      : null;
+
+  const claudeWouldNormalizeCaseFrom =
+    existingClaudeFilename && existingClaudeFilename !== 'CLAUDE.md'
+      ? existingClaudeFilename
+      : null;
+  const shouldWriteClaude = Boolean(
+    claudeMdResult.shouldWrite || claudeWouldNormalizeCaseFrom !== null,
+  );
+  const claudeTargetContent = shouldWriteClaude
+    ? (claudeMdResult.content ?? existingClaudeMd)
+    : claudeMdResult.content;
+  const claudeReplacedExisting = Boolean(
+    replaceClaudeMd && existingClaudeMd !== null && claudeMdResult.shouldWrite,
+  );
+
+  const legacyFilesWouldRemove = legacyFilesToRemove.filter((relPath) =>
+    pathExistsOrSymlink(path.join(cwd, relPath)),
+  );
+
   const plannedReferenceFiles = [...renderReferenceFiles(config).keys()].sort();
   const gitignoreCheck = computeGitignoreUpdate(existingGitignore);
   const eslintWarning = checkEslintIgnoreHygiene(cwd);
@@ -592,19 +1049,25 @@ async function handleApply(restArgs) {
         ok: true,
         dryRun: true,
         agentsMd: {
-          changed: existingAgentsMd !== agentsMdResult.content,
+          changed:
+            existingAgentsMd !== agentsMdResult.content ||
+            agentsWouldNormalizeCaseFrom !== null,
           managedLineCount: agentsMdResult.managedLineCount,
           totalLineCount: agentsMdResult.totalLineCount,
           appendedToUnfencedFile: agentsMdResult.appendedToUnfencedFile,
+          reconciledNonManagedHeader: agentsMdResult.reconciledNonManagedHeader,
+          wouldNormalizeCaseFrom: agentsWouldNormalizeCaseFrom,
           warnings: agentsMdResult.warnings,
           preview: agentsMdResult.content,
         },
         agentsMdPreview: agentsMdResult.content,
         claudeMd: {
-          wouldWrite: claudeMdResult.shouldWrite,
-          content: claudeMdResult.content,
+          wouldWrite: shouldWriteClaude,
+          content: claudeTargetContent,
+          replacedExisting: claudeReplacedExisting,
+          wouldNormalizeCaseFrom: claudeWouldNormalizeCaseFrom,
         },
-        claudeMdWouldWrite: claudeMdResult.shouldWrite,
+        claudeMdWouldWrite: shouldWriteClaude,
         references: {
           planned: plannedReferenceFiles,
         },
@@ -621,7 +1084,12 @@ async function handleApply(restArgs) {
               ? { excludePaths: [...pack.excludePaths] }
               : {}),
           })),
+          adoptSkills: skillPreview.adoptSkills,
+          wouldAdoptDirs: skillPreview.wouldAdoptDirs,
+          wouldMigrateClaudeDirs: skillPreview.wouldMigrateClaudeDirs,
+          wouldPruneDirs: skillPreview.wouldPruneDirs,
         },
+        legacyFilesWouldRemove,
         gitignoreUpdated: false,
         gitignoreWouldUpdate: gitignoreCheck.shouldUpdate,
         eslintWarning,
@@ -634,9 +1102,12 @@ async function handleApply(restArgs) {
 
   const preApplySnapshot = capturePreApplySnapshot(
     cwd,
+    existingAgentsFilename,
     existingAgentsMd,
+    existingClaudeFilename,
     existingClaudeMd,
     existingGitignore,
+    legacyFilesToRemove,
   );
   const mutationFlags = {
     agentsMdWritten: false,
@@ -644,20 +1115,33 @@ async function handleApply(restArgs) {
     referencesSynced: false,
     gitignoreWritten: false,
     claudeBridgeSynced: false,
+    legacyFilesRemoved: false,
+    reporigJsonWritten: false,
   };
 
   let referencesResult;
   let nextPacks = config.skills.packs;
   let skillsSummary;
+  let legacyFilesRemoved = [];
   let persistedConfig;
 
   try {
     // Write AGENTS.md, CLAUDE.md, references, and .gitignore before syncing skill packs so a local write failure (such as EACCES/EPERM on AGENTS.md) never leaves unrecorded skill directories in .agents/skills/, and roll back if syncSkillPacks or persisting reporig.json throws.
-    fs.writeFileSync(path.join(cwd, 'AGENTS.md'), agentsMdResult.content, 'utf8');
+    writeCanonicalRootFile(
+      cwd,
+      'AGENTS.md',
+      existingAgentsFilename,
+      agentsMdResult.content,
+    );
     mutationFlags.agentsMdWritten = true;
 
-    if (claudeMdResult.shouldWrite) {
-      fs.writeFileSync(path.join(cwd, 'CLAUDE.md'), claudeMdResult.content, 'utf8');
+    if (shouldWriteClaude) {
+      writeCanonicalRootFile(
+        cwd,
+        'CLAUDE.md',
+        existingClaudeFilename,
+        claudeTargetContent,
+      );
       mutationFlags.claudeMdWritten = true;
     }
 
@@ -675,28 +1159,54 @@ async function handleApply(restArgs) {
 
     mutationFlags.claudeBridgeSynced = true;
     if (skipSkills) {
-      const existingManaged = config.skills.packs.flatMap((p) =>
-        Array.isArray(p.installedDirs) ? p.installedDirs : [],
-      );
-      if (isDirectory(path.join(cwd, '.agents', 'skills', 'reporig'))) {
-        existingManaged.push('reporig');
+      if (migrateClaudeSkills !== null || pruneSkills.length > 0) {
+        const syncResult = await syncSkillPacks({
+          cwd,
+          config,
+          previousPacks,
+          adoptExistingSkills: adoptSkills,
+          migrateClaudeSkills,
+          pruneSkills,
+          skipPackClone: true,
+        });
+        nextPacks = syncResult.packs;
+        skillsSummary = {
+          skipped: true,
+          packs: syncResult.packs,
+          vendoredSelf: syncResult.vendoredSelf,
+          removedDirs: syncResult.removedDirs,
+          adoptedDirs: syncResult.adoptedDirs,
+          migratedClaudeDirs: syncResult.migratedClaudeDirs,
+        };
+      } else {
+        const existingManaged = config.skills.packs.flatMap((p) =>
+          Array.isArray(p.installedDirs) ? p.installedDirs : [],
+        );
+        if (isDirectory(path.join(cwd, '.agents', 'skills', 'reporig'))) {
+          existingManaged.push('reporig');
+        }
+        syncClaudeSkillsBridge({
+          cwd,
+          managedDirs: existingManaged,
+        });
+        skillsSummary = {
+          skipped: true,
+          packs: config.skills.packs,
+          vendoredSelf: false,
+          removedDirs: [],
+          adoptedDirs: [],
+          migratedClaudeDirs: [],
+        };
       }
-      syncClaudeSkillsBridge({
-        cwd,
-        managedDirs: existingManaged,
-      });
-      skillsSummary = {
-        skipped: true,
-        packs: config.skills.packs,
-        vendoredSelf: false,
-        removedDirs: [],
-      };
     } else {
       const syncResult = await syncSkillPacks({
         cwd,
         config,
         previousPacks,
         selfSkillDir: SELF_SKILL_DIR,
+        adoptExistingSkills: adoptSkills,
+        migrateClaudeSkills,
+        pruneSkills,
       });
       nextPacks = syncResult.packs;
       skillsSummary = {
@@ -704,6 +1214,8 @@ async function handleApply(restArgs) {
         packs: syncResult.packs,
         vendoredSelf: syncResult.vendoredSelf,
         removedDirs: syncResult.removedDirs,
+        adoptedDirs: syncResult.adoptedDirs,
+        migratedClaudeDirs: syncResult.migratedClaudeDirs,
       };
     }
 
@@ -722,8 +1234,15 @@ async function handleApply(restArgs) {
         finalValidation.errors,
       );
     }
-
     persistedConfig = finalValidation.value;
+
+    if (legacyFilesToRemove.length > 0) {
+      legacyFilesRemoved = removeLegacyFilesOnDisk(
+        cwd,
+        legacyFilesToRemove,
+        mutationFlags,
+      );
+    }
 
     fs.mkdirSync(path.dirname(targetReporigJsonPath), { recursive: true });
     fs.writeFileSync(
@@ -731,6 +1250,7 @@ async function handleApply(restArgs) {
       `${JSON.stringify(persistedConfig, null, 2)}\n`,
       'utf8',
     );
+    mutationFlags.reporigJsonWritten = true;
   } catch (err) {
     restorePreApplySnapshot(cwd, preApplySnapshot, mutationFlags);
     throw err;
@@ -743,17 +1263,26 @@ async function handleApply(restArgs) {
       reporigJsonPath: targetReporigJsonPath,
       agentsMd: {
         written: true,
-        changed: existingAgentsMd !== agentsMdResult.content,
+        changed:
+          existingAgentsMd !== agentsMdResult.content ||
+          agentsWouldNormalizeCaseFrom !== null,
         managedLineCount: agentsMdResult.managedLineCount,
         totalLineCount: agentsMdResult.totalLineCount,
         appendedToUnfencedFile: agentsMdResult.appendedToUnfencedFile,
+        reconciledNonManagedHeader: agentsMdResult.reconciledNonManagedHeader,
+        normalizedCaseFrom: agentsWouldNormalizeCaseFrom,
         warnings: agentsMdResult.warnings,
       },
       claudeMd: {
-        written: claudeMdResult.shouldWrite,
+        written: shouldWriteClaude,
+        replacedExisting: claudeReplacedExisting,
+        normalizedCaseFrom: shouldWriteClaude
+          ? claudeWouldNormalizeCaseFrom
+          : null,
       },
       references: referencesResult,
       skills: skillsSummary,
+      legacyFilesRemoved,
       gitignoreUpdated: gitignoreCheck.shouldUpdate,
       eslintWarning,
       warnings,

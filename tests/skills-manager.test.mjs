@@ -15,6 +15,7 @@ import {
   syncSkillPacks,
   checkPackUpdates,
   updateInstalledPacks,
+  previewBrownfieldSkillOps,
 } from '../skills/reporig/scripts/skills-manager.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -928,6 +929,564 @@ test('updateInstalledPacks without packSourcesToUpdate updates self-vendored rep
   assert.match(
     fs.readFileSync(path.join(vendoredReporigDir, 'SKILL.md'), 'utf8'),
     /Offline Fallback Self/,
+  );
+});
+
+test('Brownfield 1: default collision prefixing vs adoptExistingSkills all and selective array', async (t) => {
+  const obraFixture = createGitFixtureRepo(t, 'superpowers', {
+    'skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\n---\n# Upstream Obra Brainstorming\n',
+    'skills/writing-plans/SKILL.md':
+      '---\nname: writing-plans\n---\n# Upstream Obra Plans\n',
+  });
+
+  const makeConfig = () =>
+    buildConfigFromPreset('spec-driven', {
+      skills: {
+        packs: [
+          {
+            source: 'obra/superpowers',
+            url: obraFixture.url,
+            kind: 'spine',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+        ],
+      },
+    });
+
+  // Case A: default (adoptExistingSkills omitted) collision-prefixes to superpowers-brainstorming
+  const defaultRepo = createTempDir(t, 'reporig-bf-default-');
+  writeFiles(defaultRepo, {
+    '.agents/skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\n---\n# Legacy Brainstorming\n',
+    '.agents/skills/local-helper/SKILL.md':
+      '---\nname: local-helper\n---\n# Local Custom Helper\n',
+  });
+
+  const defaultRes = await syncSkillPacks({ cwd: defaultRepo, config: makeConfig() });
+  assert.deepEqual(defaultRes.adoptedDirs, []);
+  assert.deepEqual(defaultRes.migratedClaudeDirs, []);
+  assert.deepEqual(defaultRes.packs[0].installedDirs, [
+    'superpowers-brainstorming',
+    'writing-plans',
+  ]);
+  assert.match(
+    fs.readFileSync(
+      path.join(defaultRepo, '.agents', 'skills', 'brainstorming', 'SKILL.md'),
+      'utf8',
+    ),
+    /Legacy Brainstorming/,
+  );
+
+  // Case B: adoptExistingSkills: 'all' replaces brainstorming in place and preserves local-helper
+  const adoptAllRepo = createTempDir(t, 'reporig-bf-adopt-all-');
+  writeFiles(adoptAllRepo, {
+    '.agents/skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\n---\n# Legacy Brainstorming\n',
+    '.agents/skills/local-helper/SKILL.md':
+      '---\nname: local-helper\n---\n# Local Custom Helper\n',
+  });
+
+  const adoptAllRes = await syncSkillPacks({
+    cwd: adoptAllRepo,
+    config: makeConfig(),
+    adoptExistingSkills: 'all',
+  });
+  assert.deepEqual(adoptAllRes.adoptedDirs, ['brainstorming']);
+  assert.deepEqual(adoptAllRes.migratedClaudeDirs, []);
+  assert.deepEqual(adoptAllRes.packs[0].installedDirs, [
+    'brainstorming',
+    'writing-plans',
+  ]);
+  assert.equal(
+    fs.existsSync(path.join(adoptAllRepo, '.agents', 'skills', 'superpowers-brainstorming')),
+    false,
+  );
+  assert.match(
+    fs.readFileSync(
+      path.join(adoptAllRepo, '.agents', 'skills', 'brainstorming', 'SKILL.md'),
+      'utf8',
+    ),
+    /Upstream Obra Brainstorming/,
+  );
+  assert.match(
+    fs.readFileSync(
+      path.join(adoptAllRepo, '.agents', 'skills', 'local-helper', 'SKILL.md'),
+      'utf8',
+    ),
+    /Local Custom Helper/,
+  );
+
+  // Case C: selective adoptExistingSkills: ['brainstorming'] replaces brainstorming in place while collision-prefixing non-adopted writing-plans
+  const selectiveRepo = createTempDir(t, 'reporig-bf-adopt-selective-');
+  writeFiles(selectiveRepo, {
+    '.agents/skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\n---\n# Legacy Brainstorming\n',
+    '.agents/skills/writing-plans/SKILL.md':
+      '---\nname: writing-plans\n---\n# Legacy Plans Keep\n',
+    '.agents/skills/local-helper/SKILL.md':
+      '---\nname: local-helper\n---\n# Local Custom Helper\n',
+  });
+
+  const selectiveRes = await syncSkillPacks({
+    cwd: selectiveRepo,
+    config: makeConfig(),
+    adoptExistingSkills: ['brainstorming'],
+  });
+  assert.deepEqual(selectiveRes.adoptedDirs, ['brainstorming']);
+  assert.deepEqual(selectiveRes.packs[0].installedDirs, [
+    'brainstorming',
+    'superpowers-writing-plans',
+  ]);
+  assert.equal(
+    fs.existsSync(path.join(selectiveRepo, '.agents', 'skills', 'superpowers-brainstorming')),
+    false,
+  );
+  assert.match(
+    fs.readFileSync(
+      path.join(selectiveRepo, '.agents', 'skills', 'brainstorming', 'SKILL.md'),
+      'utf8',
+    ),
+    /Upstream Obra Brainstorming/,
+  );
+  assert.match(
+    fs.readFileSync(
+      path.join(selectiveRepo, '.agents', 'skills', 'writing-plans', 'SKILL.md'),
+      'utf8',
+    ),
+    /Legacy Plans Keep/,
+  );
+  assert.match(
+    fs.readFileSync(
+      path.join(selectiveRepo, '.agents', 'skills', 'local-helper', 'SKILL.md'),
+      'utf8',
+    ),
+    /Local Custom Helper/,
+  );
+});
+
+test('Brownfield 2: symlinked external skill safety on adoptExistingSkills and pruneSkills', async (t) => {
+  const obraFixture = createGitFixtureRepo(t, 'superpowers', {
+    'skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\n---\n# Upstream Obra Brainstorming\n',
+  });
+
+  const externalAdoptTarget = createTempDir(t, 'reporig-bf-ext-adopt-');
+  writeFiles(externalAdoptTarget, {
+    'SKILL.md': '---\nname: brainstorming\n---\n# External Symlinked Skill\n',
+    'keep.txt': 'DO_NOT_DELETE_ADOPT\n',
+  });
+
+  const adoptRepo = createTempDir(t, 'reporig-bf-symlink-adopt-');
+  fs.mkdirSync(path.join(adoptRepo, '.agents', 'skills'), { recursive: true });
+  const adoptLinkPath = path.join(adoptRepo, '.agents', 'skills', 'brainstorming');
+  fs.symlinkSync(externalAdoptTarget, adoptLinkPath);
+
+  const configWithPack = buildConfigFromPreset('lightweight', {
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: obraFixture.url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+    },
+  });
+
+  const adoptRes = await syncSkillPacks({
+    cwd: adoptRepo,
+    config: configWithPack,
+    adoptExistingSkills: 'all',
+  });
+  assert.deepEqual(adoptRes.adoptedDirs, ['brainstorming']);
+  assert.equal(fs.lstatSync(adoptLinkPath).isSymbolicLink(), false);
+  assert.equal(fs.lstatSync(adoptLinkPath).isDirectory(), true);
+  assert.match(
+    fs.readFileSync(path.join(adoptLinkPath, 'SKILL.md'), 'utf8'),
+    /Upstream Obra Brainstorming/,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(externalAdoptTarget, 'keep.txt'), 'utf8'),
+    'DO_NOT_DELETE_ADOPT\n',
+  );
+
+  // Also verify pruneSkills unlinks external symlink without deleting target contents
+  const externalPruneTarget = createTempDir(t, 'reporig-bf-ext-prune-');
+  writeFiles(externalPruneTarget, {
+    'SKILL.md': '---\nname: brainstorming\n---\n# External Pruned Skill\n',
+    'keep.txt': 'DO_NOT_DELETE_PRUNE\n',
+  });
+
+  const pruneRepo = createTempDir(t, 'reporig-bf-symlink-prune-');
+  fs.mkdirSync(path.join(pruneRepo, '.agents', 'skills'), { recursive: true });
+  const pruneLinkPath = path.join(pruneRepo, '.agents', 'skills', 'brainstorming');
+  fs.symlinkSync(externalPruneTarget, pruneLinkPath);
+
+  const pruneRes = await syncSkillPacks({
+    cwd: pruneRepo,
+    config: buildConfigFromPreset('lightweight'),
+    pruneSkills: ['brainstorming'],
+    skipPackClone: true,
+  });
+  assert.deepEqual(pruneRes.removedDirs, ['brainstorming']);
+  assert.equal(fs.existsSync(pruneLinkPath), false);
+  assert.equal(
+    fs.readFileSync(path.join(externalPruneTarget, 'keep.txt'), 'utf8'),
+    'DO_NOT_DELETE_PRUNE\n',
+  );
+});
+
+test('Brownfield 3: migrateClaudeSkills all migrates custom skills, deduplicates adopted pack skills, and cleans up empty .claude directories', async (t) => {
+  const obraFixture = createGitFixtureRepo(t, 'superpowers', {
+    'skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\n---\n# Upstream Obra Brainstorming\n',
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-bf-migrate-claude-');
+  writeFiles(targetRepo, {
+    '.claude/skills/claude-only-helper/SKILL.md':
+      '---\nname: claude-only-helper\n---\n# Claude Custom Helper\n',
+    '.claude/skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\n---\n# Stale Claude Brainstorming\n',
+  });
+
+  const config = buildConfigFromPreset('lightweight', {
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: obraFixture.url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+    },
+  });
+
+  const res = await syncSkillPacks({
+    cwd: targetRepo,
+    config,
+    adoptExistingSkills: 'all',
+    migrateClaudeSkills: 'all',
+  });
+
+  assert.deepEqual(res.migratedClaudeDirs, ['claude-only-helper']);
+  assert.deepEqual(res.packs[0].installedDirs, ['brainstorming']);
+  assert.match(
+    fs.readFileSync(
+      path.join(targetRepo, '.agents', 'skills', 'claude-only-helper', 'SKILL.md'),
+      'utf8',
+    ),
+    /Claude Custom Helper/,
+  );
+  assert.match(
+    fs.readFileSync(
+      path.join(targetRepo, '.agents', 'skills', 'brainstorming', 'SKILL.md'),
+      'utf8',
+    ),
+    /Upstream Obra Brainstorming/,
+  );
+  assert.equal(
+    fs.lstatSync(path.join(targetRepo, '.claude', 'skills')).isSymbolicLink(),
+    true,
+  );
+  assert.equal(
+    fs.readlinkSync(path.join(targetRepo, '.claude', 'skills')),
+    '../.agents/skills',
+  );
+});
+
+test('Brownfield 4: .claude/skills symlink guard preserves .agents/skills contents and keeps symlink intact', async (t) => {
+  const targetRepo = createTempDir(t, 'reporig-bf-claude-symlink-guard-');
+  writeFiles(targetRepo, {
+    '.agents/skills/keep-custom/SKILL.md':
+      '---\nname: keep-custom\n---\n# Keep Custom Skill\n',
+    '.agents/skills/obsolete-skill/SKILL.md':
+      '---\nname: obsolete-skill\n---\n# Obsolete Skill\n',
+  });
+  fs.mkdirSync(path.join(targetRepo, '.claude'), { recursive: true });
+  const claudeSkillsLink = path.join(targetRepo, '.claude', 'skills');
+  fs.symlinkSync(path.join('..', '.agents', 'skills'), claudeSkillsLink);
+
+  const res = await syncSkillPacks({
+    cwd: targetRepo,
+    config: buildConfigFromPreset('lightweight'),
+    migrateClaudeSkills: 'all',
+    pruneSkills: ['obsolete-skill'],
+    skipPackClone: true,
+  });
+
+  assert.deepEqual(res.migratedClaudeDirs, []);
+  assert.deepEqual(res.removedDirs, ['obsolete-skill']);
+  assert.equal(fs.lstatSync(claudeSkillsLink).isSymbolicLink(), true);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'keep-custom', 'SKILL.md')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'obsolete-skill')),
+    false,
+  );
+});
+
+test('Brownfield 5: pruneSkills with skipPackClone true runs offline, migrates custom skills, prunes legacy skills, and leaves uncopied .claude/skills entries intact', async (t) => {
+  const missingUrl = pathToFileURL('/nonexistent-offline-pack-repo.git').href;
+  const offlineConfig = buildConfigFromPreset('lightweight', {
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: missingUrl,
+          kind: 'spine',
+          installedDirs: ['kept-pack-skill', 'legacy-pack-skill'],
+          commitSha: 'abcdef1234567890abcdef1234567890abcdef12',
+          installedAt: '2026-11-13T00:00:00.000Z',
+        },
+      ],
+    },
+  });
+
+  // Subcase A: migrateClaudeSkills: 'all' where uninstalled-pack-skill lacks SKILL.md (not copied to .agents/skills)
+  const repoAll = createTempDir(t, 'reporig-bf-offline-all-');
+  writeFiles(repoAll, {
+    '.agents/skills/kept-pack-skill/SKILL.md':
+      '---\nname: kept-pack-skill\n---\n# Kept Pack Skill\n',
+    '.agents/skills/legacy-pack-skill/SKILL.md':
+      '---\nname: legacy-pack-skill\n---\n# Legacy Pack Skill\n',
+    '.claude/skills/custom-one/SKILL.md':
+      '---\nname: custom-one\n---\n# Custom One\n',
+    '.claude/skills/uninstalled-pack-skill/notes.txt': 'incomplete entry without SKILL.md\n',
+  });
+
+  const resAll = await syncSkillPacks({
+    cwd: repoAll,
+    config: offlineConfig,
+    migrateClaudeSkills: 'all',
+    pruneSkills: ['legacy-pack-skill', 'reporig'],
+    skipPackClone: true,
+  });
+
+  assert.deepEqual(resAll.migratedClaudeDirs, ['custom-one']);
+  assert.deepEqual(resAll.removedDirs, ['legacy-pack-skill']);
+  assert.deepEqual(resAll.adoptedDirs, []);
+  assert.deepEqual(resAll.packs[0].installedDirs, ['kept-pack-skill']);
+  assert.equal(
+    fs.existsSync(path.join(repoAll, '.agents', 'skills', 'custom-one', 'SKILL.md')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(repoAll, '.claude', 'skills', 'custom-one')),
+    false,
+  );
+  assert.equal(
+    fs.existsSync(path.join(repoAll, '.agents', 'skills', 'legacy-pack-skill')),
+    false,
+  );
+  assert.equal(
+    fs.existsSync(path.join(repoAll, '.agents', 'skills', 'kept-pack-skill', 'SKILL.md')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(
+      path.join(repoAll, '.claude', 'skills', 'uninstalled-pack-skill', 'notes.txt'),
+    ),
+    true,
+  );
+
+  // Subcase B: selective migrateClaudeSkills: ['custom-one'] leaves .claude/skills/uninstalled-pack-skill/SKILL.md intact
+  const repoSelective = createTempDir(t, 'reporig-bf-offline-selective-');
+  writeFiles(repoSelective, {
+    '.agents/skills/legacy-pack-skill/SKILL.md':
+      '---\nname: legacy-pack-skill\n---\n# Legacy Pack Skill\n',
+    '.claude/skills/custom-one/SKILL.md':
+      '---\nname: custom-one\n---\n# Custom One\n',
+    '.claude/skills/uninstalled-pack-skill/SKILL.md':
+      '---\nname: uninstalled-pack-skill\n---\n# Uninstalled Pack Skill\n',
+  });
+
+  const resSelective = await syncSkillPacks({
+    cwd: repoSelective,
+    config: offlineConfig,
+    migrateClaudeSkills: ['custom-one'],
+    pruneSkills: ['legacy-pack-skill'],
+    skipPackClone: true,
+  });
+
+  assert.deepEqual(resSelective.migratedClaudeDirs, ['custom-one']);
+  assert.deepEqual(resSelective.removedDirs, ['legacy-pack-skill']);
+  assert.equal(
+    fs.existsSync(path.join(repoSelective, '.agents', 'skills', 'custom-one', 'SKILL.md')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(repoSelective, '.agents', 'skills', 'uninstalled-pack-skill')),
+    false,
+  );
+  assert.equal(
+    fs.existsSync(
+      path.join(repoSelective, '.claude', 'skills', 'uninstalled-pack-skill', 'SKILL.md'),
+    ),
+    true,
+  );
+});
+
+test('Brownfield 6: unsafe names in adoptExistingSkills, migrateClaudeSkills, and pruneSkills are rejected', async (t) => {
+  const targetRepo = createTempDir(t, 'reporig-bf-unsafe-names-');
+  const config = buildConfigFromPreset('lightweight');
+
+  await assert.rejects(
+    () =>
+      syncSkillPacks({
+        cwd: targetRepo,
+        config,
+        adoptExistingSkills: ['../escape'],
+        skipPackClone: true,
+      }),
+    /Unsafe skill directory name/,
+  );
+
+  await assert.rejects(
+    () =>
+      syncSkillPacks({
+        cwd: targetRepo,
+        config,
+        migrateClaudeSkills: ['../escape'],
+        skipPackClone: true,
+      }),
+    /Unsafe skill directory name/,
+  );
+
+  await assert.rejects(
+    () =>
+      syncSkillPacks({
+        cwd: targetRepo,
+        config,
+        pruneSkills: ['../escape'],
+        skipPackClone: true,
+      }),
+    /Unsafe skill directory name/,
+  );
+
+  assert.equal(typeof previewBrownfieldSkillOps, 'function');
+  assert.throws(
+    () =>
+      previewBrownfieldSkillOps({
+        cwd: targetRepo,
+        config,
+        adoptExistingSkills: ['../escape'],
+      }),
+    /Unsafe skill directory name/,
+  );
+});
+
+test('Brownfield 7: previewBrownfieldSkillOps predicts dry-run adoption, migration, and pruning without disk mutation or cloning', (t) => {
+  assert.equal(typeof previewBrownfieldSkillOps, 'function');
+  const targetRepo = createTempDir(t, 'reporig-bf-preview-');
+  writeFiles(targetRepo, {
+    '.agents/skills/brainstorming/SKILL.md': '---\nname: brainstorming\n---\n# Brainstorming\n',
+    '.agents/skills/impeccable/SKILL.md': '---\nname: impeccable\n---\n# Impeccable\n',
+    '.agents/skills/my-custom/SKILL.md': '---\nname: my-custom\n---\n# Custom\n',
+    '.agents/skills/old-stale/SKILL.md': '---\nname: old-stale\n---\n# Stale\n',
+    '.agents/skills/reporig/SKILL.md': '---\nname: reporig\n---\n# Reporig\n',
+    '.claude/skills/claude-custom/SKILL.md': '---\nname: claude-custom\n---\n# Claude Custom\n',
+    '.claude/skills/writing-plans/SKILL.md': '---\nname: writing-plans\n---\n# Duplicate Spine Skill\n',
+    '.claude/skills/my-custom/SKILL.md': '---\nname: my-custom\n---\n# Already In Agents\n',
+    '.claude/skills/claude-old/SKILL.md': '---\nname: claude-old\n---\n# Pruned From Claude\n',
+  });
+
+  const config = buildConfigFromPreset('spec-driven', {
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: 'https://example.invalid/superpowers.git',
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+        {
+          source: 'pbakaus/impeccable',
+          url: 'https://example.invalid/impeccable.git',
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+    },
+  });
+
+  const previewAll = previewBrownfieldSkillOps({
+    cwd: targetRepo,
+    config,
+    adoptExistingSkills: 'all',
+    migrateClaudeSkills: 'all',
+    pruneSkills: ['claude-old', 'missing-skill', 'old-stale', 'reporig'],
+    skipSkills: false,
+  });
+
+  assert.deepEqual(previewAll, {
+    adoptSkills: 'all',
+    wouldAdoptDirs: ['brainstorming', 'impeccable'],
+    wouldMigrateClaudeDirs: ['claude-custom'],
+    wouldPruneDirs: ['claude-old', 'old-stale'],
+  });
+
+  const previewSkipped = previewBrownfieldSkillOps({
+    cwd: targetRepo,
+    config,
+    adoptExistingSkills: ['impeccable', 'brainstorming', 'reporig'],
+    migrateClaudeSkills: 'all',
+    pruneSkills: ['old-stale'],
+    skipSkills: true,
+  });
+
+  assert.deepEqual(previewSkipped, {
+    adoptSkills: ['brainstorming', 'impeccable'],
+    wouldAdoptDirs: [],
+    wouldMigrateClaudeDirs: ['claude-custom', 'claude-old', 'writing-plans'],
+    wouldPruneDirs: ['old-stale'],
+  });
+
+  // Verify symlinked .claude/skills -> ../.agents/skills returns empty wouldMigrateClaudeDirs
+  const symlinkedRepo = createTempDir(t, 'reporig-bf-preview-symlink-');
+  writeFiles(symlinkedRepo, {
+    '.agents/skills/my-custom/SKILL.md': '---\nname: my-custom\n---\n# Custom\n',
+  });
+  fs.mkdirSync(path.join(symlinkedRepo, '.claude'), { recursive: true });
+  fs.symlinkSync(
+    path.join('..', '.agents', 'skills'),
+    path.join(symlinkedRepo, '.claude', 'skills'),
+  );
+  const previewSymlinked = previewBrownfieldSkillOps({
+    cwd: symlinkedRepo,
+    config,
+    migrateClaudeSkills: 'all',
+  });
+  assert.deepEqual(previewSymlinked, {
+    adoptSkills: null,
+    wouldAdoptDirs: [],
+    wouldMigrateClaudeDirs: [],
+    wouldPruneDirs: [],
+  });
+
+  // Verify zero disk mutations occurred
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'old-stale', 'SKILL.md')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.claude', 'skills', 'claude-custom', 'SKILL.md')),
+    true,
   );
 });
 

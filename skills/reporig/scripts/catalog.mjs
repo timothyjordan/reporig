@@ -1,4 +1,4 @@
-export const REPORIG_VERSION = '0.1.0'; // x-release-please-version
+export const REPORIG_VERSION = '0.1.1'; // x-release-please-version
 
 export const REPORIG_REPO_URL = 'https://github.com/timothyjordan/reporig.git';
 

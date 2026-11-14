@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
-  CURATED_SPINES,
   CURATED_SKILLS,
+  CURATED_SPINES,
   SPINE_STAGES,
   REPORIG_REPO_URL,
 } from './catalog.mjs';
@@ -73,6 +73,37 @@ function isFile(filePath) {
   }
 }
 
+function lexCompare(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function pathExistsOrSymlink(targetPath) {
+  try {
+    fs.lstatSync(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function removeEntrySafe(targetPath) {
+  let stat;
+  try {
+    stat = fs.lstatSync(targetPath);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return false;
+    }
+    throw err;
+  }
+  if (stat.isSymbolicLink()) {
+    fs.unlinkSync(targetPath);
+  } else {
+    fs.rmSync(targetPath, { recursive: true, force: true });
+  }
+  return true;
+}
+
 function isSameDirectory(dirA, dirB) {
   const resolvedA = path.resolve(dirA);
   const resolvedB = path.resolve(dirB);
@@ -87,6 +118,90 @@ function isSameDirectory(dirA, dirB) {
     }
   }
   return false;
+}
+
+function isSeparateClaudeSkillsDir(skillsRootDir, claudeSkillsDir) {
+  if (!isDirectory(claudeSkillsDir)) {
+    return false;
+  }
+  if (isSameDirectory(claudeSkillsDir, skillsRootDir)) {
+    return false;
+  }
+  try {
+    const realClaudeSkills = fs.realpathSync(claudeSkillsDir);
+    const parentAgents = path.dirname(path.resolve(skillsRootDir));
+    if (isDirectory(parentAgents)) {
+      const expectedRealAgentsSkills = path.join(
+        fs.realpathSync(parentAgents),
+        path.basename(skillsRootDir),
+      );
+      if (realClaudeSkills === expectedRealAgentsSkills) {
+        return false;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+function normalizeSkillFilterOption(option, label) {
+  if (option === null || option === undefined) {
+    return null;
+  }
+  if (option === 'all') {
+    return 'all';
+  }
+  if (!Array.isArray(option)) {
+    throw new Error(
+      `Unsafe skill directory name in ${label}: expected null, "all", or an array of safe skill names, got "${String(option)}".`,
+    );
+  }
+  const names = new Set();
+  for (const entry of option) {
+    if (typeof entry !== 'string' || !SAFE_SKILL_NAME_RE.test(entry)) {
+      throw new Error(
+        `Unsafe skill directory name rejected in ${label}: "${String(entry)}".`,
+      );
+    }
+    if (entry !== 'reporig') {
+      names.add(entry);
+    }
+  }
+  return [...names].sort(lexCompare);
+}
+
+function normalizePruneList(list) {
+  if (list === null || list === undefined) {
+    return [];
+  }
+  if (!Array.isArray(list)) {
+    throw new Error(
+      `Unsafe skill directory name in pruneSkills: expected an array of safe skill names, got "${String(list)}".`,
+    );
+  }
+  const names = new Set();
+  for (const entry of list) {
+    if (typeof entry !== 'string' || !SAFE_SKILL_NAME_RE.test(entry)) {
+      throw new Error(
+        `Unsafe skill directory name rejected in pruneSkills: "${String(entry)}".`,
+      );
+    }
+    if (entry !== 'reporig') {
+      names.add(entry);
+    }
+  }
+  return [...names].sort(lexCompare);
+}
+
+function matchesSkillFilter(skillName, normalizedFilter) {
+  if (normalizedFilter === null || skillName === 'reporig') {
+    return false;
+  }
+  if (normalizedFilter === 'all') {
+    return true;
+  }
+  return normalizedFilter.includes(skillName);
 }
 
 function sanitizeSkillName(raw) {
@@ -641,7 +756,7 @@ function installDiscoveredSkill({
   forceFrontmatterRewrite,
 }) {
   const targetPath = resolveContainedSkillDir(skillsRootDir, targetDirName);
-  fs.rmSync(targetPath, { recursive: true, force: true });
+  removeEntrySafe(targetPath);
 
   const isRootSkill = isSameDirectory(skill.sourceDir, cloneDir);
   const excludes = isRootSkill
@@ -810,7 +925,7 @@ async function vendorSelfSkillDirectory(selfSkillDir, skillsRootDir) {
   }
 
   fs.mkdirSync(skillsRootDir, { recursive: true });
-  fs.rmSync(targetReporigDir, { recursive: true, force: true });
+  removeEntrySafe(targetReporigDir);
   copyDirectoryFiltered(
     resolvedSource,
     targetReporigDir,
@@ -848,72 +963,370 @@ function discoverAndFilterPackSkills(cloneDir, pack, allPacks, spinePrecedence) 
   );
 }
 
-export async function syncSkillPacks({
+function listValidClaudeSkillDirs(claudeSkillsDir) {
+  if (!isDirectory(claudeSkillsDir)) {
+    return [];
+  }
+  const validNames = [];
+  let entries;
+  try {
+    entries = fs.readdirSync(claudeSkillsDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name === 'reporig') {
+      continue;
+    }
+    if (!SAFE_SKILL_NAME_RE.test(entry.name)) {
+      continue;
+    }
+    const candidateDir = path.join(claudeSkillsDir, entry.name);
+    if (
+      (entry.isDirectory() || isDirectory(candidateDir)) &&
+      isFile(path.join(candidateDir, 'SKILL.md'))
+    ) {
+      validNames.push(entry.name);
+    }
+  }
+  return validNames.sort(lexCompare);
+}
+
+function cleanupEmptyClaudeDirs(repoRoot, skillsRootDir, claudeSkillsDir) {
+  if (!isSeparateClaudeSkillsDir(skillsRootDir, claudeSkillsDir)) {
+    return;
+  }
+  try {
+    if (
+      !fs.lstatSync(claudeSkillsDir).isSymbolicLink() &&
+      fs.readdirSync(claudeSkillsDir).length === 0
+    ) {
+      fs.rmdirSync(claudeSkillsDir);
+    }
+    const claudeDir = path.join(repoRoot, '.claude');
+    if (
+      isDirectory(claudeDir) &&
+      !fs.lstatSync(claudeDir).isSymbolicLink() &&
+      fs.readdirSync(claudeDir).length === 0
+    ) {
+      fs.rmdirSync(claudeDir);
+    }
+  } catch {
+    // Ignore concurrent or non-empty directory cleanup errors.
+  }
+}
+
+function collectKnownCatalogSkillsForPacks(configuredPacks, spinePrecedence) {
+  const known = new Set();
+  if (!Array.isArray(configuredPacks)) {
+    return known;
+  }
+  for (const pack of configuredPacks) {
+    const source = typeof pack?.source === 'string' ? pack.source.trim() : '';
+    const curatedSpine = CURATED_SPINES[source];
+    if (curatedSpine?.stageSkills) {
+      const allSpineSkills = Object.values(curatedSpine.stageSkills)
+        .flat()
+        .map((name) => ({ name }));
+      const kept = filterPackSkillsForMultiSpine(
+        allSpineSkills,
+        pack,
+        configuredPacks,
+        spinePrecedence,
+      );
+      for (const item of kept) {
+        if (item.name !== 'reporig' && SAFE_SKILL_NAME_RE.test(item.name)) {
+          known.add(item.name);
+        }
+      }
+    } else if (CURATED_SKILLS[source]) {
+      const slug = sanitizeSkillName(source.split('/').at(-1) ?? '');
+      if (slug !== 'reporig' && SAFE_SKILL_NAME_RE.test(slug)) {
+        known.add(slug);
+      }
+    }
+
+    if (Array.isArray(pack?.installedDirs)) {
+      for (const dirName of pack.installedDirs) {
+        if (dirName !== 'reporig' && SAFE_SKILL_NAME_RE.test(dirName)) {
+          known.add(dirName);
+        }
+      }
+    }
+  }
+  return known;
+}
+
+export function previewBrownfieldSkillOps({
   cwd,
   config,
-  previousPacks = [],
-  selfSkillDir,
+  adoptExistingSkills = null,
+  migrateClaudeSkills = null,
+  pruneSkills = [],
+  skipSkills = false,
 } = {}) {
   if (typeof cwd !== 'string' || cwd.trim().length === 0) {
-    throw new Error('syncSkillPacks requires a non-empty cwd path.');
+    throw new Error('previewBrownfieldSkillOps requires a non-empty cwd path.');
   }
+
+  const adoptSkills = normalizeSkillFilterOption(
+    adoptExistingSkills,
+    'adoptExistingSkills',
+  );
+  const normalizedMigrateClaude = normalizeSkillFilterOption(
+    migrateClaudeSkills,
+    'migrateClaudeSkills',
+  );
+  const normalizedPrune = normalizePruneList(pruneSkills);
+  const pruneSet = new Set(normalizedPrune);
+  const shouldSkipSkills = Boolean(skipSkills);
 
   const repoRoot = path.resolve(cwd);
   const skillsRootDir = path.join(repoRoot, '.agents', 'skills');
+  const claudeSkillsDir = path.join(repoRoot, '.claude', 'skills');
   const configuredPacks = Array.isArray(config?.skills?.packs)
     ? config.skills.packs
     : [];
   const spinePrecedence = config?.skills?.spinePrecedence ?? null;
 
-  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-sync-'));
+  const hasSeparateClaude = isSeparateClaudeSkillsDir(
+    skillsRootDir,
+    claudeSkillsDir,
+  );
+
+  const wouldPruneDirs = normalizedPrune.filter((dirName) => {
+    const inAgents = pathExistsOrSymlink(path.join(skillsRootDir, dirName));
+    const inClaude =
+      hasSeparateClaude &&
+      pathExistsOrSymlink(path.join(claudeSkillsDir, dirName));
+    return inAgents || inClaude;
+  });
+
+  const existingAgentsFolders = new Set(
+    [...listExistingSkillFolders(skillsRootDir)].filter(
+      (name) =>
+        name !== 'reporig' &&
+        SAFE_SKILL_NAME_RE.test(name) &&
+        !pruneSet.has(name),
+    ),
+  );
+
+  const knownCatalogSkills = collectKnownCatalogSkillsForPacks(
+    configuredPacks,
+    spinePrecedence,
+  );
+
+  const wouldAdoptDirs = [];
+  if (!shouldSkipSkills && adoptSkills !== null && configuredPacks.length > 0) {
+    for (const folder of existingAgentsFolders) {
+      if (adoptSkills === 'all') {
+        if (knownCatalogSkills.has(folder)) {
+          wouldAdoptDirs.push(folder);
+        }
+      } else if (adoptSkills.includes(folder)) {
+        wouldAdoptDirs.push(folder);
+      }
+    }
+    wouldAdoptDirs.sort(lexCompare);
+  }
+  const wouldAdoptSet = new Set(wouldAdoptDirs);
+
+  const wouldMigrateClaudeDirs = [];
+  if (normalizedMigrateClaude !== null && hasSeparateClaude) {
+    for (const name of listValidClaudeSkillDirs(claudeSkillsDir)) {
+      if (pruneSet.has(name) || !matchesSkillFilter(name, normalizedMigrateClaude)) {
+        continue;
+      }
+      if (existingAgentsFolders.has(name)) {
+        continue;
+      }
+      const adoptedFromIncoming =
+        !shouldSkipSkills &&
+        (wouldAdoptSet.has(name) ||
+          (knownCatalogSkills.has(name) && matchesSkillFilter(name, adoptSkills)));
+      if (adoptedFromIncoming) {
+        continue;
+      }
+      wouldMigrateClaudeDirs.push(name);
+    }
+    wouldMigrateClaudeDirs.sort(lexCompare);
+  }
+
+  return {
+    adoptSkills,
+    wouldAdoptDirs,
+    wouldMigrateClaudeDirs,
+    wouldPruneDirs,
+  };
+}
+
+export async function syncSkillPacks({
+  cwd,
+  config,
+  previousPacks = [],
+  selfSkillDir,
+  adoptExistingSkills = null,
+  migrateClaudeSkills = null,
+  pruneSkills = [],
+  skipPackClone = false,
+} = {}) {
+  if (typeof cwd !== 'string' || cwd.trim().length === 0) {
+    throw new Error('syncSkillPacks requires a non-empty cwd path.');
+  }
+
+  const normalizedAdopt = normalizeSkillFilterOption(
+    adoptExistingSkills,
+    'adoptExistingSkills',
+  );
+  const normalizedMigrateClaude = normalizeSkillFilterOption(
+    migrateClaudeSkills,
+    'migrateClaudeSkills',
+  );
+  const normalizedPrune = normalizePruneList(pruneSkills);
+  const pruneSet = new Set(normalizedPrune);
+  const shouldSkipPackClone = Boolean(skipPackClone);
+
+  const repoRoot = path.resolve(cwd);
+  const skillsRootDir = path.join(repoRoot, '.agents', 'skills');
+  const claudeSkillsDir = path.join(repoRoot, '.claude', 'skills');
+  const configuredPacks = Array.isArray(config?.skills?.packs)
+    ? config.skills.packs
+    : [];
+  const spinePrecedence = config?.skills?.spinePrecedence ?? null;
+
+  const tempRoot =
+    !shouldSkipPackClone && configuredPacks.length > 0
+      ? fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-sync-'))
+      : null;
 
   try {
     // Stage 1: Clone all configured packs into temp directories first so any network or URL error aborts cleanly before mutating .agents/skills
     const stagedClones = [];
-    for (let i = 0; i < configuredPacks.length; i += 1) {
-      const pack = configuredPacks[i];
-      const cloneDir = path.join(tempRoot, `pack-${i}`);
-      const commitSha = await cloneRepoShallow(
-        pack.url,
-        cloneDir,
-        pack.source || `pack-${i}`,
-      );
-      const keptSkills = discoverAndFilterPackSkills(
-        cloneDir,
-        pack,
-        configuredPacks,
-        spinePrecedence,
-      );
-      stagedClones.push({
-        pack,
-        cloneDir,
-        commitSha,
-        keptSkills,
-      });
+    if (!shouldSkipPackClone) {
+      for (let i = 0; i < configuredPacks.length; i += 1) {
+        const pack = configuredPacks[i];
+        const cloneDir = path.join(tempRoot, `pack-${i}`);
+        const commitSha = await cloneRepoShallow(
+          pack.url,
+          cloneDir,
+          pack.source || `pack-${i}`,
+        );
+        const keptSkills = discoverAndFilterPackSkills(
+          cloneDir,
+          pack,
+          configuredPacks,
+          spinePrecedence,
+        );
+        stagedClones.push({
+          pack,
+          cloneDir,
+          commitSha,
+          keptSkills,
+        });
+      }
     }
 
-    // Stage 2: Clean up previously managed directories from previousPacks and prior pack entries
-    const previouslyManaged = new Set([
-      ...collectManagedDirsFromPacks(previousPacks),
-      ...collectManagedDirsFromPacks(configuredPacks),
-    ]);
+    const incomingSkillNames = new Set(
+      stagedClones.flatMap((staged) =>
+        staged.keptSkills.map((skill) => skill.name),
+      ),
+    );
 
+    // Stage 2: Clean up previously managed directories from previousPacks and prior pack entries when refreshing packs
     const deletedFromDisk = new Set();
-    if (isDirectory(skillsRootDir)) {
-      for (const oldDir of previouslyManaged) {
-        const oldPath = resolveContainedSkillDir(skillsRootDir, oldDir);
-        if (isDirectory(oldPath)) {
-          fs.rmSync(oldPath, { recursive: true, force: true });
-          deletedFromDisk.add(oldDir);
+    if (!shouldSkipPackClone) {
+      const previouslyManaged = new Set([
+        ...collectManagedDirsFromPacks(previousPacks),
+        ...collectManagedDirsFromPacks(configuredPacks),
+      ]);
+
+      if (isDirectory(skillsRootDir)) {
+        for (const oldDir of previouslyManaged) {
+          const oldPath = resolveContainedSkillDir(skillsRootDir, oldDir);
+          if (removeEntrySafe(oldPath)) {
+            deletedFromDisk.add(oldDir);
+          }
         }
       }
     }
 
-    // Stage 3: Self-vendor reporig skill if selfSkillDir is provided
-    const vendoredSelf = await vendorSelfSkillDirectory(selfSkillDir, skillsRootDir);
+    // Stage 2b: Migrate matching skills from separate .claude/skills into .agents/skills
+    const migratedClaudeSet = new Set();
+    if (
+      normalizedMigrateClaude !== null &&
+      isSeparateClaudeSkillsDir(skillsRootDir, claudeSkillsDir)
+    ) {
+      for (const name of listValidClaudeSkillDirs(claudeSkillsDir)) {
+        if (pruneSet.has(name) || !matchesSkillFilter(name, normalizedMigrateClaude)) {
+          continue;
+        }
+        const destSkillDir = resolveContainedSkillDir(skillsRootDir, name);
+        if (pathExistsOrSymlink(destSkillDir)) {
+          continue;
+        }
+        const shouldCopyFromClaude =
+          shouldSkipPackClone ||
+          !incomingSkillNames.has(name) ||
+          !matchesSkillFilter(name, normalizedAdopt);
+        if (!shouldCopyFromClaude) {
+          continue;
+        }
+        const srcSkillDir = resolveContainedSkillDir(claudeSkillsDir, name);
+        fs.mkdirSync(skillsRootDir, { recursive: true });
+        copyDirectoryFiltered(
+          srcSkillDir,
+          destSkillDir,
+          srcSkillDir,
+          SUBDIR_SKILL_COPY_EXCLUDES,
+        );
+        migratedClaudeSet.add(name);
+      }
+    }
 
-    // Stage 4: Pre-claim unmanaged user directories (and reporig) so upstream packs never overwrite handwritten skills
-    const claimedDirs = listExistingSkillFolders(skillsRootDir);
+    // Stage 2c: Prune requested legacy skill directories safely from .agents/skills and separate .claude/skills
+    let removedAnyInClaude = false;
+    for (const dirName of normalizedPrune) {
+      const agentsPrunePath = resolveContainedSkillDir(skillsRootDir, dirName);
+      const removedInAgents = removeEntrySafe(agentsPrunePath);
+      let removedInClaude = false;
+      if (isSeparateClaudeSkillsDir(skillsRootDir, claudeSkillsDir)) {
+        const claudePrunePath = resolveContainedSkillDir(claudeSkillsDir, dirName);
+        removedInClaude = removeEntrySafe(claudePrunePath);
+        if (removedInClaude) {
+          removedAnyInClaude = true;
+        }
+      }
+      if (removedInAgents || removedInClaude) {
+        deletedFromDisk.add(dirName);
+      }
+    }
+
+    // Stage 3: Self-vendor reporig skill when !skipPackClone and selfSkillDir is provided
+    const vendoredSelf = shouldSkipPackClone
+      ? false
+      : await vendorSelfSkillDirectory(selfSkillDir, skillsRootDir);
+
+    // Stage 4: Pre-claim unmanaged user directories (and reporig) unless adopted in place
+    const existingFolders = listExistingSkillFolders(skillsRootDir);
+    const adoptableSet = new Set();
+    if (!shouldSkipPackClone && normalizedAdopt !== null) {
+      for (const folder of existingFolders) {
+        if (
+          folder !== 'reporig' &&
+          incomingSkillNames.has(folder) &&
+          matchesSkillFilter(folder, normalizedAdopt)
+        ) {
+          adoptableSet.add(folder);
+        }
+      }
+    }
+
+    const claimedDirs = new Set();
+    for (const folder of existingFolders) {
+      if (!adoptableSet.has(folder)) {
+        claimedDirs.add(folder);
+      }
+    }
     if (vendoredSelf) {
       claimedDirs.add('reporig');
     }
@@ -922,51 +1335,100 @@ export async function syncSkillPacks({
       fs.mkdirSync(skillsRootDir, { recursive: true });
     }
 
-    // Stage 5: Copy kept skills for each pack with collision safety
+    // Stage 5: Copy kept skills for each pack with collision safety and symlink-safe replacement
     const nowIso = new Date().toISOString();
     const updatedPacks = [];
     const newlyInstalledAll = new Set();
+    const adoptedSet = new Set();
 
-    for (const staged of stagedClones) {
-      const installedDirs = [];
-      for (const skill of staged.keptSkills) {
-        const { dirName, prefixed } = allocateSkillDirName(
-          skill.name,
-          staged.pack.source,
-          claimedDirs,
-        );
-        installDiscoveredSkill({
-          skill,
-          cloneDir: staged.cloneDir,
-          skillsRootDir,
-          targetDirName: dirName,
-          forceFrontmatterRewrite: prefixed,
-        });
-        installedDirs.push(dirName);
-        newlyInstalledAll.add(dirName);
+    if (shouldSkipPackClone) {
+      for (const pack of configuredPacks) {
+        const clonedPack = structuredClone(pack);
+        if (Array.isArray(clonedPack.installedDirs)) {
+          clonedPack.installedDirs = clonedPack.installedDirs.filter(
+            (dirName) => !deletedFromDisk.has(dirName),
+          );
+        }
+        updatedPacks.push(clonedPack);
       }
+    } else {
+      for (const staged of stagedClones) {
+        const installedDirs = [];
+        for (const skill of staged.keptSkills) {
+          const { dirName, prefixed } = allocateSkillDirName(
+            skill.name,
+            staged.pack.source,
+            claimedDirs,
+          );
+          installDiscoveredSkill({
+            skill,
+            cloneDir: staged.cloneDir,
+            skillsRootDir,
+            targetDirName: dirName,
+            forceFrontmatterRewrite: prefixed,
+          });
+          if (!prefixed && adoptableSet.has(dirName)) {
+            adoptedSet.add(dirName);
+          }
+          installedDirs.push(dirName);
+          newlyInstalledAll.add(dirName);
+        }
 
-      installedDirs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+        installedDirs.sort(lexCompare);
 
-      updatedPacks.push({
-        source: staged.pack.source,
-        url: staged.pack.url,
-        kind: staged.pack.kind,
-        installedDirs,
-        commitSha: staged.commitSha,
-        installedAt: nowIso,
-        ...(Array.isArray(staged.pack.includePaths)
-          ? { includePaths: [...staged.pack.includePaths] }
-          : {}),
-        ...(Array.isArray(staged.pack.excludePaths)
-          ? { excludePaths: [...staged.pack.excludePaths] }
-          : {}),
-      });
+        updatedPacks.push({
+          source: staged.pack.source,
+          url: staged.pack.url,
+          kind: staged.pack.kind,
+          installedDirs,
+          commitSha: staged.commitSha,
+          installedAt: nowIso,
+          ...(Array.isArray(staged.pack.includePaths)
+            ? { includePaths: [...staged.pack.includePaths] }
+            : {}),
+          ...(Array.isArray(staged.pack.excludePaths)
+            ? { excludePaths: [...staged.pack.excludePaths] }
+            : {}),
+        });
+      }
+    }
+
+    // Stage 6: Clean up migrated or adopted duplicates in separate .claude/skills once .agents/skills/<name>/SKILL.md exists
+    if (
+      normalizedMigrateClaude !== null &&
+      isSeparateClaudeSkillsDir(skillsRootDir, claudeSkillsDir)
+    ) {
+      for (const entryName of listExistingSkillFolders(claudeSkillsDir)) {
+        if (entryName === 'reporig' || !SAFE_SKILL_NAME_RE.test(entryName)) {
+          continue;
+        }
+        const targeted =
+          matchesSkillFilter(entryName, normalizedMigrateClaude) ||
+          adoptedSet.has(entryName);
+        if (!targeted) {
+          continue;
+        }
+        if (isFile(path.join(skillsRootDir, entryName, 'SKILL.md'))) {
+          const claudeDupPath = resolveContainedSkillDir(
+            claudeSkillsDir,
+            entryName,
+          );
+          if (removeEntrySafe(claudeDupPath)) {
+            removedAnyInClaude = true;
+          }
+        }
+      }
+    }
+
+    if (normalizedMigrateClaude !== null || removedAnyInClaude) {
+      cleanupEmptyClaudeDirs(repoRoot, skillsRootDir, claudeSkillsDir);
     }
 
     const removedDirs = [...deletedFromDisk]
       .filter((dirName) => !newlyInstalledAll.has(dirName))
-      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      .sort(lexCompare);
+    const adoptedDirs = [...adoptedSet].sort(lexCompare);
+    const migratedClaudeDirs = [...migratedClaudeSet].sort(lexCompare);
 
     const managedForBridge = new Set(collectManagedDirsFromPacks(updatedPacks));
     if (isDirectory(path.join(skillsRootDir, 'reporig'))) {
@@ -982,9 +1444,13 @@ export async function syncSkillPacks({
       packs: updatedPacks,
       vendoredSelf,
       removedDirs,
+      adoptedDirs,
+      migratedClaudeDirs,
     };
   } finally {
-    fs.rmSync(tempRoot, { recursive: true, force: true });
+    if (tempRoot) {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
   }
 }
 
@@ -1363,7 +1829,7 @@ async function cloneAndVendorSelfFromRemote(remoteUrl, tempRoot, skillsRootDir) 
     : selfCloneDir;
   const targetReporigDir = resolveContainedSkillDir(skillsRootDir, 'reporig');
   fs.mkdirSync(skillsRootDir, { recursive: true });
-  fs.rmSync(targetReporigDir, { recursive: true, force: true });
+  removeEntrySafe(targetReporigDir);
   copyDirectoryFiltered(
     sourceForSelf,
     targetReporigDir,
@@ -1546,9 +2012,7 @@ export async function updateInstalledPacks(options = {}) {
           continue;
         }
         const oldPath = resolveContainedSkillDir(skillsRootDir, oldDir);
-        if (isDirectory(oldPath)) {
-          fs.rmSync(oldPath, { recursive: true, force: true });
-        } else {
+        if (!removeEntrySafe(oldPath)) {
           missingBeforeRefresh.add(idx);
         }
       }

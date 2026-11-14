@@ -302,6 +302,146 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
   assert.match(content, /\|[\s\S]*Excuse|Rationalization[\s\S]*\|/i);
 });
 
+test('skills/reporig/SKILL.md and README.md cover brownfield inventory, reconciliation options, CLI flags, and non-interactive defaults', () => {
+  const skillMd = fs.readFileSync(SKILL_MD_PATH, 'utf8');
+  const readme = fs.readFileSync(README_MD_PATH, 'utf8');
+
+  const coreRulesSection =
+    skillMd.match(/## Core Rules[\s\S]*?(?=\n## |\s*$)/)?.[0] ?? '';
+  const nonInteractiveSection =
+    skillMd.match(/### Non-Interactive and Autonomous Invocations[\s\S]*?(?=\n## |\s*$)/)?.[0] ?? '';
+  const setupModeSection =
+    skillMd.match(/## Setup Mode[\s\S]*?(?=\n## |\s*$)/)?.[0] ?? '';
+  const stage4Section =
+    setupModeSection.match(/### Stage 4:[\s\S]*?(?=\n### |\s*$)/)?.[0] ?? '';
+
+  // 1. Setup Mode brownfield inventory fields and detected repo-local instruction files
+  for (const token of [
+    'brownfield.hasFootprint',
+    'recognizedPacks',
+    'customSkills',
+    '.cursorrules',
+    '.cursor/rules/',
+    '.github/copilot-instructions.md',
+  ]) {
+    assert.ok(
+      setupModeSection.includes(token),
+      `Expected Setup Mode in SKILL.md to reference ${token}`,
+    );
+  }
+
+  // 2. All 6 brownfield cli.mjs apply flags documented in both SKILL.md and README.md
+  for (const flag of [
+    '--non-managed-header',
+    '--replace-claude-md',
+    '--adopt-skills',
+    '--migrate-claude-skills',
+    '--prune-skills',
+    '--remove-legacy-files',
+  ]) {
+    assert.ok(
+      skillMd.includes(flag),
+      `Expected SKILL.md to document brownfield flag ${flag}`,
+    );
+    assert.ok(
+      readme.includes(flag),
+      `Expected README.md to document brownfield flag ${flag}`,
+    );
+  }
+
+  // 3. Scratch <header-md> outside <repo>/AGENTS.md and reconciliation customization options
+  assert.match(
+    coreRulesSection,
+    /--non-managed-header\s+<header-md>`\s+to\s+`apply\s+--dry-run`\s+and\s+`apply`/,
+    'Expected Core Rules to scope --non-managed-header <header-md> strictly to apply --dry-run and apply',
+  );
+  assert.equal(
+    /--non-managed-header[\s\S]{0,80}to\s+`validate`|`validate\s+[^`]*--non-managed-header/.test(
+      coreRulesSection,
+    ),
+    false,
+    'Core Rules must not instruct passing --non-managed-header to validate',
+  );
+  assert.match(
+    coreRulesSection,
+    /outside\s+`<repo>\/AGENTS\.md`/,
+    'Expected Core Rules to require writing <header-md> to a scratch file outside <repo>/AGENTS.md',
+  );
+  assert.match(
+    coreRulesSection,
+    /never\s+hand-edit\s+`<repo>\/AGENTS\.md`/i,
+    'Expected Core Rules to forbid hand-editing <repo>/AGENTS.md directly prior to cli.mjs apply',
+  );
+  assert.match(
+    stage4Section,
+    /outside\s+`<repo>\/AGENTS\.md`/,
+    'Expected Setup Mode Stage 4 to require scratch <header-md> outside <repo>/AGENTS.md',
+  );
+  assert.match(
+    stage4Section,
+    /never\s+hand-edit\s+`<repo>\/AGENTS\.md`/i,
+    'Expected Setup Mode Stage 4 to forbid hand-editing <repo>/AGENTS.md directly before cli.mjs apply',
+  );
+  assert.match(
+    stage4Section,
+    /deduplicate[\s\S]{0,160}superset/i,
+    'Expected Stage 4 to offer deduplicating overlaps and consolidating the superset into non-managed header',
+  );
+  assert.match(
+    stage4Section,
+    /verbatim/i,
+    'Expected Stage 4 to offer preserving existing prose verbatim',
+  );
+  assert.match(
+    stage4Section,
+    /customize/i,
+    'Expected Stage 4 to offer customizing brownfield instruction and skill reconciliation',
+  );
+  assert.match(
+    stage4Section,
+    /--adopt-skills\s+all/,
+    'Expected Stage 4 to recommend --adopt-skills all for adopting overlapping pack skills in place',
+  );
+  assert.match(
+    stage4Section,
+    /prefix/i,
+    'Expected Stage 4 to explain the prefix alternative when omitting --adopt-skills',
+  );
+  assert.match(
+    stage4Section,
+    /confirm[\s\S]{0,140}--remove-legacy-files|--remove-legacy-files[\s\S]{0,140}confirm/i,
+    'Expected Stage 4 to require explicit confirmation before --remove-legacy-files',
+  );
+
+  // Anti-rationalization / Red Flags against rm -rf on .agents/skills
+  assert.match(
+    skillMd,
+    /rm\s+-rf[\s\S]{0,80}\.agents\/skills/,
+    'Expected SKILL.md anti-rationalization or red flags to forbid rm -rf on .agents/skills',
+  );
+
+  // 4. Non-interactive brownfield fallback behavior and README brownfield overview
+  assert.ok(
+    nonInteractiveSection.includes('brownfield.hasFootprint'),
+    'Expected Non-Interactive section to cover brownfield.hasFootprint',
+  );
+  assert.match(
+    nonInteractiveSection,
+    /verbatim/i,
+    'Expected Non-Interactive section to preserve AGENTS.md verbatim by default',
+  );
+  assert.match(
+    nonInteractiveSection,
+    /--adopt-skills[\s\S]{0,140}recognizedPacks|recognizedPacks[\s\S]{0,140}--adopt-skills/,
+    'Expected Non-Interactive section to pass --adopt-skills for overlapping recognizedPacks',
+  );
+  assert.match(
+    readme,
+    /brownfield/i,
+    'Expected README.md to describe brownfield repository setup and reconciliation',
+  );
+});
+
 test('Repository self-dogfooding artifacts and README.md are valid, fenced, and byte-for-byte consistent', () => {
   for (const requiredPath of [
     AGENTS_MD_PATH,
