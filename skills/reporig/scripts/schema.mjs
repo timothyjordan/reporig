@@ -132,6 +132,15 @@ export function buildConfigFromPreset(presetId, partialOverrides = {}) {
       : 1,
     reporigVersion: overrides.reporigVersion ?? REPORIG_VERSION,
     updatedAt: overrides.updatedAt ?? new Date().toISOString(),
+    evaluatedUpgrades: Array.isArray(overrides.evaluatedUpgrades)
+      ? [
+          ...new Set(
+            overrides.evaluatedUpgrades
+              .map((id) => String(id).trim())
+              .filter(Boolean),
+          ),
+        ].sort()
+      : [],
     project: {
       name: projectOverrides.name ?? 'app',
       description: projectOverrides.description ?? '',
@@ -244,6 +253,28 @@ export function validateConfig(raw) {
   }
   if (raw.updatedAt !== undefined && !isNonEmptyString(raw.updatedAt)) {
     errors.push('updatedAt must be an ISO timestamp string when provided.');
+  }
+
+  let normalizedEvaluatedUpgrades = [];
+  if (raw.evaluatedUpgrades !== undefined) {
+    if (!Array.isArray(raw.evaluatedUpgrades)) {
+      errors.push('evaluatedUpgrades must be an array of non-empty strings.');
+    } else {
+      let allValidStrings = true;
+      for (const entry of raw.evaluatedUpgrades) {
+        if (!isNonEmptyString(entry)) {
+          allValidStrings = false;
+          break;
+        }
+      }
+      if (!allValidStrings) {
+        errors.push('evaluatedUpgrades must be an array of non-empty strings.');
+      } else {
+        normalizedEvaluatedUpgrades = [
+          ...new Set(raw.evaluatedUpgrades.map((item) => item.trim())),
+        ].sort();
+      }
+    }
   }
 
   // Validate project
@@ -662,6 +693,7 @@ export function validateConfig(raw) {
       schemaVersion: 1,
       reporigVersion: raw.reporigVersion ?? REPORIG_VERSION,
       updatedAt: raw.updatedAt ?? new Date().toISOString(),
+      evaluatedUpgrades: normalizedEvaluatedUpgrades,
       project: normalizedProject,
       harnesses: normalizedHarnesses,
       customHarnesses: normalizedCustomHarnesses,

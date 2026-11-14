@@ -10,6 +10,7 @@ import {
   SDLC_PRESETS,
   PR_GATES,
   SPINE_STAGES,
+  REPORIG_VERSION,
 } from '../skills/reporig/scripts/catalog.mjs';
 import { parseConfigFile, validateConfig } from '../skills/reporig/scripts/schema.mjs';
 import {
@@ -23,6 +24,11 @@ import {
   MANAGED_REFERENCE_FILES,
   renderReferenceFiles,
 } from '../skills/reporig/scripts/render-references.mjs';
+import {
+  UPGRADE_ADVISORIES,
+  evaluateRepoUpgrades,
+} from '../skills/reporig/scripts/upgrades.mjs';
+import { inspectRepo } from '../skills/reporig/scripts/inspect.mjs';
 
 const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -116,6 +122,9 @@ test('skills/reporig/SKILL.md enforces <skill-dir>/scripts/cli.mjs invocation an
     'preset',
     'validate',
     'apply',
+    'check-upgrades',
+    'draft-upgrades',
+    'ack-upgrades',
     'check-updates',
     'update-skills',
     'profiles',
@@ -217,13 +226,52 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
     /non-interactive|autonomous|headless/i,
     'Expected guidance for non-interactive or autonomous invocations',
   );
+  assert.match(
+    content,
+    /check-upgrades/i,
+    'Expected non-interactive guidance to mention check-upgrades',
+  );
 
-  // Update Mode Step 3 must pass --skip-skills when skills.packs and skills.spinePrecedence are unchanged
+  // Update Mode section checks
   const updateModeMatch = content.match(
     /## Update Mode[\s\S]*?(?=\n## |\s*$)/,
   );
   assert.ok(updateModeMatch, 'Expected ## Update Mode section in SKILL.md');
   const updateModeSection = updateModeMatch[0];
+
+  // Update Mode must run check-updates before check-upgrades and refresh timothyjordan/reporig first when outdated
+  const checkUpdatesIdx = updateModeSection.indexOf('check-updates');
+  const checkUpgradesIdx = updateModeSection.indexOf('check-upgrades');
+  assert.ok(
+    checkUpdatesIdx !== -1 && checkUpgradesIdx !== -1 && checkUpdatesIdx < checkUpgradesIdx,
+    'Expected Update Mode to run check-updates before check-upgrades',
+  );
+  assert.match(
+    updateModeSection,
+    /timothyjordan\/reporig[\s\S]{0,160}first|first[\s\S]{0,160}timothyjordan\/reporig/i,
+    'Expected Update Mode Step 1 to refresh timothyjordan/reporig first when outdated',
+  );
+
+  // Update Mode Step 2 must present vetoItems as a line-item veto list and questionnaireItems in questionnaire format
+  assert.match(
+    updateModeSection,
+    /line-item veto/i,
+    'Expected Update Mode Step 2 to instruct presenting vetoItems as a line-item veto list',
+  );
+  assert.match(
+    updateModeSection,
+    /questionnaire/i,
+    'Expected Update Mode Step 2 to instruct presenting questionnaireItems in questionnaire format',
+  );
+
+  // Update Mode Step 3 must use draft-upgrades with --out <draft-json> outside <repo>/.agents/reporig.json
+  assert.match(
+    updateModeSection,
+    /draft-upgrades[\s\S]{0,120}--out/,
+    'Expected Update Mode Step 3 to use draft-upgrades with --out',
+  );
+
+  // Update Mode Step 3 must pass --skip-skills when skills.packs and skills.spinePrecedence are unchanged
   assert.match(
     updateModeSection,
     /apply[\s\S]{0,120}--skip-skills/,
@@ -235,12 +283,24 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
     'Expected Update Mode Step 3 to key --skip-skills on unchanged skills.packs and skills.spinePrecedence',
   );
 
+  // Update Mode Step 3 must run ack-upgrades when all requiresApply recommendations are vetoed with zero manual edits
+  assert.match(
+    updateModeSection,
+    /ack-upgrades[\s\S]{0,160}veto|veto[\s\S]{0,160}ack-upgrades/i,
+    'Expected Update Mode Step 3 to run ack-upgrades when all recommendations are vetoed',
+  );
+
   // Core Rules, Setup Mode Stage 4, and Update Mode Step 3 must all require writing <draft-json> outside <repo>/.agents/reporig.json and forbid editing .agents/reporig.json directly before apply
   const coreRulesMatch = content.match(
     /## Core Rules[\s\S]*?(?=\n## |\s*$)/,
   );
   assert.ok(coreRulesMatch, 'Expected ## Core Rules section in SKILL.md');
   const coreRulesSection = coreRulesMatch[0];
+  assert.match(
+    coreRulesSection,
+    /check-upgrades/,
+    'Expected ## Core Rules to mention check-upgrades',
+  );
   assert.match(
     coreRulesSection,
     /outside\s+`<repo>\/\.agents\/reporig\.json`/,
@@ -443,7 +503,7 @@ test('skills/reporig/SKILL.md and README.md cover brownfield inventory, reconcil
   );
 });
 
-test('Repository self-dogfooding artifacts and README.md are valid, fenced, and byte-for-byte consistent', () => {
+test('Repository self-dogfooding artifacts and README.md are valid, fenced, and byte-for-byte consistent', async () => {
   for (const requiredPath of [
     AGENTS_MD_PATH,
     CLAUDE_MD_PATH,
@@ -468,6 +528,30 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   );
 
   const cfg = parsed.config;
+  assert.equal(cfg.reporigVersion, REPORIG_VERSION);
+  assert.ok(Array.isArray(cfg.evaluatedUpgrades));
+  assert.ok(cfg.evaluatedUpgrades.length > 0);
+  for (const advisory of UPGRADE_ADVISORIES) {
+    assert.ok(
+      cfg.evaluatedUpgrades.includes(advisory.id),
+      `Expected dogfooded .agents/reporig.json to record evaluated advisory ${advisory.id}`,
+    );
+  }
+
+  const dogfoodRaw = JSON.parse(fs.readFileSync(REPORIG_JSON_PATH, 'utf8'));
+  const inspection = await inspectRepo(REPO_ROOT);
+  const dogfoodEval = evaluateRepoUpgrades({
+    cwd: REPO_ROOT,
+    rawConfigObject: dogfoodRaw,
+    config: cfg,
+    inspection,
+  });
+  assert.equal(
+    dogfoodEval.hasRecommendations,
+    false,
+    `Expected dogfooded repo to have zero pending recommendations, got: ${JSON.stringify(dogfoodEval.vetoItems)}`,
+  );
+
   assert.equal(cfg.project.name, 'reporig');
   assert.equal(cfg.project.packageManager, 'npm');
   assert.equal(cfg.project.commands.install, 'npm install');
@@ -568,6 +652,9 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
     'preset',
     'validate',
     'apply',
+    'check-upgrades',
+    'draft-upgrades',
+    'ack-upgrades',
     'check-updates',
     'update-skills',
     'profiles',
@@ -575,6 +662,14 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
     assert.ok(
       readme.includes(subcommand),
       `Expected README.md to document ${subcommand}`,
+    );
+  }
+  const readmeUpdateMode =
+    readme.match(/### Update Mode[\s\S]*?(?=\n## |\s*$)/)?.[0] ?? '';
+  for (const upgradeCmd of ['check-upgrades', 'draft-upgrades', 'ack-upgrades']) {
+    assert.ok(
+      readmeUpdateMode.includes(upgradeCmd),
+      `Expected README.md Update Mode to document ${upgradeCmd}`,
     );
   }
   assert.match(
@@ -612,6 +707,11 @@ test('skills/reporig/SKILL.md and README.md stay neutral, omit testbotpro and em
     /no em dashes/i.test(readme),
     false,
     'Expected README.md not to include "no em dashes" setup callouts',
+  );
+  assert.equal(
+    readme.includes('writingStyle.noEmDashes'),
+    false,
+    'Expected README.md not to call out writingStyle.noEmDashes',
   );
 
   // Core Rules must enforce neutral preset presentation from catalog.mjs
@@ -681,6 +781,8 @@ test('skills/reporig/SKILL.md and README.md stay neutral, omit testbotpro and em
     true,
     `Expected SKILL.md reference JSON to validate: ${validatedExample.errors.join('; ')}`,
   );
+  assert.equal(parsedExample.reporigVersion, REPORIG_VERSION);
+  assert.deepEqual(parsedExample.evaluatedUpgrades, []);
   assert.deepEqual(validatedExample.value.harnesses, []);
   assert.equal(validatedExample.value.sdlc.prGate, 'pr-with-test-plan');
   assert.equal(validatedExample.value.sdlc.writingStyle.noEmDashes, false);
@@ -708,6 +810,22 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
     REPORIG_JSON_PATH,
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli-shim.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
+    path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'upgrades.mjs'),
+    path.join(REPO_ROOT, 'tests', 'upgrades.test.mjs'),
+    path.join(
+      REPO_ROOT,
+      'docs',
+      'superpowers',
+      'specs',
+      '2026-11-13-reporig-update-improvements-design.md',
+    ),
+    path.join(
+      REPO_ROOT,
+      'docs',
+      'superpowers',
+      'plans',
+      '2026-11-13-reporig-update-improvements.md',
+    ),
     SELF_TEST_PATH,
   ];
 

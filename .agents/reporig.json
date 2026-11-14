@@ -1,7 +1,12 @@
 {
   "schemaVersion": 1,
-  "reporigVersion": "0.1.0",
-  "updatedAt": "2026-11-13T23:25:37.296Z",
+  "reporigVersion": "0.1.1",
+  "updatedAt": "2026-11-14T05:05:11.236Z",
+  "evaluatedUpgrades": [
+    "2026-11-13-decouple-testbotpro",
+    "2026-11-13-neutral-no-em-dashes",
+    "2026-11-13-universal-harnesses"
+  ],
   "project": {
     "name": "reporig",
     "description": "Portable zero-trust workflow engine and unified /reporig skill that rigs repositories with deterministic AGENTS.md rules and curated skills across AI coding harnesses.",

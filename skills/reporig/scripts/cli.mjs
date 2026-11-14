@@ -8,6 +8,7 @@ import {
   CURATED_SKILLS,
   CURATED_SPINES,
   REPORIG_REPO_URL,
+  REPORIG_VERSION,
 } from './catalog.mjs';
 import { findCaseInsensitiveRootFile, inspectRepo } from './inspect.mjs';
 import { applyAgentsMd, applyClaudeMd } from './render-agents-md.mjs';
@@ -38,6 +39,14 @@ import {
   syncSkillPacks,
   updateInstalledPacks,
 } from './skills-manager.mjs';
+import {
+  checkEslintIgnoreHygiene,
+  collectBaselineEvaluatedIds,
+  computeGitignoreUpdate,
+  draftUpgradedConfig,
+  evaluateRepoUpgrades,
+  inferRepoHarnesses,
+} from './upgrades.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const SELF_SKILL_DIR = path.resolve(SCRIPT_DIR, '..');
@@ -47,6 +56,9 @@ const SUBCOMMANDS = [
   'preset',
   'validate',
   'apply',
+  'check-upgrades',
+  'draft-upgrades',
+  'ack-upgrades',
   'check-updates',
   'update-skills',
   'profiles',
@@ -66,7 +78,6 @@ const FLAT_ESLINT_CONFIG_FILES = [
 const SAFE_SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const LEGACY_FILE_ALLOWLIST_RE =
   /^(?:\.cursorrules|\.github\/copilot-instructions\.md|skills-lock\.json|\.cursor\/rules\/[A-Za-z0-9_.-]+)$/;
-
 class CliError extends Error {
   constructor(message, errors = null) {
     super(message);
@@ -138,91 +149,6 @@ function normalizeOptionalSelfUrl(rawSelfUrl) {
   return trimmed;
 }
 
-function computeGitignoreUpdate(existingContent) {
-  if (existingContent === null || existingContent === undefined) {
-    return {
-      shouldUpdate: true,
-      content: '.env*\n!.env.example\n',
-    };
-  }
-
-  const nonCommentLines = existingContent
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.startsWith('#'));
-
-  let lastEnvGlobIndex = -1;
-  let lastEnvExampleIndex = -1;
-
-  for (let i = 0; i < nonCommentLines.length; i += 1) {
-    const entry = nonCommentLines[i];
-    if (entry === '.env*' || entry === '**/.env*') {
-      lastEnvGlobIndex = i;
-    } else if (entry === '!.env.example' || entry === '!**/.env.example') {
-      lastEnvExampleIndex = i;
-    }
-  }
-
-  if (lastEnvGlobIndex !== -1 && lastEnvExampleIndex > lastEnvGlobIndex) {
-    return {
-      shouldUpdate: false,
-      content: existingContent,
-    };
-  }
-
-  const linesToAppend =
-    lastEnvGlobIndex === -1
-      ? ['.env*', '!.env.example']
-      : ['!.env.example'];
-
-  let nextContent;
-  if (existingContent.length === 0) {
-    nextContent = `${linesToAppend.join('\n')}\n`;
-  } else if (existingContent.endsWith('\n')) {
-    nextContent = `${existingContent}${linesToAppend.join('\n')}\n`;
-  } else {
-    nextContent = `${existingContent}\n${linesToAppend.join('\n')}\n`;
-  }
-
-  return {
-    shouldUpdate: true,
-    content: nextContent,
-  };
-}
-
-function checkEslintIgnoreHygiene(cwd) {
-  const hasClaudeCopyMirror = isFile(
-    path.join(cwd, '.claude', 'skills', '.reporig-mirror'),
-  );
-
-  for (const candidate of FLAT_ESLINT_CONFIG_FILES) {
-    const fullPath = path.join(cwd, candidate);
-    if (!isFile(fullPath)) {
-      continue;
-    }
-    const content = fs.readFileSync(fullPath, 'utf8');
-    if (!/\.agents\b/.test(content)) {
-      return `Found ${candidate} without ".agents/**" in ignores; ask the user for confirmation to add ".agents/**" to ESLint ignores so vendored skills do not trip project lint rules.`;
-    }
-    if (hasClaudeCopyMirror && !/\.claude\b/.test(content)) {
-      return `Found ${candidate} without ".claude/**" in ignores while .claude/skills is a copied directory mirror; ask the user for confirmation to add ".claude/**" to ESLint ignores so mirrored skill scripts do not trip project lint rules.`;
-    }
-    return null;
-  }
-
-  const legacyIgnorePath = path.join(cwd, '.eslintignore');
-  if (isFile(legacyIgnorePath)) {
-    const content = fs.readFileSync(legacyIgnorePath, 'utf8');
-    if (!/\.agents\b/.test(content)) {
-      return 'Found .eslintignore without ".agents/"; ask the user for confirmation to add ".agents/**" to .eslintignore so vendored skills do not trip project lint rules.';
-    }
-    if (hasClaudeCopyMirror && !/\.claude\b/.test(content)) {
-      return 'Found .eslintignore without ".claude/"; ask the user for confirmation to add ".claude/**" to .eslintignore so mirrored skill scripts do not trip project lint rules.';
-    }
-  }
-
-  return null;
-}
 
 function parseSubcommandFlags(restArgs, optionsSpec) {
   try {
@@ -238,7 +164,7 @@ function parseSubcommandFlags(restArgs, optionsSpec) {
   }
 }
 
-function loadRequiredConfig(configPath) {
+function loadRequiredConfigWithRaw(configPath) {
   const parsed = parseConfigFile(configPath);
   if (!parsed.exists) {
     const msg = `Config file not found: ${configPath}`;
@@ -247,7 +173,21 @@ function loadRequiredConfig(configPath) {
   if (!parsed.valid) {
     throw new CliError(`Invalid reporig config in ${configPath}`, parsed.errors);
   }
-  return parsed.config;
+  let rawConfigObject = null;
+  try {
+    const rawText = fs.readFileSync(configPath, 'utf8');
+    rawConfigObject = JSON.parse(rawText);
+  } catch {
+    rawConfigObject = parsed.config;
+  }
+  return {
+    config: parsed.config,
+    rawConfigObject,
+  };
+}
+
+function loadRequiredConfig(configPath) {
+  return loadRequiredConfigWithRaw(configPath).config;
 }
 
 async function handleInspect(restArgs) {
@@ -355,6 +295,7 @@ async function handlePreset(restArgs) {
       packs,
       spinePrecedence: null,
     },
+    evaluatedUpgrades: collectBaselineEvaluatedIds(cwd, inspection),
   });
 
   const validation = validateConfig(draft);
@@ -1234,6 +1175,7 @@ async function handleApply(restArgs) {
     const updatedAt = new Date().toISOString();
     const finalValidation = validateConfig({
       ...config,
+      reporigVersion: REPORIG_VERSION,
       updatedAt,
       skills: {
         ...config.skills,
@@ -1267,7 +1209,6 @@ async function handleApply(restArgs) {
     restorePreApplySnapshot(cwd, preApplySnapshot, mutationFlags);
     throw err;
   }
-
   writeJson(
     {
       ok: true,
@@ -1298,6 +1239,220 @@ async function handleApply(restArgs) {
       gitignoreUpdated: gitignoreCheck.shouldUpdate,
       eslintWarning,
       warnings,
+    },
+    0,
+  );
+}
+
+async function handleCheckUpgrades(restArgs) {
+  const values = parseSubcommandFlags(restArgs, {
+    cwd: { type: 'string' },
+  });
+
+  const cwd = resolveExistingCwd(values.cwd);
+  const reporigJsonPath = path.join(cwd, '.agents', 'reporig.json');
+  const { config, rawConfigObject } = loadRequiredConfigWithRaw(reporigJsonPath);
+  const inspection = await inspectRepo(cwd);
+
+  const report = evaluateRepoUpgrades({
+    cwd,
+    rawConfigObject,
+    config,
+    inspection,
+  });
+
+  writeJson(
+    {
+      ok: true,
+      previousReporigVersion: report.previousReporigVersion,
+      currentReporigVersion: report.currentReporigVersion,
+      versionChanged: report.versionChanged,
+      hasRecommendations: report.hasRecommendations,
+      vetoItems: report.vetoItems,
+      questionnaireItems: report.questionnaireItems,
+      pendingEvaluatedIds: report.pendingEvaluatedIds,
+    },
+    0,
+  );
+}
+
+async function handleDraftUpgrades(restArgs) {
+  const values = parseSubcommandFlags(restArgs, {
+    cwd: { type: 'string' },
+    accept: { type: 'string' },
+    veto: { type: 'string' },
+    answer: { type: 'string', multiple: true },
+    out: { type: 'string' },
+  });
+
+  const cwd = resolveExistingCwd(values.cwd);
+  const reporigJsonPath = path.join(cwd, '.agents', 'reporig.json');
+  const { config, rawConfigObject } = loadRequiredConfigWithRaw(reporigJsonPath);
+  const inspection = await inspectRepo(cwd);
+
+  if (
+    values.accept !== undefined &&
+    (typeof values.accept !== 'string' || values.accept.trim().length === 0)
+  ) {
+    throw new CliError('Flag --accept must be a non-empty string.');
+  }
+
+  if (
+    values.veto !== undefined &&
+    (typeof values.veto !== 'string' || values.veto.trim().length === 0)
+  ) {
+    throw new CliError('Flag --veto must be a non-empty string.');
+  }
+
+  if (
+    values.veto !== undefined &&
+    values.accept !== undefined &&
+    values.accept.trim() !== 'all'
+  ) {
+    throw new CliError(
+      'Combining non-empty veto with any accept value other than "all" is not supported.',
+    );
+  }
+
+  const answers = {};
+  if (values.answer !== undefined) {
+    const rawAnswers = Array.isArray(values.answer)
+      ? values.answer
+      : [values.answer];
+    for (const rawEntry of rawAnswers) {
+      if (typeof rawEntry !== 'string' || !rawEntry.includes('=')) {
+        throw new CliError(
+          `Invalid --answer format: "${rawEntry}". Expected "itemId=optionId".`,
+        );
+      }
+      const equalsIndex = rawEntry.indexOf('=');
+      const itemId = rawEntry.slice(0, equalsIndex).trim();
+      const optionId = rawEntry.slice(equalsIndex + 1).trim();
+      if (!itemId || !optionId) {
+        throw new CliError(
+          `Invalid --answer format: "${rawEntry}". Both itemId and optionId must be non-empty.`,
+        );
+      }
+      if (Object.prototype.hasOwnProperty.call(answers, itemId)) {
+        throw new CliError(
+          `Duplicate answer provided for questionnaire item "${itemId}".`,
+        );
+      }
+      answers[itemId] = optionId;
+    }
+  }
+
+  if (values.out !== undefined) {
+    if (typeof values.out !== 'string' || values.out.trim().length === 0) {
+      throw new CliError('Flag --out must be a non-empty file path.');
+    }
+    const resolvedOut = path.resolve(values.out);
+    const targetReporigJson = path.resolve(reporigJsonPath);
+    if (resolvedOut === targetReporigJson) {
+      throw new CliError(
+        `Flag --out cannot write directly to ${targetReporigJson}. Draft upgrades must be reviewed in a scratch file before applying.`,
+      );
+    }
+  }
+
+  let result;
+  try {
+    result = draftUpgradedConfig({
+      cwd,
+      rawConfigObject,
+      config,
+      inspection,
+      accept: values.accept !== undefined ? values.accept.trim() : 'all',
+      veto: values.veto !== undefined ? values.veto.trim() : [],
+      answers,
+    });
+  } catch (err) {
+    throw new CliError(err.message, err.errors);
+  }
+
+  if (values.out !== undefined) {
+    const draftPath = path.resolve(values.out);
+    fs.mkdirSync(path.dirname(draftPath), { recursive: true });
+    fs.writeFileSync(
+      draftPath,
+      `${JSON.stringify(result.config, null, 2)}\n`,
+      'utf8',
+    );
+    writeJson(
+      {
+        ok: true,
+        draftPath,
+        acceptedVetoIds: result.acceptedVetoIds,
+        vetoedIds: result.vetoedIds,
+        answeredQuestions: result.answeredQuestions,
+        requiresApply: result.requiresApply,
+        requiresSkillSync: result.requiresSkillSync,
+        externalActions: result.externalActions,
+      },
+      0,
+    );
+  } else {
+    writeJson(result.config, 0);
+  }
+}
+
+async function handleAckUpgrades(restArgs) {
+  const values = parseSubcommandFlags(restArgs, {
+    cwd: { type: 'string' },
+  });
+
+  const cwd = resolveExistingCwd(values.cwd);
+  const reporigJsonPath = path.join(cwd, '.agents', 'reporig.json');
+  const { config, rawConfigObject } = loadRequiredConfigWithRaw(reporigJsonPath);
+  const inspection = await inspectRepo(cwd);
+
+  const evaluation = evaluateRepoUpgrades({
+    cwd,
+    rawConfigObject,
+    config,
+    inspection,
+  });
+
+  const existingEvaluated = new Set(config.evaluatedUpgrades ?? []);
+  const addedEvaluatedIds = evaluation.pendingEvaluatedIds
+    .filter((id) => !existingEvaluated.has(id))
+    .sort();
+
+  const combinedEvaluated = [
+    ...(config.evaluatedUpgrades ?? []),
+    ...evaluation.pendingEvaluatedIds,
+  ];
+  const nextEvaluatedUpgrades = [...new Set(combinedEvaluated)].sort();
+
+  const updatedAt = new Date().toISOString();
+  const nextValidation = validateConfig({
+    ...config,
+    reporigVersion: REPORIG_VERSION,
+    updatedAt,
+    evaluatedUpgrades: nextEvaluatedUpgrades,
+  });
+
+  if (!nextValidation.valid) {
+    throw new CliError(
+      'Acked reporig config failed schema validation.',
+      nextValidation.errors,
+    );
+  }
+
+  const persisted = nextValidation.value;
+  fs.writeFileSync(
+    reporigJsonPath,
+    `${JSON.stringify(persisted, null, 2)}\n`,
+    'utf8',
+  );
+
+  writeJson(
+    {
+      ok: true,
+      reporigJsonPath,
+      reporigVersion: persisted.reporigVersion,
+      addedEvaluatedIds,
+      evaluatedUpgrades: persisted.evaluatedUpgrades,
     },
     0,
   );
@@ -1473,14 +1628,18 @@ async function handleProfiles(restArgs) {
     const cwd = resolveExistingCwd(values.cwd);
     const profilesPath = resolveOptionalProfilesFlag(values['profiles-file']);
     const inspection = await inspectRepo(cwd);
-    writeJson(
-      draftNamedProfile({
-        name: values.name,
+    const draftResult = draftNamedProfile({
+      name: values.name,
+      inspection,
+      profilesPath,
+    });
+    if (draftResult?.config) {
+      draftResult.config.evaluatedUpgrades = collectBaselineEvaluatedIds(
+        cwd,
         inspection,
-        profilesPath,
-      }),
-      0,
-    );
+      );
+    }
+    writeJson(draftResult, 0);
     return;
   }
 
@@ -1581,6 +1740,15 @@ async function main(argv) {
     case 'apply':
       await handleApply(restArgs);
       break;
+    case 'check-upgrades':
+      await handleCheckUpgrades(restArgs);
+      break;
+    case 'draft-upgrades':
+      await handleDraftUpgrades(restArgs);
+      break;
+    case 'ack-upgrades':
+      await handleAckUpgrades(restArgs);
+      break;
     case 'check-updates':
       await handleCheckUpdates(restArgs);
       break;
@@ -1600,6 +1768,10 @@ async function main(argv) {
 main(process.argv.slice(2)).catch((err) => {
   const message = err?.message || 'Unexpected CLI failure.';
   const errors =
-    err instanceof CliError || err instanceof ProfileError ? err.errors : null;
+    err instanceof CliError || err instanceof ProfileError
+      ? err.errors
+      : Array.isArray(err?.errors)
+        ? err.errors
+        : null;
   writeError(message, errors);
 });

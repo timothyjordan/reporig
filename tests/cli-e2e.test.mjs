@@ -6,6 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { REPORIG_VERSION } from '../skills/reporig/scripts/catalog.mjs';
+import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
+
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI_PATH = path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'cli.mjs');
 const REPO_SELF_SKILL_MD = path.join(REPO_ROOT, 'skills', 'reporig', 'SKILL.md');
@@ -2058,6 +2061,443 @@ test('brownfield rollback on pack clone failure restores exact lowercase agents.
     false,
   );
   assert.equal(fs.existsSync(path.join(targetRepo, '.agents')), false);
+});
+
+test('preset baseline populates evaluatedUpgrades, respecting setup-time declines, and surfaces later signals', (t) => {
+  const targetRepo = createTempDir(t, 'reporig-e2e-baseline-');
+  const scratchDir = createTempDir(t, 'reporig-e2e-scratch-');
+
+  writeFiles(targetRepo, {
+    'package.json': JSON.stringify(
+      {
+        name: 'baseline-app',
+        version: '0.1.0',
+        scripts: {
+          build: 'tsc',
+        },
+        dependencies: {
+          react: '^19.0.0',
+          'react-dom': '^19.0.0',
+        },
+      },
+      null,
+      2,
+    ),
+    '.gitignore': 'node_modules/\n',
+  });
+
+  const presetRes = runCli([
+    'preset',
+    '--id',
+    'spec-driven',
+    '--cwd',
+    targetRepo,
+  ]);
+  assert.equal(presetRes.status, 0, `preset failed: ${presetRes.stderr}`);
+  assert.ok(presetRes.json, 'Expected JSON output from preset');
+  const draft = presetRes.json;
+
+  assert.ok(
+    Array.isArray(draft.evaluatedUpgrades),
+    'Expected evaluatedUpgrades array in preset output',
+  );
+  assert.ok(
+    draft.evaluatedUpgrades.includes('2026-11-13-decouple-testbotpro'),
+    'Expected decouple-testbotpro in baseline evaluatedUpgrades',
+  );
+  assert.ok(
+    draft.evaluatedUpgrades.includes('2026-11-13-neutral-no-em-dashes'),
+    'Expected neutral-no-em-dashes in baseline evaluatedUpgrades',
+  );
+  assert.ok(
+    draft.evaluatedUpgrades.includes('2026-11-13-universal-harnesses'),
+    'Expected universal-harnesses in baseline evaluatedUpgrades',
+  );
+  assert.ok(
+    draft.evaluatedUpgrades.includes('signal:curated-skill:pbakaus/impeccable'),
+    'Expected curated-skill signal in baseline evaluatedUpgrades',
+  );
+
+  // User declines pbakaus/impeccable during setup
+  draft.skills.packs = draft.skills.packs.filter(
+    (p) => p.source !== 'pbakaus/impeccable',
+  );
+
+  const customDraftPath = path.join(scratchDir, 'custom-draft.json');
+  fs.writeFileSync(customDraftPath, JSON.stringify(draft, null, 2), 'utf8');
+
+  const applyRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    customDraftPath,
+    '--skip-skills',
+  ]);
+  assert.equal(applyRes.status, 0, `apply failed: ${applyRes.stderr}`);
+
+  const persistedJson = JSON.parse(
+    fs.readFileSync(path.join(targetRepo, '.agents', 'reporig.json'), 'utf8'),
+  );
+  assert.equal(persistedJson.reporigVersion, REPORIG_VERSION);
+  assert.deepEqual(persistedJson.evaluatedUpgrades, draft.evaluatedUpgrades);
+
+  // Immediate check-upgrades reports hasRecommendations: false (setup-time decline respected)
+  const checkRes1 = runCli(['check-upgrades', '--cwd', targetRepo]);
+  assert.equal(checkRes1.status, 0, `check-upgrades failed: ${checkRes1.stderr}`);
+  assert.equal(checkRes1.json?.ok, true);
+  assert.equal(checkRes1.json?.hasRecommendations, false);
+  assert.equal(checkRes1.json?.vetoItems.length, 0);
+
+  // Later: user adds @playwright/test and a lint script
+  const pkgPath = path.join(targetRepo, 'package.json');
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  pkg.scripts.lint = 'eslint .';
+  pkg.devDependencies = {
+    '@playwright/test': '^1.50.0',
+  };
+  fs.writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf8');
+
+  // check-upgrades now surfaces new signals
+  const checkRes2 = runCli(['check-upgrades', '--cwd', targetRepo]);
+  assert.equal(checkRes2.status, 0, `check-upgrades failed: ${checkRes2.stderr}`);
+  assert.equal(checkRes2.json?.ok, true);
+  assert.equal(checkRes2.json?.hasRecommendations, true);
+  const vetoIds = checkRes2.json?.vetoItems.map((item) => item.id);
+  assert.ok(
+    vetoIds.includes('signal:playwright-e2e'),
+    'Expected signal:playwright-e2e in vetoItems',
+  );
+  assert.ok(
+    vetoIds.includes('signal:command:lint:npm run lint'),
+    'Expected signal:command:lint:npm run lint in vetoItems',
+  );
+});
+
+test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades detects advisories, draft-upgrades drafts changes, apply prunes deprecated skills', (t) => {
+  const targetRepo = createTempDir(t, 'reporig-e2e-upgrade-');
+  const scratchDir = createTempDir(t, 'reporig-e2e-upgrade-scratch-');
+
+  const selfRepo = createGitFixtureRepo(t, 'reporig-self-upgrade', {
+    'skills/reporig/SKILL.md': '---\nname: reporig\n---\n# Reporig Skill v2\n',
+    'skills/reporig/scripts/marker.txt': 'v2\n',
+  });
+
+  const testbotRepo = createGitFixtureRepo(t, 'testbotpro-fixture', {
+    'skills/testbotpro/SKILL.md': '---\nname: testbotpro\n---\n# Testbotpro\n',
+  });
+
+  const base010 = buildConfigFromPreset('adversarial-zero-trust', {
+    project: {
+      name: 'legacy-app',
+      packageManager: 'npm',
+      commands: {
+        install: 'npm install',
+        dev: null,
+        build: null,
+        lint: null,
+        typecheck: null,
+        testUnit: null,
+        testE2e: null,
+      },
+    },
+    harnesses: ['claude-code', 'antigravity'],
+    sdlc: {
+      writingStyle: {
+        noEmDashes: true,
+      },
+    },
+    skills: {
+      packs: [
+        {
+          source: 'timothyjordan/testbotpro',
+          url: testbotRepo.url,
+          kind: 'custom',
+          installedDirs: ['testbotpro'],
+          commitSha: testbotRepo.headSha,
+          installedAt: '2026-01-01T00:00:00.000Z',
+        },
+        {
+          source: 'timothyjordan/reporig',
+          url: selfRepo.url,
+          kind: 'custom',
+          installedDirs: ['reporig'],
+          commitSha: selfRepo.headSha,
+          installedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const config010 = {
+    ...base010,
+    reporigVersion: '0.1.0',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    evaluatedUpgrades: [],
+  };
+
+  writeFiles(targetRepo, {
+    'package.json': JSON.stringify({ name: 'legacy-app', version: '0.1.0' }, null, 2),
+    '.gitignore': 'node_modules/\n',
+    'CLAUDE.md': '# Claude\n',
+    '.agents/reporig.json': JSON.stringify(config010, null, 2),
+    '.agents/skills/testbotpro/SKILL.md': '---\nname: testbotpro\n---\n# Testbotpro\n',
+    '.agents/skills/reporig/SKILL.md': '---\nname: reporig\n---\n# Reporig Skill v1\n',
+    '.agents/skills/reporig/scripts/marker.txt': 'v1\n',
+    '.agents/references/testbotpro-workflow.md': '# Testbotpro Workflow\n',
+    'AGENTS.md': '<!-- reporig:start -->\n# Managed Rules\n<!-- reporig:end -->\n',
+  });
+
+  // 1. update-skills refreshes reporig while preserving reporigVersion 0.1.0 and evaluatedUpgrades
+  const updateRes = runCli([
+    'update-skills',
+    '--cwd',
+    targetRepo,
+    '--packs',
+    'timothyjordan/reporig',
+    '--self-url',
+    selfRepo.url,
+  ]);
+  assert.equal(updateRes.status, 0, `update-skills failed: ${updateRes.stderr}`);
+  const postUpdateJson = JSON.parse(
+    fs.readFileSync(path.join(targetRepo, '.agents', 'reporig.json'), 'utf8'),
+  );
+  assert.equal(
+    postUpdateJson.reporigVersion,
+    '0.1.0',
+    'update-skills must preserve reporigVersion 0.1.0',
+  );
+  assert.deepEqual(
+    postUpdateJson.evaluatedUpgrades,
+    [],
+    'update-skills must leave evaluatedUpgrades empty',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, '.agents', 'skills', 'reporig', 'scripts', 'marker.txt'), 'utf8'),
+    'v2\n',
+    'Expected reporig skill updated to v2',
+  );
+
+  // 2. check-upgrades reports 0.1.0 to current items
+  const checkRes = runCli(['check-upgrades', '--cwd', targetRepo]);
+  assert.equal(checkRes.status, 0, `check-upgrades failed: ${checkRes.stderr}`);
+  assert.equal(checkRes.json?.ok, true);
+  assert.equal(checkRes.json?.previousReporigVersion, '0.1.0');
+  assert.equal(checkRes.json?.currentReporigVersion, REPORIG_VERSION);
+  assert.equal(checkRes.json?.versionChanged, true);
+  assert.equal(checkRes.json?.hasRecommendations, true);
+
+  const vetoItemIds = checkRes.json?.vetoItems.map((i) => i.id);
+  assert.ok(vetoItemIds.includes('2026-11-13-decouple-testbotpro'));
+  assert.ok(vetoItemIds.includes('2026-11-13-neutral-no-em-dashes'));
+  assert.ok(vetoItemIds.includes('drift:managed-files'));
+
+  const questionItemIds = checkRes.json?.questionnaireItems.map((i) => i.id);
+  assert.ok(questionItemIds.includes('2026-11-13-universal-harnesses'));
+
+  // 3. draft-upgrades with veto and answer flags writes scratch draft
+  const draftOutFile = path.join(scratchDir, 'draft-upgrade.json');
+  const draftRes = runCli([
+    'draft-upgrades',
+    '--cwd',
+    targetRepo,
+    '--veto',
+    '2026-11-13-neutral-no-em-dashes',
+    '--answer',
+    '2026-11-13-universal-harnesses=universal-layout',
+    '--out',
+    draftOutFile,
+  ]);
+  assert.equal(draftRes.status, 0, `draft-upgrades failed: ${draftRes.stderr}`);
+  assert.equal(draftRes.json?.ok, true);
+  assert.equal(draftRes.json?.draftPath, draftOutFile);
+  assert.deepEqual(draftRes.json?.vetoedIds, ['2026-11-13-neutral-no-em-dashes']);
+  assert.ok(
+    draftRes.json?.acceptedVetoIds.includes('2026-11-13-decouple-testbotpro'),
+  );
+  assert.ok(
+    draftRes.json?.acceptedVetoIds.includes('drift:managed-files'),
+  );
+  assert.equal(draftRes.json?.requiresApply, true);
+  assert.equal(draftRes.json?.requiresSkillSync, true);
+
+  const draftedConfig = JSON.parse(fs.readFileSync(draftOutFile, 'utf8'));
+  assert.equal(
+    draftedConfig.sdlc.writingStyle.noEmDashes,
+    true,
+    'veto neutral-no-em-dashes must preserve noEmDashes: true',
+  );
+  assert.equal(
+    draftedConfig.skills.packs.some((p) => p.source === 'timothyjordan/testbotpro'),
+    false,
+    'accepted decouple-testbotpro must remove testbotpro pack',
+  );
+  assert.deepEqual(
+    draftedConfig.harnesses,
+    [],
+    'answering universal-layout must set harnesses to []',
+  );
+  assert.ok(
+    draftedConfig.evaluatedUpgrades.includes('2026-11-13-decouple-testbotpro'),
+  );
+  assert.ok(
+    draftedConfig.evaluatedUpgrades.includes('2026-11-13-neutral-no-em-dashes'),
+  );
+  assert.ok(
+    draftedConfig.evaluatedUpgrades.includes('2026-11-13-universal-harnesses'),
+  );
+
+  // 4. apply stamps REPORIG_VERSION and prunes testbotpro files
+  const applyRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftOutFile,
+  ]);
+  assert.equal(applyRes.status, 0, `apply failed: ${applyRes.stderr}`);
+
+  const finalConfig = JSON.parse(
+    fs.readFileSync(path.join(targetRepo, '.agents', 'reporig.json'), 'utf8'),
+  );
+  assert.equal(finalConfig.reporigVersion, REPORIG_VERSION);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'testbotpro')),
+    false,
+    'Expected .agents/skills/testbotpro pruned',
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'references', 'testbotpro-workflow.md')),
+    false,
+    'Expected .agents/references/testbotpro-workflow.md pruned',
+  );
+
+  const followUpCheck = runCli(['check-upgrades', '--cwd', targetRepo]);
+  assert.equal(followUpCheck.status, 0);
+  assert.equal(followUpCheck.json?.ok, true);
+  assert.equal(followUpCheck.json?.hasRecommendations, false);
+  assert.deepEqual(followUpCheck.json?.vetoItems, []);
+  assert.deepEqual(followUpCheck.json?.questionnaireItems, []);
+});
+
+test('ack-upgrades leaves repo files untouched byte-for-byte while persisting evaluatedUpgrades and version stamp', (t) => {
+  const targetRepo = createTempDir(t, 'reporig-e2e-ack-');
+
+  const baseAck = buildConfigFromPreset('adversarial-zero-trust', {
+    project: {
+      name: 'ack-app',
+      packageManager: 'npm',
+      commands: {
+        install: 'npm install',
+        dev: null,
+        build: null,
+        lint: null,
+        typecheck: null,
+        testUnit: null,
+        testE2e: null,
+      },
+    },
+    harnesses: ['claude-code'],
+  });
+  const config010 = {
+    ...baseAck,
+    reporigVersion: '0.1.0',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    evaluatedUpgrades: [],
+  };
+
+  const initialAgentsMd = '# Title\n\n<!-- reporig:start -->\n# Managed Rules\n<!-- reporig:end -->\n';
+  writeFiles(targetRepo, {
+    'package.json': JSON.stringify({ name: 'ack-app', version: '0.1.0' }, null, 2),
+    '.gitignore': 'node_modules/\n',
+    'AGENTS.md': initialAgentsMd,
+    '.agents/reporig.json': JSON.stringify(config010, null, 2),
+  });
+
+  const ackRes = runCli(['ack-upgrades', '--cwd', targetRepo]);
+  assert.equal(ackRes.status, 0, `ack-upgrades failed: ${ackRes.stderr}`);
+  assert.equal(ackRes.json?.ok, true);
+  assert.equal(ackRes.json?.reporigVersion, REPORIG_VERSION);
+  assert.ok(Array.isArray(ackRes.json?.addedEvaluatedIds));
+  assert.ok(ackRes.json?.addedEvaluatedIds.length > 0);
+
+  const afterAgentsMd = fs.readFileSync(path.join(targetRepo, 'AGENTS.md'), 'utf8');
+  assert.equal(
+    afterAgentsMd,
+    initialAgentsMd,
+    'ack-upgrades must leave AGENTS.md untouched byte-for-byte',
+  );
+
+  const afterConfig = JSON.parse(
+    fs.readFileSync(path.join(targetRepo, '.agents', 'reporig.json'), 'utf8'),
+  );
+  assert.equal(afterConfig.reporigVersion, REPORIG_VERSION);
+  assert.deepEqual(afterConfig.evaluatedUpgrades, ackRes.json?.evaluatedUpgrades);
+
+  const followUpCheck = runCli(['check-upgrades', '--cwd', targetRepo]);
+  assert.equal(followUpCheck.status, 0);
+  assert.equal(followUpCheck.json?.ok, true);
+  assert.deepEqual(followUpCheck.json?.pendingEvaluatedIds, []);
+});
+
+test('CLI error handling for draft-upgrades scratch path and check-upgrades malformed fence', (t) => {
+  const targetRepo = createTempDir(t, 'reporig-e2e-guards-');
+
+  const baseGuards = buildConfigFromPreset('adversarial-zero-trust', {
+    project: {
+      name: 'guards-app',
+      packageManager: 'npm',
+      commands: {
+        install: 'npm install',
+        dev: null,
+        build: null,
+        lint: null,
+        typecheck: null,
+        testUnit: null,
+        testE2e: null,
+      },
+    },
+    harnesses: ['claude-code'],
+  });
+  const validConfig = {
+    ...baseGuards,
+    reporigVersion: REPORIG_VERSION,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    evaluatedUpgrades: [],
+  };
+
+  const initialReporigJson = `${JSON.stringify(validConfig, null, 2)}\n`;
+  writeFiles(targetRepo, {
+    'package.json': JSON.stringify({ name: 'guards-app' }, null, 2),
+    '.gitignore': 'node_modules/\n',
+    'AGENTS.md': '<!-- reporig:start -->\n# Rules\n<!-- reporig:end -->\n',
+    '.agents/reporig.json': initialReporigJson,
+  });
+
+  // 1. draft-upgrades --out pointing to .agents/reporig.json is rejected
+  const badOutPath = path.join(targetRepo, '.agents', '..', '.agents', 'reporig.json');
+  const draftErrRes = runCli([
+    'draft-upgrades',
+    '--cwd',
+    targetRepo,
+    '--out',
+    badOutPath,
+  ]);
+  assert.equal(draftErrRes.status, 1);
+  assert.equal(draftErrRes.json?.ok, false);
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, '.agents', 'reporig.json'), 'utf8'),
+    initialReporigJson,
+    'Expected .agents/reporig.json untouched when --out equals reporig.json',
+  );
+
+  // 2. check-upgrades exits 1 with ok: false when AGENTS.md has unclosed fence
+  writeFiles(targetRepo, {
+    'AGENTS.md': '# Header\n<!-- reporig:start -->\nUnclosed managed content\n',
+  });
+  const unclosedFenceRes = runCli(['check-upgrades', '--cwd', targetRepo]);
+  assert.equal(unclosedFenceRes.status, 1);
+  assert.equal(unclosedFenceRes.json?.ok, false);
 });
 
 test('cli.mjs and cli-e2e.test.mjs contain zero em dashes and zero spaced hyphens', () => {

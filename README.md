@@ -71,9 +71,10 @@ In brownfield repositories, `/reporig` presents what changes are needed based on
 
 ### Update Mode (when `.agents/reporig.json` is present)
 
-1. Summarizes active workflow settings, providers, and installed skill packs.
-2. Asks whether to modify any workflow rules, gates, providers, or selected packs. If yes, writes a temporary scratch draft config outside `.agents/reporig.json` and runs `apply --skip-skills` when `skills.packs` and `skills.spinePrecedence` are unchanged (or full `apply` when packs change) to re-render only the fenced block in `AGENTS.md`, sync `CLAUDE.md`, `.claude/skills`, and `.agents/references/`, and prune deselected skill folders.
-3. Runs `check-updates` (`git ls-remote`) across every installed skill pack plus the vendored `.agents/skills/reporig/` skill, reports available upstream commits and harness notes, and runs `update-skills` on confirmation.
+1. Checks upstream skill updates and refreshes self-vendored `timothyjordan/reporig` first when outdated so the latest engine rules run.
+2. Runs `check-upgrades` to detect version changes, new options, and advisories, presenting recommendation changes as a line-item veto list and new choices in questionnaire format.
+3. Asks whether to modify any workflow rules, gates, providers, or selected packs. Builds draft configurations via `draft-upgrades` to a scratch file outside `.agents/reporig.json`, previews with `apply --dry-run`, and runs `apply --skip-skills` on workflow-only edits (or full `apply` when packs change) to update `AGENTS.md`, `CLAUDE.md`, `.claude/skills`, and `.agents/references/`. If all recommendations are vetoed with zero manual edits, runs `ack-upgrades` to persist evaluated IDs without modifying files.
+4. Updates remaining outdated skill packs via `update-skills`.
 
 ## Deterministic Engine CLI Reference
 
@@ -85,6 +86,9 @@ Always invoke `cli.mjs` through `node` (never as a bare script path):
 | `preset` | `node skills/reporig/scripts/cli.mjs preset --id adversarial-zero-trust --cwd <repo>` | Emit a valid starter `reporig.json` populated from detected repo signals and smart skill defaults. |
 | `validate` | `node skills/reporig/scripts/cli.mjs validate --config <path>` | Validate schema rules, multi-spine stage ownership, and secret-token exclusion (`exit 0` or `1`). |
 | `apply` | `node skills/reporig/scripts/cli.mjs apply --cwd <repo> [--config <path>] [--dry-run] [--skip-skills] [--non-managed-header <path>] [--replace-claude-md] [--adopt-skills <all\|csv>] [--migrate-claude-skills <all\|csv>] [--prune-skills <csv>] [--remove-legacy-files <csv>]` | Vendor/adopt/migrate/prune published skills + `reporig`, maintain `.claude/skills`, splice or reconcile fenced `AGENTS.md`, and sync `CLAUDE.md`, `.agents/references/*`, `.gitignore`, legacy file cleanup, and `.agents/reporig.json`. |
+| `check-upgrades` | `node skills/reporig/scripts/cli.mjs check-upgrades --cwd <repo>` | Evaluate pending upgrade advisories, line-item vetoes, and questionnaire items against current version. |
+| `draft-upgrades` | `node skills/reporig/scripts/cli.mjs draft-upgrades --cwd <repo> --out <draft> [--veto <ids>] [--answer <k=v>]` | Apply accepted upgrades and questionnaire answers to a scratch draft JSON outside `.agents/reporig.json`. |
+| `ack-upgrades` | `node skills/reporig/scripts/cli.mjs ack-upgrades --cwd <repo>` | Acknowledge evaluated upgrade IDs in `.agents/reporig.json` without modifying `AGENTS.md` or references. |
 | `check-updates` | `node skills/reporig/scripts/cli.mjs check-updates --cwd <repo> [--self-url <url\|none>]` | Compare recorded `commitSha` values against upstream `HEAD` commits and report harness notes. |
 | `update-skills` | `node skills/reporig/scripts/cli.mjs update-skills --cwd <repo> [--packs <a,b>] [--self-url <url\|none>]` | Re-clone outdated packs, prune upstream-removed skill folders, and update `commitSha` in `.agents/reporig.json`. |
 | `profiles` | `node skills/reporig/scripts/cli.mjs profiles <list\|draft\|match\|save\|delete> [...]` | List, draft from, match against, save, or delete named preference profiles in `~/.config/reporig/profiles.json`. |

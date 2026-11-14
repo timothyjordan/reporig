@@ -650,3 +650,67 @@ test('parseConfigFile distinguishes missing file from corrupted JSON or unsuppor
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('validateConfig and buildConfigFromPreset handle evaluatedUpgrades normalization and validation', () => {
+  const base = buildConfigFromPreset('spec-driven');
+  assert.deepEqual(base.evaluatedUpgrades, []);
+
+  const resOmitted = validateConfig(base);
+  assert.equal(resOmitted.valid, true);
+  assert.deepEqual(resOmitted.value.evaluatedUpgrades, []);
+
+  const validWithDuplicates = {
+    ...base,
+    evaluatedUpgrades: [' signal:b ', 'advisory:a', 'signal:b'],
+  };
+  const resValid = validateConfig(validWithDuplicates);
+  assert.equal(resValid.valid, true);
+  assert.deepEqual(resValid.value.evaluatedUpgrades, ['advisory:a', 'signal:b']);
+
+  const withOverrides = buildConfigFromPreset('spec-driven', {
+    evaluatedUpgrades: [' signal:b ', 'advisory:a', 'signal:b'],
+  });
+  assert.deepEqual(withOverrides.evaluatedUpgrades, ['advisory:a', 'signal:b']);
+
+  const badNonArray = { ...base, evaluatedUpgrades: 'bad' };
+  const resBadNonArray = validateConfig(badNonArray);
+  assert.equal(resBadNonArray.valid, false);
+  assert.ok(
+    resBadNonArray.errors.includes(
+      'evaluatedUpgrades must be an array of non-empty strings.',
+    ),
+  );
+
+  const badBlankEntry = { ...base, evaluatedUpgrades: [''] };
+  const resBadBlankEntry = validateConfig(badBlankEntry);
+  assert.equal(resBadBlankEntry.valid, false);
+  assert.ok(
+    resBadBlankEntry.errors.includes(
+      'evaluatedUpgrades must be an array of non-empty strings.',
+    ),
+  );
+
+  const badWhitespaceEntry = { ...base, evaluatedUpgrades: ['   '] };
+  const resBadWhitespace = validateConfig(badWhitespaceEntry);
+  assert.equal(resBadWhitespace.valid, false);
+  assert.ok(
+    resBadWhitespace.errors.includes(
+      'evaluatedUpgrades must be an array of non-empty strings.',
+    ),
+  );
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-evaluated-'));
+  try {
+    const filePath = path.join(tmp, 'reporig.json');
+    fs.writeFileSync(filePath, JSON.stringify(validWithDuplicates, null, 2));
+    const parsed = parseConfigFile(filePath);
+    assert.deepEqual(Object.keys(parsed).sort(), ['config', 'errors', 'exists', 'valid']);
+    assert.equal(parsed.exists, true);
+    assert.equal(parsed.valid, true);
+    assert.deepEqual(parsed.errors, []);
+    assert.deepEqual(parsed.config.evaluatedUpgrades, ['advisory:a', 'signal:b']);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
