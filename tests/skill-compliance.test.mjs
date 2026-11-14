@@ -338,8 +338,15 @@ test('skills/reporig/SKILL.md and README.md cover brownfield inventory, reconcil
   // 3. Scratch <header-md> outside <repo>/AGENTS.md and reconciliation customization options
   assert.match(
     coreRulesSection,
-    /--non-managed-header\s+<header-md>/,
-    'Expected Core Rules to reference --non-managed-header <header-md>',
+    /--non-managed-header\s+<header-md>`\s+to\s+`apply\s+--dry-run`\s+and\s+`apply`/,
+    'Expected Core Rules to scope --non-managed-header <header-md> strictly to apply --dry-run and apply',
+  );
+  assert.equal(
+    /--non-managed-header[\s\S]{0,80}to\s+`validate`|`validate\s+[^`]*--non-managed-header/.test(
+      coreRulesSection,
+    ),
+    false,
+    'Core Rules must not instruct passing --non-managed-header to validate',
   );
   assert.match(
     coreRulesSection,
