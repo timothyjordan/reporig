@@ -382,19 +382,12 @@ function formatSpineStageSummary(stage, owner) {
 }
 
 function buildToolingSection(cfg, flags) {
-  const { harnesses, customHarnesses, providers, skills } = cfg;
+  const { customHarnesses, providers, skills } = cfg;
   const lines = ['## Tooling & references', ''];
 
-  const harnessNames = [
-    ...harnesses,
-    ...customHarnesses.map((entry) => entry.name),
-  ];
   lines.push(
-    `- **Harnesses:** ${harnessNames.map((h) => `\`${h}\``).join(', ')}.`,
     `- **SDLC providers:** Source: ${describeSourceProvider(providers.source)}. Issues: ${describeIssueTracker(providers.issues)}. CI: ${describeCiProvider(providers.ci)}.`,
-  );
-  lines.push(
-    '- **Vendored skills:** Load repository skills from `.agents/skills/` (run `/reporig` to reconfigure workflows or update vendored packs).',
+    '- **Vendored skills:** Load repository skills from `.agents/skills/` (linked at `.claude/skills/`; run `/reporig` to reconfigure workflows or update vendored packs).',
   );
 
   const spinePacks = skills.packs.filter((p) => p.kind === 'spine');
@@ -440,10 +433,10 @@ function buildToolingSection(cfg, flags) {
     lines.push(`- **Craft and domain packs:** Apply ${craftNotes.join('; ')}.`);
   }
 
-  if (flags.hasLinearAntigravity) {
+  if (flags.hasLinearCliFallback) {
     lines.push(
-      '- **Linear in Antigravity:** Prefer the connected Linear MCP server when available in the current session.',
-      '  1. When no Linear MCP server is connected (such as in a remote Antigravity workspace), immediately read and follow `.agents/references/linear-antigravity-shim.md`.',
+      '- **Linear CLI fallback:** Prefer the connected Linear MCP server when available in the current session.',
+      '  1. When no Linear MCP server is connected (such as in a remote agent workspace), immediately read and follow `.agents/references/linear-cli-shim.md`.',
       '  2. Bootstrap `<APP_DATA_DIR>/bin/linear` from `.agents/references/linear-cli.mjs` and ask the user in chat if no `LINEAR_API_KEY` or `linear-token` exists; never hardcode keys.',
     );
   }
@@ -498,9 +491,9 @@ function computeReferenceFlagsFromNormalized(cfg) {
     hasPlaywright:
       cfg.sdlc.e2eTool === 'playwright' ||
       /playwright/i.test(cfg.project.commands.testE2e ?? ''),
-    hasLinearAntigravity:
+    hasLinearCliFallback:
       cfg.providers.issues.id === 'linear' &&
-      cfg.harnesses.includes('antigravity'),
+      cfg.providers.issues.includeCliFallback === true,
   };
 }
 
@@ -665,13 +658,25 @@ export function hasValidReporigFence(text) {
   );
 }
 
-export function applyAgentsMd({ existingContent = null, config }) {
+export function applyAgentsMd({
+  existingContent = null,
+  nonManagedHeader = null,
+  config,
+}) {
   if (
     existingContent !== null &&
     existingContent !== undefined &&
     typeof existingContent !== 'string'
   ) {
     throw new Error('existingContent must be a string or null.');
+  }
+
+  if (
+    nonManagedHeader !== null &&
+    nonManagedHeader !== undefined &&
+    typeof nonManagedHeader !== 'string'
+  ) {
+    throw new Error('nonManagedHeader must be a string or null.');
   }
 
   const validation = validateConfig(config);
@@ -684,8 +689,21 @@ export function applyAgentsMd({ existingContent = null, config }) {
 
   let content;
   let appendedToUnfencedFile = false;
+  let reconciledNonManagedHeader = false;
 
-  if (existingContent === null || existingContent === undefined) {
+  if (typeof nonManagedHeader === 'string') {
+    const { startMatches, endMatches } = scanFenceMarkers(nonManagedHeader);
+    if (startMatches.length > 0 || endMatches.length > 0) {
+      throw new Error('Non-managed header must not contain reporig fence markers.');
+    }
+    const trimmedHeader = nonManagedHeader.replace(/\r\n/g, '\n').trim();
+    content =
+      trimmedHeader.length > 0
+        ? `${trimmedHeader}\n\n${managed.markdown}\n`
+        : `${managed.markdown}\n`;
+    reconciledNonManagedHeader = true;
+    appendedToUnfencedFile = false;
+  } else if (existingContent === null || existingContent === undefined) {
     const humanHeader = buildScaffoldedHumanHeader(validation.value);
     content = `${humanHeader}\n\n${managed.markdown}\n`;
   } else {
@@ -757,11 +775,31 @@ export function applyAgentsMd({ existingContent = null, config }) {
     managedLineCount: managed.lineCount,
     totalLineCount,
     appendedToUnfencedFile,
+    reconciledNonManagedHeader,
     warnings,
   };
 }
 
-export function applyClaudeMd({ existingContent = null, includeClaudeBridge }) {
+export function applyClaudeMd({
+  existingContent = null,
+  includeClaudeBridge = true,
+  replaceExisting = false,
+} = {}) {
+  if (
+    existingContent !== null &&
+    existingContent !== undefined &&
+    typeof existingContent !== 'string'
+  ) {
+    throw new Error('existingContent must be a string or null.');
+  }
+
+  if (replaceExisting === true) {
+    return {
+      shouldWrite: existingContent !== '@AGENTS.md\n',
+      content: '@AGENTS.md\n',
+    };
+  }
+
   if (!includeClaudeBridge) {
     return {
       shouldWrite: false,
@@ -774,10 +812,6 @@ export function applyClaudeMd({ existingContent = null, includeClaudeBridge }) {
       shouldWrite: true,
       content: '@AGENTS.md\n',
     };
-  }
-
-  if (typeof existingContent !== 'string') {
-    throw new Error('existingContent must be a string or null.');
   }
 
   if (/(?:^|\s)@(?:\.\/)?AGENTS\.md(?:\s|$)/m.test(existingContent)) {

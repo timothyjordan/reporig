@@ -62,12 +62,11 @@
 
 ## Tooling & references
 
-- **Harnesses:** `claude-code`, `antigravity`, `codex`, `cursor`.
 - **SDLC providers:** Source: GitHub (`gh` CLI or GitHub MCP). Issues: Linear (project: `reporig`). CI: GitHub Actions.
-- **Vendored skills:** Load repository skills from `.agents/skills/` (run `/reporig` to reconfigure workflows or update vendored packs).
+- **Vendored skills:** Load repository skills from `.agents/skills/` (linked at `.claude/skills/`; run `/reporig` to reconfigure workflows or update vendored packs).
 - **Workflow spine:** Follow `obra/superpowers` skills in `.agents/skills/` across discovery, planning, implementation, and review.
-- **Linear in Antigravity:** Prefer the connected Linear MCP server when available in the current session.
-  1. When no Linear MCP server is connected (such as in a remote Antigravity workspace), immediately read and follow `.agents/references/linear-antigravity-shim.md`.
+- **Linear CLI fallback:** Prefer the connected Linear MCP server when available in the current session.
+  1. When no Linear MCP server is connected (such as in a remote agent workspace), immediately read and follow `.agents/references/linear-cli-shim.md`.
   2. Bootstrap `<APP_DATA_DIR>/bin/linear` from `.agents/references/linear-cli.mjs` and ask the user in chat if no `LINEAR_API_KEY` or `linear-token` exists; never hardcode keys.
 
 ## Writing style

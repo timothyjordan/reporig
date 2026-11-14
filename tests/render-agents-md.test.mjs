@@ -38,7 +38,7 @@ function buildMaximalConfig() {
         testE2e: 'pnpm test:e2e',
       },
     },
-    harnesses: ['claude-code', 'antigravity', 'codex', 'cursor', 'github-copilot'],
+    harnesses: [],
     customHarnesses: [
       {
         id: 'custom',
@@ -76,6 +76,7 @@ function buildMaximalConfig() {
       issues: {
         id: 'linear',
         projectHint: 'Platform Core',
+        includeCliFallback: true,
         customName: null,
         notes: null,
       },
@@ -195,6 +196,7 @@ test('scaffolds fresh AGENTS.md when existingContent is null and stays idempoten
   const first = applyAgentsMd({ existingContent: null, config });
 
   assert.equal(first.appendedToUnfencedFile, false);
+  assert.equal(first.reconciledNonManagedHeader, false);
   assert.deepEqual(first.warnings, []);
   assert.match(first.content, /^# AGENTS\.md/m);
   assert.match(first.content, /^## This project$/m);
@@ -237,8 +239,17 @@ test('renders worst-case maximal config within <= 110 managed lines with require
   assert.match(managed.markdown, /Never use em dashes/);
 
   // Required reference pointers and custom verification pack rendering
+  assert.equal(
+    managed.markdown.includes('- **Harnesses:**'),
+    false,
+    'Expected universal AGENTS.md to omit Harnesses bullet',
+  );
   assert.ok(
-    managed.markdown.includes('.agents/references/linear-antigravity-shim.md'),
+    managed.markdown.includes('(linked at `.claude/skills/`'),
+    'Expected Vendored skills bullet to note .claude/skills/ link',
+  );
+  assert.ok(
+    managed.markdown.includes('.agents/references/linear-cli-shim.md'),
   );
   assert.ok(
     managed.markdown.includes('.agents/references/linear-cli.mjs'),
@@ -310,12 +321,123 @@ test('appends fenced block to existing unfenced AGENTS.md while preserving 100% 
   const result = applyAgentsMd({ existingContent, config });
 
   assert.equal(result.appendedToUnfencedFile, true);
+  assert.equal(result.reconciledNonManagedHeader, false);
   assert.equal(
     result.content.slice(0, existingContent.length),
     existingContent,
   );
   assert.ok(result.content.includes(`\n\n${FENCE_START}\n`));
   assert.ok(result.content.endsWith(`${FENCE_END}\n`));
+});
+
+test('reconciles nonManagedHeader cleanly across unfenced and fenced inputs, normalizes whitespace, and stays idempotent', () => {
+  const config = buildConfigFromPreset('spec-driven');
+  const managed = renderManagedBlock(config);
+  const rawHeader =
+    '\r\n\r\n# AGENTS.md\r\n\r\n' +
+    'Maintainer notes outside `<!-- reporig:start -->` and `<!-- reporig:end -->` stay custom.\r\n' +
+    'Run `pnpm verify` before release.\r\n\r\n';
+  const expectedTrimmed =
+    '# AGENTS.md\n\n' +
+    'Maintainer notes outside `<!-- reporig:start -->` and `<!-- reporig:end -->` stay custom.\n' +
+    'Run `pnpm verify` before release.';
+
+  const fromUnfenced = applyAgentsMd({
+    existingContent: '# Old Unfenced Prose\n\nDuplicate rules.\n',
+    nonManagedHeader: rawHeader,
+    config,
+  });
+
+  assert.equal(fromUnfenced.reconciledNonManagedHeader, true);
+  assert.equal(fromUnfenced.appendedToUnfencedFile, false);
+  assert.equal(
+    fromUnfenced.content,
+    `${expectedTrimmed}\n\n${managed.markdown}\n`,
+  );
+
+  const fromFenced = applyAgentsMd({
+    existingContent:
+      '# Stale Header\n\n<!-- reporig:start -->\nOld block\n<!-- reporig:end -->\n\nTrailing footer\n',
+    nonManagedHeader: rawHeader,
+    config,
+  });
+
+  assert.equal(fromFenced.reconciledNonManagedHeader, true);
+  assert.equal(fromFenced.appendedToUnfencedFile, false);
+  assert.equal(fromFenced.content, fromUnfenced.content);
+
+  const secondPass = applyAgentsMd({
+    existingContent: fromUnfenced.content,
+    config,
+  });
+  assert.equal(secondPass.content, fromUnfenced.content);
+  assert.equal(secondPass.reconciledNonManagedHeader, false);
+  assert.equal(secondPass.appendedToUnfencedFile, false);
+
+  const emptyHeaderResult = applyAgentsMd({
+    existingContent: '# Legacy Rules\n',
+    nonManagedHeader: '  \n ',
+    config,
+  });
+  assert.equal(emptyHeaderResult.reconciledNonManagedHeader, true);
+  assert.equal(emptyHeaderResult.appendedToUnfencedFile, false);
+  assert.equal(emptyHeaderResult.content, `${managed.markdown}\n`);
+});
+
+test('validates nonManagedHeader type, rejects fence markers, and preserves budget warnings', () => {
+  const config = buildConfigFromPreset('spec-driven');
+
+  assert.throws(
+    () => applyAgentsMd({ existingContent: null, nonManagedHeader: 123, config }),
+    /nonManagedHeader must be a string or null/,
+  );
+
+  assert.throws(
+    () =>
+      applyAgentsMd({
+        existingContent: null,
+        nonManagedHeader: '# Header\n<!-- reporig:start -->\n',
+        config,
+      }),
+    /Non-managed header must not contain reporig fence markers/,
+  );
+
+  assert.throws(
+    () =>
+      applyAgentsMd({
+        existingContent: null,
+        nonManagedHeader: '# Header\n  <!-- reporig:end -->  \n',
+        config,
+      }),
+    /Non-managed header must not contain reporig fence markers/,
+  );
+
+  const oversizedHeader = Array.from(
+    { length: 130 },
+    (_, idx) => `Reconciled project note line ${idx + 1}`,
+  ).join('\n');
+  const budgetResult = applyAgentsMd({
+    existingContent: '# Old\n',
+    nonManagedHeader: `# Reconciled AGENTS.md\n\n${oversizedHeader}\n`,
+    config,
+  });
+  assert.equal(budgetResult.reconciledNonManagedHeader, true);
+  assert.ok(budgetResult.totalLineCount > 160);
+  assert.ok(
+    budgetResult.warnings.some((w) => /160 lines/.test(w)),
+    `Expected > 160 lines warning for nonManagedHeader, got: ${JSON.stringify(budgetResult.warnings)}`,
+  );
+
+  const byteOversizedResult = applyAgentsMd({
+    existingContent: null,
+    nonManagedHeader: `# Huge Reconciled Header\n\n${'x'.repeat(21_000)}\n`,
+    config,
+  });
+  assert.equal(byteOversizedResult.reconciledNonManagedHeader, true);
+  assert.ok(
+    byteOversizedResult.warnings.some((w) => /20000 bytes/.test(w)),
+    `Expected > 20000 bytes warning for nonManagedHeader, got: ${JSON.stringify(byteOversizedResult.warnings)}`,
+  );
 });
 
 test('rejects malformed fences with descriptive Malformed reporig fence error', () => {
@@ -453,6 +575,10 @@ test('applyClaudeMd handles disabled bridge, missing file, existing without @AGE
   );
 
   assert.deepEqual(
+    applyClaudeMd({ existingContent: null }),
+    { shouldWrite: true, content: '@AGENTS.md\n' },
+  );
+  assert.deepEqual(
     applyClaudeMd({ existingContent: null, includeClaudeBridge: true }),
     { shouldWrite: true, content: '@AGENTS.md\n' },
   );
@@ -494,6 +620,87 @@ test('applyClaudeMd handles disabled bridge, missing file, existing without @AGE
   );
 });
 
+test('applyClaudeMd with replaceExisting replaces legacy prose regardless of includeClaudeBridge and skips write when already @AGENTS.md', () => {
+  assert.deepEqual(
+    applyClaudeMd({
+      existingContent: '# Legacy Claude Rules\n\nAlways run pytest.\n',
+      includeClaudeBridge: true,
+      replaceExisting: true,
+    }),
+    {
+      shouldWrite: true,
+      content: '@AGENTS.md\n',
+    },
+  );
+
+  assert.deepEqual(
+    applyClaudeMd({
+      existingContent: '# Legacy Claude Rules\n\nAlways run pytest.\n',
+      includeClaudeBridge: false,
+      replaceExisting: true,
+    }),
+    {
+      shouldWrite: true,
+      content: '@AGENTS.md\n',
+    },
+  );
+
+  assert.deepEqual(
+    applyClaudeMd({
+      existingContent: '@AGENTS.md\n\n# Extra Stale Claude Notes\n',
+      includeClaudeBridge: true,
+      replaceExisting: true,
+    }),
+    {
+      shouldWrite: true,
+      content: '@AGENTS.md\n',
+    },
+  );
+
+  assert.deepEqual(
+    applyClaudeMd({
+      existingContent: '@AGENTS.md\n',
+      includeClaudeBridge: true,
+      replaceExisting: true,
+    }),
+    {
+      shouldWrite: false,
+      content: '@AGENTS.md\n',
+    },
+  );
+
+  assert.deepEqual(
+    applyClaudeMd({
+      existingContent: '@AGENTS.md\n',
+      includeClaudeBridge: false,
+      replaceExisting: true,
+    }),
+    {
+      shouldWrite: false,
+      content: '@AGENTS.md\n',
+    },
+  );
+
+  assert.throws(
+    () =>
+      applyClaudeMd({
+        existingContent: 123,
+        includeClaudeBridge: false,
+        replaceExisting: true,
+      }),
+    /existingContent must be a string or null/,
+  );
+
+  assert.throws(
+    () =>
+      applyClaudeMd({
+        existingContent: 123,
+        includeClaudeBridge: false,
+      }),
+    /existingContent must be a string or null/,
+  );
+});
+
 test('omits inactive reference pointers so dead reference links are never rendered', () => {
   const linearWithoutAntigravity = buildConfigFromPreset('spec-driven', {
     harnesses: ['claude-code'],
@@ -519,6 +726,10 @@ test('omits inactive reference pointers so dead reference links are never render
   });
 
   const managed = renderManagedBlock(linearWithoutAntigravity);
+  assert.equal(
+    managed.markdown.includes('.agents/references/linear-cli-shim.md'),
+    false,
+  );
   assert.equal(
     managed.markdown.includes('.agents/references/linear-antigravity-shim.md'),
     false,
@@ -583,7 +794,7 @@ test('computeReferenceFlags and renderManagedBlock detect Playwright via command
     hasImpeccable: true,
     hasA14y: true,
     hasPlaywright: true,
-    hasLinearAntigravity: true,
+    hasLinearCliFallback: true,
   });
 
   const cmdDetectedPlaywright = buildConfigFromPreset('spec-driven', {
@@ -602,7 +813,7 @@ test('computeReferenceFlags and renderManagedBlock detect Playwright via command
 
   const flags = computeReferenceFlags(cmdDetectedPlaywright);
   assert.equal(flags.hasPlaywright, true);
-  assert.equal(flags.hasLinearAntigravity, false);
+  assert.equal(flags.hasLinearCliFallback, false);
 
   const managed = renderManagedBlock(cmdDetectedPlaywright);
   assert.match(

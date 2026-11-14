@@ -127,6 +127,7 @@ test('skills/reporig/SKILL.md enforces <skill-dir>/scripts/cli.mjs invocation an
     'ack-upgrades',
     'check-updates',
     'update-skills',
+    'profiles',
   ]) {
     const cmdPattern = new RegExp(
       `node\\s+"?<skill-dir>/scripts/cli\\.mjs"?\\s+${subcommand}\\b`,
@@ -190,16 +191,30 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
     assert.ok(content.includes(prGate), `Expected Stage 2 PR gate ${prGate}`);
   }
 
-  // Stage 3 harnesses, providers, custom write-ins, and issueCadence reconciliation
-  for (const harness of [
-    'claude-code',
-    'antigravity',
-    'codex',
-    'cursor',
-    'github-copilot',
-  ]) {
-    assert.ok(content.includes(harness), `Expected harness ${harness}`);
-  }
+  // Stage 3 SDLC providers, Linear CLI fallback prompt, custom write-ins, and issueCadence reconciliation
+  assert.ok(
+    content.includes('### Stage 3: SDLC Providers'),
+    'Expected Stage 3 header to be ### Stage 3: SDLC Providers',
+  );
+  assert.equal(
+    content.includes('Coding Harnesses and SDLC Providers'),
+    false,
+    'Stage 3 must not ask the user to select coding harnesses',
+  );
+  assert.ok(
+    content.includes(
+      'Include bundled zero-dependency Linear CLI fallback for remote agents without MCP?',
+    ),
+    'Expected Stage 3 to prompt for Linear CLI fallback when linear is selected',
+  );
+  assert.ok(content.includes('includeCliFallback'));
+  assert.ok(content.includes('linear-cli-shim.md'));
+  assert.ok(content.includes('.claude/skills'));
+  assert.equal(
+    content.includes('linear-antigravity-shim.md'),
+    false,
+    'SKILL.md must not reference legacy linear-antigravity-shim.md',
+  );
   assert.ok(content.includes('issueCadence'));
   assert.ok(content.includes('--dry-run'));
   assert.ok(content.includes('appendedToUnfencedFile'));
@@ -348,13 +363,153 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
   assert.match(content, /\|[\s\S]*Excuse|Rationalization[\s\S]*\|/i);
 });
 
+test('skills/reporig/SKILL.md and README.md cover brownfield inventory, reconciliation options, CLI flags, and non-interactive defaults', () => {
+  const skillMd = fs.readFileSync(SKILL_MD_PATH, 'utf8');
+  const readme = fs.readFileSync(README_MD_PATH, 'utf8');
+
+  const coreRulesSection =
+    skillMd.match(/## Core Rules[\s\S]*?(?=\n## |\s*$)/)?.[0] ?? '';
+  const nonInteractiveSection =
+    skillMd.match(/### Non-Interactive and Autonomous Invocations[\s\S]*?(?=\n## |\s*$)/)?.[0] ?? '';
+  const setupModeSection =
+    skillMd.match(/## Setup Mode[\s\S]*?(?=\n## |\s*$)/)?.[0] ?? '';
+  const stage4Section =
+    setupModeSection.match(/### Stage 4:[\s\S]*?(?=\n### |\s*$)/)?.[0] ?? '';
+
+  // 1. Setup Mode brownfield inventory fields and detected repo-local instruction files
+  for (const token of [
+    'brownfield.hasFootprint',
+    'recognizedPacks',
+    'customSkills',
+    '.cursorrules',
+    '.cursor/rules/',
+    '.github/copilot-instructions.md',
+  ]) {
+    assert.ok(
+      setupModeSection.includes(token),
+      `Expected Setup Mode in SKILL.md to reference ${token}`,
+    );
+  }
+
+  // 2. All 6 brownfield cli.mjs apply flags documented in both SKILL.md and README.md
+  for (const flag of [
+    '--non-managed-header',
+    '--replace-claude-md',
+    '--adopt-skills',
+    '--migrate-claude-skills',
+    '--prune-skills',
+    '--remove-legacy-files',
+  ]) {
+    assert.ok(
+      skillMd.includes(flag),
+      `Expected SKILL.md to document brownfield flag ${flag}`,
+    );
+    assert.ok(
+      readme.includes(flag),
+      `Expected README.md to document brownfield flag ${flag}`,
+    );
+  }
+
+  // 3. Scratch <header-md> outside <repo>/AGENTS.md and reconciliation customization options
+  assert.match(
+    coreRulesSection,
+    /--non-managed-header\s+<header-md>`\s+to\s+`apply\s+--dry-run`\s+and\s+`apply`/,
+    'Expected Core Rules to scope --non-managed-header <header-md> strictly to apply --dry-run and apply',
+  );
+  assert.equal(
+    /--non-managed-header[\s\S]{0,80}to\s+`validate`|`validate\s+[^`]*--non-managed-header/.test(
+      coreRulesSection,
+    ),
+    false,
+    'Core Rules must not instruct passing --non-managed-header to validate',
+  );
+  assert.match(
+    coreRulesSection,
+    /outside\s+`<repo>\/AGENTS\.md`/,
+    'Expected Core Rules to require writing <header-md> to a scratch file outside <repo>/AGENTS.md',
+  );
+  assert.match(
+    coreRulesSection,
+    /never\s+hand-edit\s+`<repo>\/AGENTS\.md`/i,
+    'Expected Core Rules to forbid hand-editing <repo>/AGENTS.md directly prior to cli.mjs apply',
+  );
+  assert.match(
+    stage4Section,
+    /outside\s+`<repo>\/AGENTS\.md`/,
+    'Expected Setup Mode Stage 4 to require scratch <header-md> outside <repo>/AGENTS.md',
+  );
+  assert.match(
+    stage4Section,
+    /never\s+hand-edit\s+`<repo>\/AGENTS\.md`/i,
+    'Expected Setup Mode Stage 4 to forbid hand-editing <repo>/AGENTS.md directly before cli.mjs apply',
+  );
+  assert.match(
+    stage4Section,
+    /deduplicate[\s\S]{0,160}superset/i,
+    'Expected Stage 4 to offer deduplicating overlaps and consolidating the superset into non-managed header',
+  );
+  assert.match(
+    stage4Section,
+    /verbatim/i,
+    'Expected Stage 4 to offer preserving existing prose verbatim',
+  );
+  assert.match(
+    stage4Section,
+    /customize/i,
+    'Expected Stage 4 to offer customizing brownfield instruction and skill reconciliation',
+  );
+  assert.match(
+    stage4Section,
+    /--adopt-skills\s+all/,
+    'Expected Stage 4 to recommend --adopt-skills all for adopting overlapping pack skills in place',
+  );
+  assert.match(
+    stage4Section,
+    /prefix/i,
+    'Expected Stage 4 to explain the prefix alternative when omitting --adopt-skills',
+  );
+  assert.match(
+    stage4Section,
+    /confirm[\s\S]{0,140}--remove-legacy-files|--remove-legacy-files[\s\S]{0,140}confirm/i,
+    'Expected Stage 4 to require explicit confirmation before --remove-legacy-files',
+  );
+
+  // Anti-rationalization / Red Flags against rm -rf on .agents/skills
+  assert.match(
+    skillMd,
+    /rm\s+-rf[\s\S]{0,80}\.agents\/skills/,
+    'Expected SKILL.md anti-rationalization or red flags to forbid rm -rf on .agents/skills',
+  );
+
+  // 4. Non-interactive brownfield fallback behavior and README brownfield overview
+  assert.ok(
+    nonInteractiveSection.includes('brownfield.hasFootprint'),
+    'Expected Non-Interactive section to cover brownfield.hasFootprint',
+  );
+  assert.match(
+    nonInteractiveSection,
+    /verbatim/i,
+    'Expected Non-Interactive section to preserve AGENTS.md verbatim by default',
+  );
+  assert.match(
+    nonInteractiveSection,
+    /--adopt-skills[\s\S]{0,140}recognizedPacks|recognizedPacks[\s\S]{0,140}--adopt-skills/,
+    'Expected Non-Interactive section to pass --adopt-skills for overlapping recognizedPacks',
+  );
+  assert.match(
+    readme,
+    /brownfield/i,
+    'Expected README.md to describe brownfield repository setup and reconciliation',
+  );
+});
+
 test('Repository self-dogfooding artifacts and README.md are valid, fenced, and byte-for-byte consistent', async () => {
   for (const requiredPath of [
     AGENTS_MD_PATH,
     CLAUDE_MD_PATH,
     REPORIG_JSON_PATH,
     README_MD_PATH,
-    path.join(REPO_ROOT, '.agents', 'references', 'linear-antigravity-shim.md'),
+    path.join(REPO_ROOT, '.agents', 'references', 'linear-cli-shim.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
   ]) {
     assert.equal(
@@ -401,12 +556,7 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   assert.equal(cfg.project.packageManager, 'npm');
   assert.equal(cfg.project.commands.install, 'npm install');
   assert.equal(cfg.project.commands.testUnit, 'npm test');
-  assert.deepEqual(cfg.harnesses, [
-    'claude-code',
-    'antigravity',
-    'codex',
-    'cursor',
-  ]);
+  assert.deepEqual(cfg.harnesses, []);
   assert.equal(cfg.sdlc.preset, 'adversarial-zero-trust');
   assert.equal(cfg.sdlc.prGate, 'local-test-before-pr');
   assert.equal(cfg.sdlc.mergeGate, 'explicit-user-approval');
@@ -419,6 +569,7 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   assert.equal(cfg.providers.source.id, 'github');
   assert.equal(cfg.providers.issues.id, 'linear');
   assert.equal(cfg.providers.issues.projectHint, 'reporig');
+  assert.equal(cfg.providers.issues.includeCliFallback, true);
   assert.equal(cfg.providers.ci.id, 'github-actions');
   assert.equal(cfg.providers.specs.id, 'in-repo');
   assert.equal(cfg.providers.specs.specsDir, 'docs/superpowers/specs');
@@ -482,6 +633,20 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   assert.match(readme, /npx skills add timothyjordan\/reporig/);
   assert.match(readme, /\.claude-plugin\/plugin\.json/);
   assert.match(readme, /plugin\.json/);
+  assert.ok(
+    readme.includes('.claude/skills'),
+    'Expected README.md to document the universal .claude/skills link',
+  );
+  assert.equal(
+    readme.includes('linear-antigravity-shim.md'),
+    false,
+    'README.md must not reference legacy linear-antigravity-shim.md',
+  );
+  assert.equal(
+    readme.includes('Select active harnesses'),
+    false,
+    'README.md must not instruct selecting active harnesses during setup',
+  );
   for (const subcommand of [
     'inspect',
     'preset',
@@ -492,13 +657,13 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
     'ack-upgrades',
     'check-updates',
     'update-skills',
+    'profiles',
   ]) {
     assert.ok(
       readme.includes(subcommand),
       `Expected README.md to document ${subcommand}`,
     );
   }
-
   const readmeUpdateMode =
     readme.match(/### Update Mode[\s\S]*?(?=\n## |\s*$)/)?.[0] ?? '';
   for (const upgradeCmd of ['check-upgrades', 'draft-upgrades', 'ack-upgrades']) {
@@ -507,6 +672,11 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
       `Expected README.md Update Mode to document ${upgradeCmd}`,
     );
   }
+  assert.match(
+    readme,
+    /~\/\.config\/reporig\/profiles\.json/,
+    'Expected README.md to document ~/.config/reporig/profiles.json',
+  );
 });
 
 test('skills/reporig/SKILL.md and README.md stay neutral, omit testbotpro and em-dash setup callouts, and gate local file scanning on opt-in', () => {
@@ -573,6 +743,31 @@ test('skills/reporig/SKILL.md and README.md stay neutral, omit testbotpro and em
     /outside\s+`<repo>`/i,
     'Expected Setup Mode to state the outside <repo> consent boundary explicitly',
   );
+  assert.match(
+    setupModeSection,
+    /node\s+<skill-dir>\/scripts\/cli\.mjs\s+profiles\s+list\b/,
+    'Expected Setup Mode to list saved profiles upfront',
+  );
+  assert.match(
+    setupModeSection,
+    /node\s+<skill-dir>\/scripts\/cli\.mjs\s+profiles\s+draft\b/,
+    'Expected Setup Mode to build starter draft from a selected profile',
+  );
+  assert.match(
+    setupModeSection,
+    /providers\.issues\.projectHint/,
+    'Expected Setup Mode profile fast path to confirm providers.issues.projectHint',
+  );
+  assert.match(
+    setupModeSection,
+    /node\s+<skill-dir>\/scripts\/cli\.mjs\s+profiles\s+match\b/,
+    'Expected Setup Mode Stage 4 to check profiles match after apply',
+  );
+  assert.match(
+    setupModeSection,
+    /node\s+<skill-dir>\/scripts\/cli\.mjs\s+profiles\s+save\b/,
+    'Expected Setup Mode Stage 4 to save new named profiles via cli.mjs profiles save',
+  );
 
   // Reference JSON example in SKILL.md must validate and use neutral defaults
   const refJsonMatch = skillMd.match(
@@ -588,10 +783,11 @@ test('skills/reporig/SKILL.md and README.md stay neutral, omit testbotpro and em
   );
   assert.equal(parsedExample.reporigVersion, REPORIG_VERSION);
   assert.deepEqual(parsedExample.evaluatedUpgrades, []);
-  assert.deepEqual(validatedExample.value.harnesses, ['claude-code']);
+  assert.deepEqual(validatedExample.value.harnesses, []);
   assert.equal(validatedExample.value.sdlc.prGate, 'pr-with-test-plan');
   assert.equal(validatedExample.value.sdlc.writingStyle.noEmDashes, false);
   assert.equal(validatedExample.value.providers.issues.id, 'github-issues');
+  assert.equal(validatedExample.value.providers.issues.includeCliFallback, false);
   assert.deepEqual(
     validatedExample.value.skills.packs.map((p) => p.source),
     ['obra/superpowers'],
@@ -612,7 +808,7 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
     AGENTS_MD_PATH,
     CLAUDE_MD_PATH,
     REPORIG_JSON_PATH,
-    path.join(REPO_ROOT, '.agents', 'references', 'linear-antigravity-shim.md'),
+    path.join(REPO_ROOT, '.agents', 'references', 'linear-cli-shim.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'upgrades.mjs'),
     path.join(REPO_ROOT, 'tests', 'upgrades.test.mjs'),

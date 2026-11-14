@@ -4,6 +4,7 @@ import {
   REPORIG_VERSION,
   CURATED_SKILLS,
 } from './catalog.mjs';
+import { findCaseInsensitiveRootFile } from './inspect.mjs';
 import { validateConfig } from './schema.mjs';
 import {
   applyAgentsMd,
@@ -96,6 +97,10 @@ export function detectEslintIgnoreTarget(cwd) {
   if (!cwd) {
     return null;
   }
+  const hasClaudeCopyMirror = isFile(
+    path.join(cwd, '.claude', 'skills', '.reporig-mirror'),
+  );
+
   for (const candidate of FLAT_ESLINT_CONFIG_FILES) {
     const fullPath = path.join(cwd, candidate);
     if (!isFile(fullPath)) {
@@ -109,6 +114,13 @@ export function detectEslintIgnoreTarget(cwd) {
         externalAction: `Add '.agents/**' to ignores in ${candidate}`,
       };
     }
+    if (hasClaudeCopyMirror && !/\.claude\b/.test(content)) {
+      return {
+        fileName: candidate,
+        warning: `Found ${candidate} without ".claude/**" in ignores while .claude/skills is a copied directory mirror; ask the user for confirmation to add ".claude/**" to ESLint ignores so mirrored skill scripts do not trip project lint rules.`,
+        externalAction: `Add '.claude/**' to ignores in ${candidate}`,
+      };
+    }
     return null;
   }
 
@@ -120,6 +132,13 @@ export function detectEslintIgnoreTarget(cwd) {
         fileName: '.eslintignore',
         warning: 'Found .eslintignore without ".agents/"; ask the user for confirmation to add ".agents/**" to .eslintignore so vendored skills do not trip project lint rules.',
         externalAction: "Add '.agents/**' to ignores in .eslintignore",
+      };
+    }
+    if (hasClaudeCopyMirror && !/\.claude\b/.test(content)) {
+      return {
+        fileName: '.eslintignore',
+        warning: 'Found .eslintignore without ".claude/"; ask the user for confirmation to add ".claude/**" to .eslintignore so mirrored skill scripts do not trip project lint rules.',
+        externalAction: "Add '.claude/**' to ignores in .eslintignore",
       };
     }
   }
@@ -221,49 +240,78 @@ export const UPGRADE_ADVISORIES = [
     },
   },
   {
-    id: '2026-11-13-default-harnesses-check',
+    id: '2026-11-13-universal-harnesses',
     kind: 'questionnaire',
     category: 'recommendation-change',
-    introducedIn: '0.1.1',
-    title: 'Target coding harnesses',
-    question: 'Which coding harnesses should this repository target?',
+    introducedIn: 'unreleased',
+    title: 'Universal harness layout',
+    question: (config) =>
+      config?.providers?.issues?.id === 'linear'
+        ? 'How should this repository adopt the universal harness layout and Linear CLI fallback?'
+        : 'Adopt universal harness layout across all coding agents?',
     rationale:
-      'v0.1.0 defaulted every preset to claude-code + antigravity; v0.1.1 infers harnesses from repository markers so repos do not carry unused harness shims.',
+      'reporig now configures AGENTS.md, CLAUDE.md, and .claude/skills universally without maintaining a per-repo harnesses list, and gates the bundled Linear CLI fallback on providers.issues.includeCliFallback.',
     trackInEvaluated: true,
     appliesWhen: (config) =>
       Array.isArray(config?.harnesses) &&
-      config.harnesses.length === 2 &&
-      config.harnesses[0] === 'claude-code' &&
-      config.harnesses[1] === 'antigravity' &&
+      config.harnesses.length > 0 &&
       Array.isArray(config?.customHarnesses) &&
       config.customHarnesses.length === 0,
-    options: (config) => [
-      {
-        id: 'keep-current',
-        title: 'Keep claude-code and antigravity',
-        label: 'Keep claude-code and antigravity',
-        recommended: config?.providers?.issues?.id === 'linear',
-      },
-      {
-        id: 'repo-inferred',
-        title: 'Use repository-inferred harnesses',
-        label: 'Use repository-inferred harnesses',
-        recommended: config?.providers?.issues?.id !== 'linear',
-      },
-      {
-        id: 'all-common',
-        title: 'Enable claude-code, antigravity, codex, and cursor',
-        label: 'Enable claude-code, antigravity, codex, and cursor',
-        recommended: false,
-      },
-    ],
-    applyAnswer: (draft, answerId, { cwd }) => {
-      if (answerId === 'keep-current') {
-        // Leave harnesses unchanged
-      } else if (answerId === 'repo-inferred') {
-        draft.harnesses = inferRepoHarnesses(cwd);
-      } else if (answerId === 'all-common') {
-        draft.harnesses = ['claude-code', 'antigravity', 'codex', 'cursor'];
+    options: (config) => {
+      if (config?.providers?.issues?.id === 'linear') {
+        const hasAntigravity =
+          Array.isArray(config?.harnesses) && config.harnesses.includes('antigravity');
+        const hasCliFallback = config?.providers?.issues?.includeCliFallback === true;
+        const recommendedCliFallback = hasAntigravity || hasCliFallback;
+        return [
+          {
+            id: 'universal-with-cli-fallback',
+            label:
+              'Universal layout with bundled Linear CLI fallback (harnesses: [], includeCliFallback: true)',
+            recommended: recommendedCliFallback,
+          },
+          {
+            id: 'universal-mcp-only',
+            label:
+              'Universal layout without Linear CLI fallback (harnesses: [], includeCliFallback: false)',
+            recommended: !recommendedCliFallback,
+          },
+          {
+            id: 'keep-current',
+            label: 'Keep current harnesses configuration unchanged',
+            recommended: false,
+          },
+        ];
+      }
+      return [
+        {
+          id: 'universal-layout',
+          label:
+            'Adopt universal harness layout (harnesses: []; CLAUDE.md and .claude/skills link automatically)',
+          recommended: true,
+        },
+        {
+          id: 'keep-current',
+          label: 'Keep current harnesses configuration unchanged',
+          recommended: false,
+        },
+      ];
+    },
+    applyAnswer: (draft, answerId) => {
+      if (answerId === 'universal-with-cli-fallback') {
+        draft.harnesses = [];
+        if (!draft.providers) draft.providers = {};
+        if (!draft.providers.issues) draft.providers.issues = {};
+        draft.providers.issues.includeCliFallback = true;
+      } else if (answerId === 'universal-mcp-only') {
+        draft.harnesses = [];
+        if (!draft.providers) draft.providers = {};
+        if (!draft.providers.issues) draft.providers.issues = {};
+        draft.providers.issues.includeCliFallback = false;
+      } else if (answerId === 'universal-layout') {
+        draft.harnesses = [];
+      } else if (answerId === 'keep-current') {
+        // Leave harnesses and includeCliFallback unchanged
       }
     },
   },
@@ -276,21 +324,33 @@ function detectManagedFilesDrift(cwd, config) {
   const driftedPaths = [];
 
   // 1. AGENTS.md
-  const agentsPath = path.join(cwd, 'AGENTS.md');
-  const existingAgents = isFile(agentsPath) ? fs.readFileSync(agentsPath, 'utf8') : null;
+  const foundAgents = findCaseInsensitiveRootFile(cwd, 'AGENTS.md');
+  foundAgents.needsCaseRename = Boolean(
+    foundAgents.exists && foundAgents.filename !== 'AGENTS.md',
+  );
+  const existingAgents =
+    foundAgents.exists && foundAgents.fullPath
+      ? fs.readFileSync(foundAgents.fullPath, 'utf8')
+      : null;
   const appliedAgents = applyAgentsMd({ existingContent: existingAgents, config });
-  if (existingAgents !== appliedAgents.content) {
+  if (foundAgents.needsCaseRename || existingAgents !== appliedAgents.content) {
     driftedPaths.push('AGENTS.md');
   }
 
   // 2. CLAUDE.md
-  const claudePath = path.join(cwd, 'CLAUDE.md');
-  const existingClaude = isFile(claudePath) ? fs.readFileSync(claudePath, 'utf8') : null;
+  const foundClaude = findCaseInsensitiveRootFile(cwd, 'CLAUDE.md');
+  foundClaude.needsCaseRename = Boolean(
+    foundClaude.exists && foundClaude.filename !== 'CLAUDE.md',
+  );
+  const existingClaude =
+    foundClaude.exists && foundClaude.fullPath
+      ? fs.readFileSync(foundClaude.fullPath, 'utf8')
+      : null;
   const claudeResult = applyClaudeMd({
     existingContent: existingClaude,
-    includeClaudeBridge: Array.isArray(config.harnesses) && config.harnesses.includes('claude-code'),
+    includeClaudeBridge: true,
   });
-  if (claudeResult.shouldWrite) {
+  if (foundClaude.needsCaseRename || claudeResult.shouldWrite) {
     driftedPaths.push('CLAUDE.md');
   }
 
@@ -302,7 +362,29 @@ function detectManagedFilesDrift(cwd, config) {
     driftedPaths.push('.gitignore');
   }
 
-  // 4. Reference files
+  // 4. .claude/skills link
+  const agentsSkillsDir = path.join(cwd, '.agents', 'skills');
+  let hasAgentsSkills = false;
+  try {
+    hasAgentsSkills = fs.statSync(agentsSkillsDir).isDirectory();
+  } catch {
+    hasAgentsSkills = false;
+  }
+  if (hasAgentsSkills) {
+    const claudeSkillsLink = path.join(cwd, '.claude', 'skills');
+    let claudeSkillsExists = false;
+    try {
+      fs.lstatSync(claudeSkillsLink);
+      claudeSkillsExists = true;
+    } catch {
+      claudeSkillsExists = false;
+    }
+    if (!claudeSkillsExists) {
+      driftedPaths.push('.claude/skills');
+    }
+  }
+
+  // 5. Reference files
   const activeFiles = renderReferenceFiles(config);
   const refsDir = path.join(cwd, '.agents', 'references');
 
@@ -620,13 +702,17 @@ export function evaluateRepoUpgrades({
             typeof advisory.options === 'function'
               ? advisory.options(config, inspection, cwd)
               : advisory.options;
+          const resolvedQuestion =
+            typeof advisory.question === 'function'
+              ? advisory.question(config, inspection, cwd)
+              : advisory.question;
           questionnaireItems.push({
             id: advisory.id,
             kind: 'questionnaire',
             category: advisory.category,
             introducedIn: advisory.introducedIn,
             title: advisory.title,
-            question: advisory.question,
+            question: resolvedQuestion,
             rationale: advisory.rationale,
             options: rawOptions,
           });

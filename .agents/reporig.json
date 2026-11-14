@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "reporigVersion": "0.1.1",
-  "updatedAt": "2026-11-14T04:34:03.780Z",
+  "updatedAt": "2026-11-14T05:05:11.236Z",
   "evaluatedUpgrades": [
     "2026-11-13-decouple-testbotpro",
-    "2026-11-13-default-harnesses-check",
-    "2026-11-13-neutral-no-em-dashes"
+    "2026-11-13-neutral-no-em-dashes",
+    "2026-11-13-universal-harnesses"
   ],
   "project": {
     "name": "reporig",
@@ -21,12 +21,7 @@
       "testE2e": null
     }
   },
-  "harnesses": [
-    "claude-code",
-    "antigravity",
-    "codex",
-    "cursor"
-  ],
+  "harnesses": [],
   "customHarnesses": [],
   "sdlc": {
     "preset": "adversarial-zero-trust",
@@ -71,7 +66,8 @@
       "id": "linear",
       "customName": null,
       "notes": null,
-      "projectHint": "reporig"
+      "projectHint": "reporig",
+      "includeCliFallback": true
     },
     "ci": {
       "id": "github-actions",

@@ -13,11 +13,14 @@ import { computeReferenceFlags } from './render-agents-md.mjs';
 export const MANAGED_REFERENCE_FILES = [
   'spine-precedence.md',
   'playwright-e2e.md',
-  'linear-antigravity-shim.md',
+  'linear-cli-shim.md',
   'linear-cli.mjs',
 ];
 
-export const LEGACY_MANAGED_REFERENCE_FILES = ['testbotpro-workflow.md'];
+export const LEGACY_MANAGED_REFERENCE_FILES = [
+  'testbotpro-workflow.md',
+  'linear-antigravity-shim.md',
+];
 
 const TEMPLATE_LINEAR_CLI_PATH = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -107,16 +110,16 @@ function renderPlaywrightE2eMd(cfg) {
   return lines.join('\n');
 }
 
-function renderLinearAntigravityShimMd(cfg) {
+function renderLinearCliShimMd(cfg) {
   const projectHint = cfg.providers.issues.projectHint;
   const projectLine = projectHint
     ? `Default Linear project hint for this repository: \`${projectHint}\`.`
     : 'Ask the user which Linear project or team applies if multiple projects exist.';
 
   const lines = [
-    '# Linear CLI Fallback for Antigravity Remote Sessions',
+    '# Linear CLI Fallback for Remote Agent Sessions',
     '',
-    'When a Linear MCP server is connected in the current Antigravity session, use the MCP tools directly. When no Linear MCP server is connected (such as in a remote Antigravity workspace), bootstrap and use `.agents/references/linear-cli.mjs`.',
+    'When a Linear MCP server is connected in the current session, use the MCP tools directly. When no Linear MCP server is connected (such as in a remote cloud or Antigravity workspace without interactive MCP OAuth), bootstrap and use `.agents/references/linear-cli.mjs`.',
     '',
     projectLine,
     '',
@@ -164,8 +167,8 @@ export function renderReferenceFiles(config) {
   if (flags.hasPlaywright) {
     files.set('playwright-e2e.md', renderPlaywrightE2eMd(cfg));
   }
-  if (flags.hasLinearAntigravity) {
-    files.set('linear-antigravity-shim.md', renderLinearAntigravityShimMd(cfg));
+  if (flags.hasLinearCliFallback) {
+    files.set('linear-cli-shim.md', renderLinearCliShimMd(cfg));
     files.set(
       'linear-cli.mjs',
       fs.readFileSync(TEMPLATE_LINEAR_CLI_PATH, 'utf8'),

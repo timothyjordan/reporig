@@ -64,6 +64,7 @@ function runCli(args, options = {}) {
     env: {
       ...process.env,
       GIT_TERMINAL_PROMPT: '0',
+      ...(options.env ?? {}),
     },
     encoding: 'utf8',
     timeout: 30000,
@@ -193,7 +194,8 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
   assert.equal(draft.project.name, 'vite-ts-portal');
   assert.equal(draft.project.packageManager, 'pnpm');
   assert.deepEqual(draft.project.commands, inspectSetup.json.commands);
-  assert.deepEqual(draft.harnesses, ['claude-code']);
+  assert.deepEqual(draft.harnesses, []);
+  assert.equal(draft.providers.issues.includeCliFallback, false);
   assert.equal(draft.sdlc.preset, 'adversarial-zero-trust');
   assert.equal(draft.sdlc.e2eTool, 'playwright');
   assert.equal(draft.sdlc.writingStyle.noEmDashes, false);
@@ -211,11 +213,11 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
     ],
   );
 
-  // 3. Customize draft to use local git skill repos + claude-code + antigravity + linear, validate, dry-run, then apply
-  draft.harnesses = ['claude-code', 'antigravity'];
+  // 3. Customize draft to use local git skill repos + linear with includeCliFallback, validate, dry-run, then apply
   draft.providers.issues = {
     id: 'linear',
     projectHint: 'Portal Core',
+    includeCliFallback: true,
     customName: null,
     notes: null,
   };
@@ -235,6 +237,7 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
       installedDirs: [],
       commitSha: null,
       installedAt: null,
+      includePaths: ['SKILL.md'],
     },
     {
       source: 'acme/ui-polish',
@@ -269,6 +272,7 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
   assert.match(dryRunRes.json.agentsMdPreview, /<!-- reporig:start -->/);
   assert.match(dryRunRes.json.agentsMdPreview, /<!-- reporig:end -->/);
   assert.equal(dryRunRes.json.claudeMdWouldWrite, true);
+  assert.deepEqual(dryRunRes.json.skills.plannedPacks[1].includePaths, ['SKILL.md']);
   assert.equal(dryRunRes.json.gitignoreWouldUpdate, true);
   assert.match(dryRunRes.json.eslintWarning ?? '', /eslint\.config\.js/);
   assert.match(dryRunRes.json.eslintWarning ?? '', /\.agents/);
@@ -295,7 +299,7 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
   );
   assert.match(agentsMdContent, /<!-- reporig:start -->/);
   assert.match(agentsMdContent, /<!-- reporig:end -->/);
-  assert.match(agentsMdContent, /linear-antigravity-shim\.md/);
+  assert.match(agentsMdContent, /linear-cli-shim\.md/);
   assert.match(agentsMdContent, /`acme\/spec-oracle`/);
   assert.doesNotMatch(agentsMdContent, /testbotpro-workflow\.md/);
   assert.match(agentsMdContent, /playwright-e2e\.md/);
@@ -307,7 +311,7 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
 
   const refsDir = path.join(targetRepo, '.agents', 'references');
   assert.equal(
-    fs.existsSync(path.join(refsDir, 'linear-antigravity-shim.md')),
+    fs.existsSync(path.join(refsDir, 'linear-cli-shim.md')),
     true,
   );
   assert.equal(fs.existsSync(path.join(refsDir, 'linear-cli.mjs')), true);
@@ -316,6 +320,13 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
   assert.equal(fs.existsSync(path.join(refsDir, 'spine-precedence.md')), false);
 
   const skillsDir = path.join(targetRepo, '.agents', 'skills');
+  const claudeSkillsLink = path.join(targetRepo, '.claude', 'skills');
+  assert.equal(fs.lstatSync(claudeSkillsLink).isSymbolicLink(), true);
+  assert.equal(fs.readlinkSync(claudeSkillsLink), '../.agents/skills');
+  assert.equal(
+    fs.existsSync(path.join(claudeSkillsLink, 'spec-oracle', 'SKILL.md')),
+    true,
+  );
   assert.equal(
     fs.existsSync(path.join(skillsDir, 'reporig', 'scripts', 'cli.mjs')),
     true,
@@ -552,10 +563,9 @@ test('preset smart defaults adapt to non-JS backend repos and Playwright script 
     ['obra/superpowers'],
   );
 
-  // Switch harnesses to codex only (no CLAUDE.md should be written) and apply with --skip-skills
+  // Apply with --skip-skills: CLAUDE.md is universally written, while neither .agents/skills nor .claude/skills dangling symlink is created
   const cfg = {
     ...pyPreset.json,
-    harnesses: ['codex'],
   };
   const cfgPath = path.join(pyRepo, '.agents', 'reporig.json');
   fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
@@ -564,11 +574,18 @@ test('preset smart defaults adapt to non-JS backend repos and Playwright script 
   const applySkip = runCli(['apply', '--cwd', pyRepo, '--skip-skills']);
   assert.equal(applySkip.status, 0, `apply --skip-skills failed: ${applySkip.stderr}`);
   assert.equal(applySkip.json.agentsMd.appendedToUnfencedFile, true);
-  assert.equal(applySkip.json.claudeMd.written, false);
+  assert.equal(applySkip.json.claudeMd.written, true);
   assert.equal(applySkip.json.skills.skipped, true);
   assert.equal(applySkip.json.gitignoreUpdated, true);
-  assert.equal(fs.existsSync(path.join(pyRepo, 'CLAUDE.md')), false);
+  assert.equal(
+    fs.readFileSync(path.join(pyRepo, 'CLAUDE.md'), 'utf8'),
+    '@AGENTS.md\n',
+  );
   assert.equal(fs.existsSync(path.join(pyRepo, '.agents', 'skills')), false);
+  assert.throws(
+    () => fs.lstatSync(path.join(pyRepo, '.claude', 'skills')),
+    'Expected apply --skip-skills without .agents/skills not to create dangling .claude/skills symlink',
+  );
   assert.equal(
     fs.readFileSync(path.join(pyRepo, '.gitignore'), 'utf8'),
     '.env*\n!.env.example\n',
@@ -611,7 +628,7 @@ test('preset smart defaults adapt to non-JS backend repos and Playwright script 
   assert.equal(pwTddPreset.status, 0);
   assert.equal(pwTddPreset.json.sdlc.e2eTool, 'playwright');
 
-  // Verify repo-local harness markers (.cursor and .github/copilot-instructions.md) infer matching harnesses
+  // Verify preset always emits universal harnesses: [] regardless of repo-local editor files
   const markerRepo = createTempDir(t, 'reporig-e2e-harness-markers-');
   writeFiles(markerRepo, {
     '.cursor/rules/general.mdc': '# Cursor Rule\n',
@@ -619,7 +636,7 @@ test('preset smart defaults adapt to non-JS backend repos and Playwright script 
   });
   const markerPreset = runCli(['preset', '--id', 'lightweight', '--cwd', markerRepo]);
   assert.equal(markerPreset.status, 0);
-  assert.deepEqual(markerPreset.json.harnesses, ['cursor', 'github-copilot']);
+  assert.deepEqual(markerPreset.json.harnesses, []);
 });
 
 test('vendored .agents/skills/reporig/scripts/cli.mjs update-skills without --packs updates self-vendored reporig skill and .reporig-sha', (t) => {
@@ -959,6 +976,11 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
     false,
     'Expected .agents directory to be removed cleanly on fresh setup failure',
   );
+  assert.equal(
+    fs.existsSync(path.join(freshRepo, '.claude')),
+    false,
+    'Expected .claude directory not to be left behind on fresh setup failure',
+  );
 
   // Part B: Update mode rollback restores prior AGENTS.md, CLAUDE.md, .gitignore, .agents/references, and .agents/reporig.json byte-for-byte
   const existingRepo = createTempDir(t, 'reporig-e2e-rollback-update-');
@@ -1002,11 +1024,17 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
   ]);
   assert.equal(initialApply.status, 0, initialApply.stderr);
 
-  // Add an unmanaged custom reference file and capture snapshots before failing update
+  // Add an unmanaged custom reference file and custom CLAUDE.md note, then capture snapshots before failing update
   const customRefPath = path.join(existingRepo, '.agents', 'references', 'team-notes.md');
   fs.writeFileSync(customRefPath, '# Team Notes\n', 'utf8');
+  fs.writeFileSync(
+    path.join(existingRepo, 'CLAUDE.md'),
+    '# Custom Claude Notes Without Bridge\n',
+    'utf8',
+  );
 
   const beforeAgentsMd = fs.readFileSync(path.join(existingRepo, 'AGENTS.md'), 'utf8');
+  const beforeClaudeMd = fs.readFileSync(path.join(existingRepo, 'CLAUDE.md'), 'utf8');
   const beforeReporigJson = fs.readFileSync(
     path.join(existingRepo, '.agents', 'reporig.json'),
     'utf8',
@@ -1016,10 +1044,10 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
     'utf8',
   );
 
-  // Attempt an update that enables claude-code + linear + antigravity, disables playwright, and adds a broken pack URL
+  // Attempt an update that enables linear + includeCliFallback, disables playwright, and adds a broken pack URL
   const brokenUpdate = {
     ...JSON.parse(beforeReporigJson),
-    harnesses: ['claude-code', 'antigravity'],
+    harnesses: [],
     sdlc: {
       ...JSON.parse(beforeReporigJson).sdlc,
       e2eTool: 'none',
@@ -1030,6 +1058,7 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
       issues: {
         id: 'linear',
         projectHint: 'Core',
+        includeCliFallback: true,
         customName: null,
         notes: null,
       },
@@ -1071,9 +1100,14 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
     'Expected AGENTS.md restored byte-for-byte on update failure',
   );
   assert.equal(
-    fs.existsSync(path.join(existingRepo, 'CLAUDE.md')),
-    false,
-    'Expected newly created CLAUDE.md removed on update failure',
+    fs.readFileSync(path.join(existingRepo, 'CLAUDE.md'), 'utf8'),
+    beforeClaudeMd,
+    'Expected CLAUDE.md restored byte-for-byte on update failure',
+  );
+  assert.equal(
+    fs.readlinkSync(path.join(existingRepo, '.claude', 'skills')),
+    '../.agents/skills',
+    'Expected .claude/skills symlink preserved on update failure',
   );
   assert.equal(
     fs.readFileSync(path.join(existingRepo, '.gitignore'), 'utf8'),
@@ -1095,10 +1129,10 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
   );
   assert.equal(
     fs.existsSync(
-      path.join(existingRepo, '.agents', 'references', 'linear-antigravity-shim.md'),
+      path.join(existingRepo, '.agents', 'references', 'linear-cli-shim.md'),
     ),
     false,
-    'Expected newly written linear-antigravity-shim.md removed on update failure',
+    'Expected newly written linear-cli-shim.md removed on update failure',
   );
   assert.equal(
     fs.existsSync(path.join(existingRepo, '.agents', 'references', 'linear-cli.mjs')),
@@ -1115,6 +1149,918 @@ test('apply rolls back AGENTS.md, CLAUDE.md, .gitignore, and .agents/references 
     true,
     'Expected existing vendored skills preserved on update failure',
   );
+
+  // Case C: apply --skip-skills creates .claude/skills symlink and rolls back .claude when persisting .agents/reporig.json fails, and dry-run flags .claude/** ESLint ignore on copy mirrors
+  const bridgeRollbackRepo = createTempDir(t, 'reporig-cli-bridge-rollback-');
+  writeFiles(bridgeRollbackRepo, {
+    '.agents/skills/reporig/SKILL.md': '---\nname: reporig\n---\n# Reporig\n',
+    '.agents/reporig.json': beforeReporigJson,
+    'eslint.config.mjs': 'export default [{ ignores: [".agents/**"] }];\n',
+  });
+  const lockedReporigJson = path.join(bridgeRollbackRepo, '.agents', 'reporig.json');
+  fs.chmodSync(lockedReporigJson, 0o444);
+  t.after(() => {
+    try {
+      fs.chmodSync(lockedReporigJson, 0o644);
+    } catch {
+      // Ignore cleanup chmod error
+    }
+  });
+
+  if (process.getuid?.() !== 0) {
+    const validSkipDraft = {
+      ...JSON.parse(beforeReporigJson),
+      skills: { packs: [], spinePrecedence: null },
+    };
+    const validSkipDraftPath = path.join(scratchDir, 'valid-skip-draft.json');
+    fs.writeFileSync(
+      validSkipDraftPath,
+      JSON.stringify(validSkipDraft, null, 2),
+      'utf8',
+    );
+    const failedPersist = runCli([
+      'apply',
+      '--cwd',
+      bridgeRollbackRepo,
+      '--config',
+      validSkipDraftPath,
+      '--skip-skills',
+    ]);
+    assert.equal(failedPersist.status, 1);
+    assert.equal(
+      fs.existsSync(path.join(bridgeRollbackRepo, '.claude')),
+      false,
+      'Expected newly created .claude/skills and .claude rolled back when persisting .agents/reporig.json fails',
+    );
+    assert.equal(
+      fs.existsSync(path.join(bridgeRollbackRepo, 'AGENTS.md')),
+      false,
+    );
+    assert.equal(
+      fs.existsSync(path.join(bridgeRollbackRepo, 'CLAUDE.md')),
+      false,
+    );
+  }
+
+  fs.chmodSync(lockedReporigJson, 0o644);
+  writeFiles(bridgeRollbackRepo, {
+    '.claude/skills/.reporig-mirror': 'reporig-managed-mirror\n',
+  });
+  const mirrorDryRun = runCli([
+    'apply',
+    '--cwd',
+    bridgeRollbackRepo,
+    '--dry-run',
+    '--skip-skills',
+  ]);
+  assert.equal(mirrorDryRun.status, 0);
+  assert.match(mirrorDryRun.json.eslintWarning ?? '', /\.claude\/\*\*/);
+});
+
+test('E2E profiles lifecycle: list, match, save, overwrite, cross-repo draft with e2eTool adaptation, and delete', (t) => {
+  const profilesDir = createTempDir(t, 'reporig-e2e-profiles-home-');
+  const profilesPath = path.join(profilesDir, 'reporig', 'profiles.json');
+  const env = { REPORIG_PROFILES_PATH: profilesPath };
+
+  const webRepo = createTempDir(t, 'reporig-e2e-profiles-web-');
+  const pyRepo = createTempDir(t, 'reporig-e2e-profiles-py-');
+  const scratchDir = createTempDir(t, 'reporig-e2e-profiles-scratch-');
+
+  writeFiles(webRepo, {
+    'package.json': JSON.stringify(
+      {
+        name: 'portal-web',
+        version: '0.1.0',
+        scripts: {
+          dev: 'vite',
+          build: 'vite build',
+          'test:unit': 'vitest run',
+          'test:e2e': 'playwright test',
+        },
+        dependencies: { react: '^19.0.0' },
+        devDependencies: { '@playwright/test': '^1.50.0' },
+      },
+      null,
+      2,
+    ),
+    'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
+    'playwright.config.ts': 'export default {};\n',
+    '.github/workflows/ci.yml': 'name: CI\non: [push]\n',
+    'src/App.tsx': 'export const App = () => null;\n',
+  });
+
+  writeFiles(pyRepo, {
+    'pyproject.toml': [
+      '[project]',
+      'name = "py-worker"',
+      'version = "0.1.0"',
+      '',
+      '[tool.uv]',
+      'dev-dependencies = ["pytest", "ruff"]',
+    ].join('\n'),
+    'uv.lock': 'version = 1\n',
+    'tests/test_worker.py': 'def test_ok():\n    assert True\n',
+  });
+
+  // 1. profiles list on missing file exits 0 without creating profiles.json
+  const emptyList = runCli(['profiles', 'list'], { env });
+  assert.equal(emptyList.status, 0, `profiles list failed: ${emptyList.stderr}`);
+  assert.deepEqual(emptyList.json, {
+    ok: true,
+    profilesPath,
+    exists: false,
+    profiles: [],
+  });
+  assert.equal(fs.existsSync(profilesPath), false);
+
+  // 2. Rig webRepo with Linear + protectedPaths + Playwright
+  const webPreset = runCli(['preset', '--id', 'adversarial-zero-trust', '--cwd', webRepo], { env });
+  assert.equal(webPreset.status, 0);
+
+  const webDraft = {
+    ...webPreset.json,
+    project: {
+      ...webPreset.json.project,
+      description: 'Portal web app.',
+    },
+    harnesses: ['claude-code', 'antigravity'],
+    sdlc: {
+      ...webPreset.json.sdlc,
+      prGate: 'local-test-before-pr',
+      e2eTool: 'playwright',
+      autonomy: {
+        ...webPreset.json.sdlc.autonomy,
+        protectedPaths: ['src/gen/**'],
+      },
+    },
+    providers: {
+      ...webPreset.json.providers,
+      issues: {
+        id: 'linear',
+        projectHint: 'portal',
+        customName: null,
+        notes: null,
+      },
+    },
+  };
+  const webDraftPath = path.join(scratchDir, 'web-draft.json');
+  fs.writeFileSync(webDraftPath, JSON.stringify(webDraft, null, 2), 'utf8');
+
+  const webApply = runCli(
+    ['apply', '--cwd', webRepo, '--config', webDraftPath, '--skip-skills'],
+    { env },
+  );
+  assert.equal(webApply.status, 0);
+  const webReporigJson = path.join(webRepo, '.agents', 'reporig.json');
+
+  // 3. profiles match before saving reports matched: false
+  const unmatched = runCli(
+    ['profiles', 'match', '--config', webReporigJson, '--cwd', webRepo],
+    { env },
+  );
+  assert.equal(unmatched.status, 0);
+  assert.equal(unmatched.json?.matched, false);
+  assert.equal(unmatched.json?.matchedProfile, null);
+  assert.equal(unmatched.json?.profileCount, 0);
+
+  // 4. profiles save creates profiles.json, strips protectedPaths & commitSha, and blocks duplicate save without --overwrite
+  const saved = runCli(
+    ['profiles', 'save', '--name', 'personal', '--config', webReporigJson],
+    { env },
+  );
+  assert.equal(saved.status, 0, `profiles save failed: ${saved.stderr}`);
+  assert.equal(saved.json?.ok, true);
+  assert.equal(saved.json?.overwritten, false);
+  assert.equal(saved.json?.profile?.name, 'personal');
+  assert.equal(
+    Object.hasOwn(saved.json.profile.preferences.sdlc.autonomy, 'protectedPaths'),
+    false,
+  );
+
+  const dupSave = runCli(
+    ['profiles', 'save', '--name', 'personal', '--config', webReporigJson],
+    { env },
+  );
+  assert.equal(dupSave.status, 1);
+  assert.equal(dupSave.json?.ok, false);
+
+  const overwriteSave = runCli(
+    ['profiles', 'save', '--name', 'personal', '--config', webReporigJson, '--overwrite'],
+    { env },
+  );
+  assert.equal(overwriteSave.status, 0);
+  assert.equal(overwriteSave.json?.overwritten, true);
+
+  // 5. profiles match on webRepo now reports matched: true ("personal")
+  const webMatch = runCli(
+    ['profiles', 'match', '--config', webReporigJson, '--cwd', webRepo],
+    { env },
+  );
+  assert.equal(webMatch.status, 0);
+  assert.equal(webMatch.json?.matched, true);
+  assert.equal(webMatch.json?.matchedProfile, 'personal');
+  assert.equal(webMatch.json?.profileCount, 1);
+
+  // 6. On pyRepo (no Playwright, no frontend UI), profiles draft adapts e2eTool -> 'none' and flags projectHint
+  const pyDraftRes = runCli(
+    ['profiles', 'draft', '--name', 'personal', '--cwd', pyRepo],
+    { env },
+  );
+  assert.equal(pyDraftRes.status, 0, `profiles draft failed: ${pyDraftRes.stderr}`);
+  assert.equal(pyDraftRes.json?.ok, true);
+  assert.equal(pyDraftRes.json?.config?.project?.name, 'py-worker');
+  assert.equal(pyDraftRes.json?.config?.project?.packageManager, 'uv');
+  assert.equal(pyDraftRes.json?.config?.project?.commands?.testUnit, 'uv run pytest');
+  assert.equal(pyDraftRes.json?.config?.sdlc?.e2eTool, 'none');
+  assert.deepEqual(pyDraftRes.json?.config?.sdlc?.autonomy?.protectedPaths, []);
+  assert.deepEqual(pyDraftRes.json?.confirmationsNeeded, ['providers.issues.projectHint']);
+
+  // 7. Apply pyRepo draft with updated projectHint ('py-worker') and verify profiles match --cwd pyRepo STILL matches 'personal'
+  const pyCustomized = {
+    ...pyDraftRes.json.config,
+    project: {
+      ...pyDraftRes.json.config.project,
+      description: 'Python background worker.',
+    },
+    providers: {
+      ...pyDraftRes.json.config.providers,
+      issues: {
+        ...pyDraftRes.json.config.providers.issues,
+        projectHint: 'py-worker',
+      },
+    },
+  };
+  const pyDraftPath = path.join(scratchDir, 'py-draft.json');
+  fs.writeFileSync(pyDraftPath, JSON.stringify(pyCustomized, null, 2), 'utf8');
+
+  const pyApply = runCli(
+    ['apply', '--cwd', pyRepo, '--config', pyDraftPath, '--skip-skills'],
+    { env },
+  );
+  assert.equal(pyApply.status, 0);
+
+  const pyReporigJson = path.join(pyRepo, '.agents', 'reporig.json');
+  const pyMatch = runCli(
+    ['profiles', 'match', '--config', pyReporigJson, '--cwd', pyRepo],
+    { env },
+  );
+  assert.equal(pyMatch.status, 0);
+  assert.equal(pyMatch.json?.matched, true);
+  assert.equal(pyMatch.json?.matchedProfile, 'personal');
+
+  // 8. Different workflow preset reports matched: false, saves as second profile 'oss', and deletes cleanly
+  const ossPreset = runCli(['preset', '--id', 'lightweight', '--cwd', pyRepo], { env });
+  assert.equal(ossPreset.status, 0);
+  const ossCfgPath = path.join(scratchDir, 'oss.json');
+  fs.writeFileSync(ossCfgPath, JSON.stringify(ossPreset.json, null, 2), 'utf8');
+
+  const ossMatch = runCli(['profiles', 'match', '--config', ossCfgPath, '--cwd', pyRepo], { env });
+  assert.equal(ossMatch.status, 0);
+  assert.equal(ossMatch.json?.matched, false);
+
+  const ossSave = runCli(
+    ['profiles', '--action', 'save', '--name', 'oss', '--config', ossCfgPath],
+    { env },
+  );
+  assert.equal(ossSave.status, 0);
+
+  const twoList = runCli(['profiles', 'list'], { env });
+  assert.equal(twoList.status, 0);
+  assert.deepEqual(
+    twoList.json?.profiles.map((p) => p.name),
+    ['oss', 'personal'],
+  );
+
+  const delRes = runCli(['profiles', 'delete', '--name', 'oss'], { env });
+  assert.equal(delRes.status, 0);
+  assert.deepEqual(delRes.json?.remainingProfiles, ['personal']);
+});
+
+test('profiles CLI error handling and strict repo-only isolation when REPORIG_PROFILES_PATH is corrupted', (t) => {
+  const tempDir = createTempDir(t, 'reporig-e2e-profiles-err-');
+  const repoDir = createTempDir(t, 'reporig-e2e-profiles-iso-repo-');
+  const corruptedProfilesPath = path.join(tempDir, 'corrupted-profiles.json');
+  fs.writeFileSync(corruptedProfilesPath, '{not-valid-json', 'utf8');
+  const env = { REPORIG_PROFILES_PATH: corruptedProfilesPath };
+
+  // Existing repo-scoped subcommands never read or modify REPORIG_PROFILES_PATH
+  const inspectRes = runCli(['inspect', '--cwd', repoDir], { env });
+  assert.equal(inspectRes.status, 0);
+
+  const presetRes = runCli(['preset', '--id', 'lightweight', '--cwd', repoDir], { env });
+  assert.equal(presetRes.status, 0);
+  const cfgPath = path.join(tempDir, 'valid.json');
+  fs.writeFileSync(cfgPath, JSON.stringify(presetRes.json, null, 2), 'utf8');
+
+  const validateRes = runCli(['validate', '--config', cfgPath], { env });
+  assert.equal(validateRes.status, 0);
+
+  const applyRes = runCli(
+    ['apply', '--cwd', repoDir, '--config', cfgPath, '--skip-skills'],
+    { env },
+  );
+  assert.equal(applyRes.status, 0);
+  assert.equal(
+    fs.readFileSync(corruptedProfilesPath, 'utf8'),
+    '{not-valid-json',
+    'Expected apply not to touch REPORIG_PROFILES_PATH',
+  );
+
+  // Explicit profiles commands fail cleanly with exit 1 on corrupted profiles.json or invalid args
+  const missingAction = runCli(['profiles'], { env });
+  assert.equal(missingAction.status, 1);
+  assert.match(missingAction.json?.error ?? '', /Missing required profiles action/i);
+
+  const badAction = runCli(['profiles', 'unknown'], { env });
+  assert.equal(badAction.status, 1);
+  assert.match(badAction.json?.error ?? '', /Unknown profiles action/i);
+
+  const corruptedList = runCli(['profiles', 'list'], { env });
+  assert.equal(corruptedList.status, 1);
+  assert.match(corruptedList.json?.error ?? '', /Invalid JSON in profiles file/i);
+
+  const missingNameDraft = runCli(['profiles', 'draft', '--cwd', repoDir], { env });
+  assert.equal(missingNameDraft.status, 1);
+  assert.match(missingNameDraft.json?.error ?? '', /--name/i);
+
+  const missingCfgMatch = runCli(['profiles', 'match'], { env });
+  assert.equal(missingCfgMatch.status, 1);
+  assert.match(missingCfgMatch.json?.error ?? '', /--config/i);
+
+  const reservedSave = runCli(['profiles', 'save', '--name', '__proto__', '--config', cfgPath]);
+  assert.equal(reservedSave.status, 1);
+  assert.match(reservedSave.json?.error ?? '', /reserved/i);
+
+  const cleanProfilesPath = path.join(tempDir, 'clean-profiles.json');
+  const fakeSecret = `gh${'p_'}1234567890abcdef1234567890`;
+  const secretCfgPath = path.join(tempDir, 'secret.json');
+  fs.writeFileSync(
+    secretCfgPath,
+    JSON.stringify(
+      {
+        ...presetRes.json,
+        project: { ...presetRes.json.project, description: fakeSecret },
+      },
+      null,
+      2,
+    ),
+    'utf8',
+  );
+  const secretSave = runCli([
+    'profiles',
+    'save',
+    '--name',
+    'leaked',
+    '--config',
+    secretCfgPath,
+    '--profiles-file',
+    cleanProfilesPath,
+  ]);
+  assert.equal(secretSave.status, 1);
+  assert.equal(secretSave.json?.ok, false);
+  assert.match(
+    `${secretSave.json?.error ?? ''} ${(secretSave.json?.errors ?? []).join(' ')}`,
+    /Secret or API token/i,
+  );
+  assert.equal(fs.existsSync(cleanProfilesPath), false);
+});
+
+test('E2E brownfield lifecycle: inspect -> preset -> apply --dry-run -> apply -> offline prune and claude.md normalization', (t) => {
+  const targetRepo = createTempDir(t, 'reporig-e2e-brownfield-');
+  const scratchDir = createTempDir(t, 'reporig-e2e-brownfield-scratch-');
+
+  const externalTargetDir = createTempDir(t, 'reporig-e2e-bf-ext-link-');
+  const externalCursorRuleTarget = path.join(externalTargetDir, 'shared-cursorrules.md');
+  fs.writeFileSync(externalCursorRuleTarget, '# Shared External Cursor Rules\n', 'utf8');
+
+  writeFiles(targetRepo, {
+    'package.json': JSON.stringify(
+      {
+        name: 'legacy-billing-service',
+        version: '1.2.0',
+        scripts: {
+          lint: 'eslint .',
+          test: 'node --test',
+        },
+      },
+      null,
+      2,
+    ),
+    'package-lock.json': '{"lockfileVersion":3}\n',
+    'agents.md': '# Legacy Billing Agents\n\nKeep domain invariants intact.\n',
+    'CLAUDE.md': '# Legacy Claude Instructions\n\nAlways run npm test before commits.\n',
+    '.cursor/rules/legacy.mdc': '---\ndescription: legacy cursor rule\n---\nPrefer ESM.\n',
+    '.github/copilot-instructions.md': '# Copilot Legacy Rules\n\nUse strict assertions.\n',
+    'skills-lock.json': JSON.stringify(
+      {
+        version: 1,
+        skills: {
+          brainstorming: {
+            source: 'obra/superpowers',
+            sourceType: 'github',
+          },
+        },
+      },
+      null,
+      2,
+    ),
+    '.agents/skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\n---\n# Stale Brainstorming v0\n',
+    '.agents/skills/my-custom/SKILL.md':
+      '---\nname: my-custom\n---\n# My Custom Repo Skill\n',
+    '.claude/skills/claude-custom/SKILL.md':
+      '---\nname: claude-custom\n---\n# Claude Custom Repo Skill\n',
+  });
+  // Make .cursorrules a symlink to an external file to verify symlink-safe legacy cleanup
+  fs.symlinkSync(externalCursorRuleTarget, path.join(targetRepo, '.cursorrules'));
+
+  const obraRepo = createGitFixtureRepo(t, 'superpowers', {
+    'skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\n---\n# Brainstorming Upstream v1\n',
+    'skills/test-driven-development/SKILL.md':
+      '---\nname: test-driven-development\n---\n# TDD Upstream v1\n',
+  });
+
+  // 1. inspect detects full brownfield footprint, lowercase agents.md, obra/superpowers, and both custom skills
+  const inspectRes = runCli(['inspect', '--cwd', targetRepo]);
+  assert.equal(inspectRes.status, 0, `inspect failed: ${inspectRes.stderr}`);
+  assert.equal(inspectRes.json.mode, 'setup');
+  assert.equal(inspectRes.json.brownfield.hasFootprint, true);
+  assert.equal(
+    inspectRes.json.brownfield.instructionFiles.agentsMd.filename,
+    'agents.md',
+  );
+  assert.equal(
+    inspectRes.json.brownfield.instructionFiles.claudeMd.filename,
+    'CLAUDE.md',
+  );
+  assert.equal(
+    inspectRes.json.brownfield.instructionFiles.claudeMd.isBridgeOnly,
+    false,
+  );
+  assert.deepEqual(
+    inspectRes.json.brownfield.skills.recognizedPacks.map((p) => p.source),
+    ['obra/superpowers'],
+  );
+  assert.deepEqual(inspectRes.json.brownfield.skills.customSkills, [
+    { name: 'claude-custom', locations: ['.claude/skills'] },
+    { name: 'my-custom', locations: ['.agents/skills'] },
+  ]);
+
+  // 2. preset emits universal harnesses: [] even in brownfield repos
+  const presetRes = runCli(['preset', '--id', 'spec-driven', '--cwd', targetRepo]);
+  assert.equal(presetRes.status, 0, `preset failed: ${presetRes.stderr}`);
+  assert.deepEqual(presetRes.json.harnesses, []);
+
+  const draft = {
+    ...presetRes.json,
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: obraRepo.url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  };
+  const draftPath = path.join(scratchDir, 'brownfield-draft.json');
+  fs.writeFileSync(draftPath, JSON.stringify(draft, null, 2), 'utf8');
+
+  const headerPath = path.join(scratchDir, 'reconciled-header.md');
+  const reconciledHeaderText = [
+    '# AGENTS.md',
+    '',
+    '## This project',
+    '',
+    '**legacy-billing-service**: Billing domain service keeping ledger invariants intact.',
+    '',
+    '| Action | Command |',
+    '|---|---|',
+    '| Install | `npm install` |',
+    '| Lint | `npm run lint` |',
+    '| Unit tests | `npm test` |',
+  ].join('\n');
+  fs.writeFileSync(headerPath, `${reconciledHeaderText}\n`, 'utf8');
+
+  const brownfieldFlags = [
+    '--non-managed-header',
+    headerPath,
+    '--replace-claude-md',
+    '--adopt-skills',
+    'all',
+    '--migrate-claude-skills',
+    'all',
+    '--prune-skills',
+    'old-unused',
+    '--remove-legacy-files',
+    '.cursorrules,.cursor/rules/legacy.mdc,skills-lock.json',
+  ];
+
+  // 3. apply --dry-run mutates zero files and previews all brownfield operations
+  const dryRunRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    ...brownfieldFlags,
+    '--dry-run',
+  ]);
+  assert.equal(
+    dryRunRes.status,
+    0,
+    `dry-run failed: ${dryRunRes.json?.error || dryRunRes.stderr}`,
+  );
+  assert.equal(dryRunRes.json.ok, true);
+  assert.equal(dryRunRes.json.dryRun, true);
+  assert.equal(dryRunRes.json.agentsMd.reconciledNonManagedHeader, true);
+  assert.equal(dryRunRes.json.agentsMd.wouldNormalizeCaseFrom, 'agents.md');
+  assert.equal(dryRunRes.json.agentsMd.appendedToUnfencedFile, false);
+  assert.equal(dryRunRes.json.claudeMd.replacedExisting, true);
+  assert.equal(dryRunRes.json.claudeMd.wouldNormalizeCaseFrom, null);
+  assert.equal(dryRunRes.json.skills.adoptSkills, 'all');
+  assert.deepEqual(dryRunRes.json.skills.wouldAdoptDirs, ['brainstorming']);
+  assert.deepEqual(dryRunRes.json.skills.wouldMigrateClaudeDirs, ['claude-custom']);
+  assert.deepEqual(dryRunRes.json.skills.wouldPruneDirs, []);
+  assert.deepEqual(dryRunRes.json.legacyFilesWouldRemove, [
+    '.cursor/rules/legacy.mdc',
+    '.cursorrules',
+    'skills-lock.json',
+  ]);
+
+  // Verify zero disk mutations after --dry-run
+  assert.equal(fs.readdirSync(targetRepo).includes('agents.md'), true);
+  assert.equal(fs.readdirSync(targetRepo).includes('AGENTS.md'), false);
+  assert.match(
+    fs.readFileSync(path.join(targetRepo, 'CLAUDE.md'), 'utf8'),
+    /Legacy Claude Instructions/,
+  );
+  assert.equal(fs.lstatSync(path.join(targetRepo, '.cursorrules')).isSymbolicLink(), true);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.cursor', 'rules', 'legacy.mdc')),
+    true,
+  );
+  assert.equal(fs.existsSync(path.join(targetRepo, 'skills-lock.json')), true);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.claude', 'skills', 'claude-custom', 'SKILL.md')),
+    true,
+  );
+
+  // 4. Live apply normalizes AGENTS.md case, reconciles header, replaces CLAUDE.md, adopts/migrates skills, and deletes allowlisted legacy files
+  const applyRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    ...brownfieldFlags,
+  ]);
+  assert.equal(applyRes.status, 0, `apply failed: ${applyRes.stderr}`);
+  assert.equal(applyRes.json.ok, true);
+  assert.equal(applyRes.json.agentsMd.reconciledNonManagedHeader, true);
+  assert.equal(applyRes.json.agentsMd.normalizedCaseFrom, 'agents.md');
+  assert.equal(applyRes.json.claudeMd.written, true);
+  assert.equal(applyRes.json.claudeMd.replacedExisting, true);
+  assert.equal(applyRes.json.claudeMd.normalizedCaseFrom, null);
+  assert.deepEqual(applyRes.json.skills.adoptedDirs, ['brainstorming']);
+  assert.deepEqual(applyRes.json.skills.migratedClaudeDirs, ['claude-custom']);
+  assert.deepEqual(applyRes.json.legacyFilesRemoved, [
+    '.cursor/rules/legacy.mdc',
+    '.cursorrules',
+    'skills-lock.json',
+  ]);
+
+  const rootEntriesAfter = fs.readdirSync(targetRepo);
+  assert.equal(rootEntriesAfter.includes('AGENTS.md'), true);
+  assert.equal(rootEntriesAfter.includes('agents.md'), false);
+
+  const finalAgentsMd = fs.readFileSync(path.join(targetRepo, 'AGENTS.md'), 'utf8');
+  assert.match(finalAgentsMd, /Billing domain service keeping ledger invariants intact\./);
+  assert.match(finalAgentsMd, /<!-- reporig:start -->/);
+  assert.doesNotMatch(finalAgentsMd, /# Legacy Billing Agents/);
+
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, 'CLAUDE.md'), 'utf8'),
+    '@AGENTS.md\n',
+  );
+
+  // Adopted brainstorming in place without collision prefixing
+  const skillsDir = path.join(targetRepo, '.agents', 'skills');
+  assert.match(
+    fs.readFileSync(path.join(skillsDir, 'brainstorming', 'SKILL.md'), 'utf8'),
+    /Brainstorming Upstream v1/,
+  );
+  assert.equal(
+    fs.existsSync(path.join(skillsDir, 'superpowers-brainstorming')),
+    false,
+  );
+  assert.match(
+    fs.readFileSync(path.join(skillsDir, 'claude-custom', 'SKILL.md'), 'utf8'),
+    /Claude Custom Repo Skill/,
+  );
+  assert.match(
+    fs.readFileSync(path.join(skillsDir, 'my-custom', 'SKILL.md'), 'utf8'),
+    /My Custom Repo Skill/,
+  );
+  assert.equal(
+    fs.readlinkSync(path.join(targetRepo, '.claude', 'skills')),
+    '../.agents/skills',
+  );
+
+  // Deleted allowlisted legacy files safely without deleting external symlink target or unlisted .github/copilot-instructions.md
+  assert.equal(fs.existsSync(path.join(targetRepo, '.cursorrules')), false);
+  assert.equal(
+    fs.readFileSync(externalCursorRuleTarget, 'utf8'),
+    '# Shared External Cursor Rules\n',
+  );
+  assert.equal(fs.existsSync(path.join(targetRepo, '.cursor')), false);
+  assert.equal(fs.existsSync(path.join(targetRepo, 'skills-lock.json')), false);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.github', 'copilot-instructions.md')),
+    true,
+  );
+
+  // Remove remaining .github/copilot-instructions.md via offline --skip-skills apply and verify brownfield.hasFootprint becomes false
+  const removeCopilotRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--skip-skills',
+    '--remove-legacy-files',
+    '.github/copilot-instructions.md',
+  ]);
+  assert.equal(removeCopilotRes.status, 0, removeCopilotRes.stderr);
+  assert.deepEqual(removeCopilotRes.json.legacyFilesRemoved, [
+    '.github/copilot-instructions.md',
+  ]);
+
+  const inspectAfter = runCli(['inspect', '--cwd', targetRepo]);
+  assert.equal(inspectAfter.status, 0);
+  assert.equal(inspectAfter.json.mode, 'update');
+  assert.equal(inspectAfter.json.brownfield.hasFootprint, false);
+
+  // 5. Verify offline --skip-skills with --migrate-claude-skills, --prune-skills, and lowercase claude.md normalization
+  const offlineRepo = createTempDir(t, 'reporig-e2e-bf-offline-');
+  writeFiles(offlineRepo, {
+    'claude.md': '# Lowercase Claude Rules\n',
+    '.agents/skills/obsolete-pack-skill/SKILL.md':
+      '---\nname: obsolete-pack-skill\n---\n# Obsolete Skill\n',
+    '.claude/skills/offline-claude-skill/SKILL.md':
+      '---\nname: offline-claude-skill\n---\n# Offline Claude Skill\n',
+  });
+  const offlinePreset = runCli(['preset', '--id', 'lightweight', '--cwd', offlineRepo]);
+  assert.equal(offlinePreset.status, 0);
+  assert.deepEqual(offlinePreset.json.harnesses, []);
+  const offlineCfgPath = path.join(scratchDir, 'offline-cfg.json');
+  fs.writeFileSync(offlineCfgPath, JSON.stringify(offlinePreset.json, null, 2), 'utf8');
+
+  const offlineDry = runCli([
+    'apply',
+    '--cwd',
+    offlineRepo,
+    '--config',
+    offlineCfgPath,
+    '--skip-skills',
+    '--replace-claude-md',
+    '--migrate-claude-skills',
+    'offline-claude-skill',
+    '--prune-skills',
+    'obsolete-pack-skill',
+    '--dry-run',
+  ]);
+  assert.equal(offlineDry.status, 0, offlineDry.stderr);
+  assert.equal(offlineDry.json.claudeMd.wouldNormalizeCaseFrom, 'claude.md');
+  assert.equal(offlineDry.json.claudeMd.replacedExisting, true);
+  assert.deepEqual(offlineDry.json.skills.wouldMigrateClaudeDirs, [
+    'offline-claude-skill',
+  ]);
+  assert.deepEqual(offlineDry.json.skills.wouldPruneDirs, ['obsolete-pack-skill']);
+
+  const offlineApply = runCli([
+    'apply',
+    '--cwd',
+    offlineRepo,
+    '--config',
+    offlineCfgPath,
+    '--skip-skills',
+    '--replace-claude-md',
+    '--migrate-claude-skills',
+    'offline-claude-skill',
+    '--prune-skills',
+    'obsolete-pack-skill',
+  ]);
+  assert.equal(offlineApply.status, 0, offlineApply.stderr);
+  assert.equal(offlineApply.json.claudeMd.normalizedCaseFrom, 'claude.md');
+  assert.equal(offlineApply.json.skills.skipped, true);
+  assert.deepEqual(offlineApply.json.skills.migratedClaudeDirs, [
+    'offline-claude-skill',
+  ]);
+  assert.deepEqual(offlineApply.json.skills.removedDirs, ['obsolete-pack-skill']);
+  assert.equal(fs.readdirSync(offlineRepo).includes('CLAUDE.md'), true);
+  assert.equal(fs.readdirSync(offlineRepo).includes('claude.md'), false);
+  assert.equal(
+    fs.existsSync(
+      path.join(offlineRepo, '.agents', 'skills', 'offline-claude-skill', 'SKILL.md'),
+    ),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(offlineRepo, '.agents', 'skills', 'obsolete-pack-skill')),
+    false,
+  );
+});
+
+test('brownfield allowlist and input validation errors exit 1 with structured JSON and leave repository untouched', (t) => {
+  const targetRepo = createTempDir(t, 'reporig-e2e-bf-validation-');
+  const scratchDir = createTempDir(t, 'reporig-e2e-bf-val-scratch-');
+  const outsideDir = createTempDir(t, 'reporig-e2e-bf-outside-');
+
+  const originalPkgJson = '{"name":"safe-repo","version":"1.0.0"}\n';
+  const originalAgentsMd = '# Safe Agents\n';
+  writeFiles(targetRepo, {
+    'package.json': originalPkgJson,
+    'AGENTS.md': originalAgentsMd,
+  });
+  writeFiles(outsideDir, {
+    'outside.txt': 'DO NOT TOUCH\n',
+    'escaped.mdc': 'DO NOT DELETE VIA SYMLINKED PARENT\n',
+  });
+
+  const presetRes = runCli(['preset', '--id', 'lightweight', '--cwd', targetRepo]);
+  assert.equal(presetRes.status, 0);
+  const cfgPath = path.join(scratchDir, 'valid-cfg.json');
+  fs.writeFileSync(cfgPath, JSON.stringify(presetRes.json, null, 2), 'utf8');
+
+  const fencedBadHeaderPath = path.join(scratchDir, 'fenced-header.md');
+  fs.writeFileSync(
+    fencedBadHeaderPath,
+    '# Header\n<!-- reporig:start -->\nSneaky fence\n<!-- reporig:end -->\n',
+    'utf8',
+  );
+
+  const invalidFlagMatrix = [
+    ['--remove-legacy-files', 'package.json'],
+    ['--remove-legacy-files', '.cursor/rules/../../outside.txt'],
+    ['--remove-legacy-files', '.cursor/rules/..'],
+    ['--remove-legacy-files', '.cursor/rules/.'],
+    ['--remove-legacy-files', ''],
+    ['--non-managed-header', ''],
+    ['--non-managed-header', path.join(scratchDir, 'nope.md')],
+    ['--non-managed-header', fencedBadHeaderPath],
+    ['--adopt-skills', '../bad'],
+    ['--adopt-skills', ''],
+    ['--migrate-claude-skills', '../bad'],
+    ['--prune-skills', '../bad'],
+  ];
+
+  for (const extraArgs of invalidFlagMatrix) {
+    const res = runCli([
+      'apply',
+      '--cwd',
+      targetRepo,
+      '--config',
+      cfgPath,
+      '--skip-skills',
+      ...extraArgs,
+    ]);
+    assert.equal(
+      res.status,
+      1,
+      `Expected status 1 for args ${JSON.stringify(extraArgs)}, got ${res.status}`,
+    );
+    assert.equal(res.json?.ok, false);
+    assert.equal(typeof res.json?.error, 'string');
+    assert.ok(res.json.error.length > 0);
+    assert.doesNotMatch(res.json.error, /Unknown option/i);
+  }
+
+  // Symlinked parent directory (.cursor/rules -> outsideDir) must be rejected with CliError
+  fs.mkdirSync(path.join(targetRepo, '.cursor'), { recursive: true });
+  fs.symlinkSync(outsideDir, path.join(targetRepo, '.cursor', 'rules'));
+
+  const symlinkEscapeRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    cfgPath,
+    '--skip-skills',
+    '--remove-legacy-files',
+    '.cursor/rules/escaped.mdc',
+  ]);
+  assert.equal(symlinkEscapeRes.status, 1);
+  assert.equal(symlinkEscapeRes.json?.ok, false);
+  assert.doesNotMatch(symlinkEscapeRes.json?.error ?? '', /Unknown option/i);
+  assert.equal(
+    fs.readFileSync(path.join(outsideDir, 'escaped.mdc'), 'utf8'),
+    'DO NOT DELETE VIA SYMLINKED PARENT\n',
+  );
+
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, 'package.json'), 'utf8'),
+    originalPkgJson,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, 'AGENTS.md'), 'utf8'),
+    originalAgentsMd,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'reporig.json')),
+    false,
+  );
+});
+
+test('brownfield rollback on pack clone failure restores exact lowercase agents.md, CLAUDE.md, and .cursorrules', (t) => {
+  const targetRepo = createTempDir(t, 'reporig-e2e-bf-rollback-');
+  const scratchDir = createTempDir(t, 'reporig-e2e-bf-rollback-scratch-');
+  const unreachableUrl = pathToFileURL(
+    path.join(scratchDir, 'unreachable-brownfield-pack.git'),
+  ).href;
+
+  const originalAgents = '# Lowercase Agents Rules\n\nPreserve exact filename on rollback.\n';
+  const originalClaude = '# Standalone Claude Prose\n\nPreserve exact content on rollback.\n';
+  const originalCursorrules = 'Always run unit tests.\n';
+
+  writeFiles(targetRepo, {
+    'agents.md': originalAgents,
+    'CLAUDE.md': originalClaude,
+    '.cursorrules': originalCursorrules,
+  });
+
+  const headerPath = path.join(scratchDir, 'header.md');
+  fs.writeFileSync(headerPath, '# Reconciled Header\n', 'utf8');
+
+  const presetRes = runCli(['preset', '--id', 'lightweight', '--cwd', targetRepo]);
+  assert.equal(presetRes.status, 0);
+  const brokenDraft = {
+    ...presetRes.json,
+    harnesses: ['claude-code', 'cursor'],
+    skills: {
+      packs: [
+        {
+          source: 'acme/unreachable-pack',
+          url: unreachableUrl,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  };
+  const draftPath = path.join(scratchDir, 'broken-draft.json');
+  fs.writeFileSync(draftPath, JSON.stringify(brokenDraft, null, 2), 'utf8');
+
+  const failedRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--non-managed-header',
+    headerPath,
+    '--replace-claude-md',
+    '--remove-legacy-files',
+    '.cursorrules',
+  ]);
+  assert.equal(failedRes.status, 1, 'Expected apply to fail on unreachable pack URL');
+  assert.equal(failedRes.json?.ok, false);
+  assert.match(failedRes.json?.error ?? '', /Failed to clone/i);
+
+  const rootEntries = fs.readdirSync(targetRepo);
+  assert.equal(
+    rootEntries.includes('agents.md'),
+    true,
+    `Expected exact lowercase agents.md restored, got: ${JSON.stringify(rootEntries)}`,
+  );
+  assert.equal(
+    rootEntries.includes('AGENTS.md'),
+    false,
+    `Expected uppercase AGENTS.md not present after rollback, got: ${JSON.stringify(rootEntries)}`,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, 'agents.md'), 'utf8'),
+    originalAgents,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, 'CLAUDE.md'), 'utf8'),
+    originalClaude,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, '.cursorrules'), 'utf8'),
+    originalCursorrules,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'reporig.json')),
+    false,
+  );
+  assert.equal(fs.existsSync(path.join(targetRepo, '.agents')), false);
 });
 
 test('preset baseline populates evaluatedUpgrades, respecting setup-time declines, and surfaces later signals', (t) => {
@@ -1164,8 +2110,8 @@ test('preset baseline populates evaluatedUpgrades, respecting setup-time decline
     'Expected neutral-no-em-dashes in baseline evaluatedUpgrades',
   );
   assert.ok(
-    draft.evaluatedUpgrades.includes('2026-11-13-default-harnesses-check'),
-    'Expected default-harnesses-check in baseline evaluatedUpgrades',
+    draft.evaluatedUpgrades.includes('2026-11-13-universal-harnesses'),
+    'Expected universal-harnesses in baseline evaluatedUpgrades',
   );
   assert.ok(
     draft.evaluatedUpgrades.includes('signal:curated-skill:pbakaus/impeccable'),
@@ -1347,7 +2293,7 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
   assert.ok(vetoItemIds.includes('drift:managed-files'));
 
   const questionItemIds = checkRes.json?.questionnaireItems.map((i) => i.id);
-  assert.ok(questionItemIds.includes('2026-11-13-default-harnesses-check'));
+  assert.ok(questionItemIds.includes('2026-11-13-universal-harnesses'));
 
   // 3. draft-upgrades with veto and answer flags writes scratch draft
   const draftOutFile = path.join(scratchDir, 'draft-upgrade.json');
@@ -1358,7 +2304,7 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
     '--veto',
     '2026-11-13-neutral-no-em-dashes',
     '--answer',
-    '2026-11-13-default-harnesses-check=repo-inferred',
+    '2026-11-13-universal-harnesses=universal-layout',
     '--out',
     draftOutFile,
   ]);
@@ -1388,8 +2334,8 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
   );
   assert.deepEqual(
     draftedConfig.harnesses,
-    ['claude-code'],
-    'answering repo-inferred must set harnesses to inferred list',
+    [],
+    'answering universal-layout must set harnesses to []',
   );
   assert.ok(
     draftedConfig.evaluatedUpgrades.includes('2026-11-13-decouple-testbotpro'),
@@ -1398,7 +2344,7 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
     draftedConfig.evaluatedUpgrades.includes('2026-11-13-neutral-no-em-dashes'),
   );
   assert.ok(
-    draftedConfig.evaluatedUpgrades.includes('2026-11-13-default-harnesses-check'),
+    draftedConfig.evaluatedUpgrades.includes('2026-11-13-universal-harnesses'),
   );
 
   // 4. apply stamps REPORIG_VERSION and prunes testbotpro files

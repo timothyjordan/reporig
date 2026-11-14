@@ -95,15 +95,19 @@ Given `rawConfigObject` (parsed JSON on disk before default normalization) and n
    2. **Title:** `Disable writingStyle.noEmDashes preset default`
    3. **Rationale:** `Em-dash punctuation avoidance was removed as a baked-in preset default in v0.1.1; veto this item if your repository intentionally enforces that house style.`
    4. **Transform:** Sets `sdlc.writingStyle.noEmDashes = false`.
-3. **`2026-11-13-default-harnesses-check`** (`kind: "questionnaire"`, `category: "recommendation-change"`, `introducedIn: "0.1.1"`):
-   1. **Condition (`appliesWhen`):** `config.harnesses.length === 2 && config.harnesses[0] === 'claude-code' && config.harnesses[1] === 'antigravity' && config.customHarnesses.length === 0`.
-   2. **Title:** `Target coding harnesses`
-   3. **Question:** `Which coding harnesses should this repository target?`
-   4. **Rationale:** `v0.1.0 defaulted every preset to claude-code + antigravity; v0.1.1 infers harnesses from repository markers so repos do not carry unused harness shims.`
+3. **`2026-11-13-universal-harnesses`** (`kind: "questionnaire"`, `category: "recommendation-change"`, `introducedIn: "unreleased"`):
+   1. **Condition (`appliesWhen`):** `config.harnesses.length > 0 && config.customHarnesses.length === 0`.
+   2. **Title:** `Universal harness layout`
+   3. **Question:** `config.providers.issues.id === 'linear'` ? `How should this repository adopt the universal harness layout and Linear CLI fallback?` : `Adopt universal harness layout across all coding agents?`
+   4. **Rationale:** `reporig now configures AGENTS.md, CLAUDE.md, and .claude/skills universally without maintaining a per-repo harnesses list, and gates the bundled Linear CLI fallback on providers.issues.includeCliFallback.`
    5. **Options:**
-      1. `keep-current` (`recommended: true` when `config.providers.issues.id === 'linear'`, else `false`): Keep `claude-code` and `antigravity`.
-      2. `repo-inferred` (`recommended: true` when `config.providers.issues.id !== 'linear'`, else `false`): Use repository-inferred harnesses (`inferRepoHarnesses(cwd)`).
-      3. `all-common`: Enable `claude-code`, `antigravity`, `codex`, and `cursor`.
+      1. When `config.providers.issues.id === 'linear'`:
+         1. `universal-with-cli-fallback` (`recommended: true` when `config.harnesses.includes('antigravity') || config.providers.issues.includeCliFallback === true`): Universal layout with bundled Linear CLI fallback (`harnesses: []`, `includeCliFallback: true`).
+         2. `universal-mcp-only` (`recommended: true` when `!config.harnesses.includes('antigravity') && config.providers.issues.includeCliFallback !== true`): Universal layout without Linear CLI fallback (`harnesses: []`, `includeCliFallback: false`).
+         3. `keep-current` (`recommended: false`): Keep current harnesses configuration unchanged.
+      2. When `config.providers.issues.id !== 'linear'`:
+         1. `universal-layout` (`recommended: true`): Adopt universal harness layout (`harnesses: []`; `CLAUDE.md` and `.claude/skills` link automatically).
+         2. `keep-current` (`recommended: false`): Keep current harnesses configuration unchanged.
 
 #### 2.3 Live Signal and Hygiene Detectors (`kind: "veto"`)
 

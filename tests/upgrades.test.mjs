@@ -81,7 +81,7 @@ test('computeGitignoreUpdate, detectEslintIgnoreTarget, checkEslintIgnoreHygiene
   }
 });
 
-test('legacy 0.1.0 config surfaces testbotpro, no-em-dashes, and default-harnesses advisories', () => {
+test('legacy 0.1.0 config surfaces testbotpro, no-em-dashes, and universal-harnesses advisories', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-upgrades-legacy-'));
   try {
     const rawLegacy = buildConfigFromPreset('spec-driven', {
@@ -153,15 +153,23 @@ test('legacy 0.1.0 config surfaces testbotpro, no-em-dashes, and default-harness
     assert.ok(vetoIds.includes('2026-11-13-neutral-no-em-dashes'));
 
     const questionIds = evaluatedLinear.questionnaireItems.map((item) => item.id);
-    assert.ok(questionIds.includes('2026-11-13-default-harnesses-check'));
+    assert.ok(questionIds.includes('2026-11-13-universal-harnesses'));
 
     const harnessQuestionLinear = evaluatedLinear.questionnaireItems.find(
-      (item) => item.id === '2026-11-13-default-harnesses-check',
+      (item) => item.id === '2026-11-13-universal-harnesses',
     );
-    const keepOptLinear = harnessQuestionLinear.options.find((opt) => opt.id === 'keep-current');
-    const repoOptLinear = harnessQuestionLinear.options.find((opt) => opt.id === 'repo-inferred');
-    assert.equal(keepOptLinear.recommended, true);
-    assert.equal(repoOptLinear.recommended, false);
+    const cliOptLinear = harnessQuestionLinear.options.find(
+      (opt) => opt.id === 'universal-with-cli-fallback',
+    );
+    const mcpOptLinear = harnessQuestionLinear.options.find(
+      (opt) => opt.id === 'universal-mcp-only',
+    );
+    const keepOptLinear = harnessQuestionLinear.options.find(
+      (opt) => opt.id === 'keep-current',
+    );
+    assert.equal(cliOptLinear.recommended, true);
+    assert.equal(mcpOptLinear.recommended, false);
+    assert.equal(keepOptLinear.recommended, false);
 
     const rawGithubIssues = structuredClone(rawLegacy);
     rawGithubIssues.providers.issues.id = 'github-issues';
@@ -174,12 +182,16 @@ test('legacy 0.1.0 config surfaces testbotpro, no-em-dashes, and default-harness
       inspection,
     });
     const harnessQuestionGithub = evaluatedGithub.questionnaireItems.find(
-      (item) => item.id === '2026-11-13-default-harnesses-check',
+      (item) => item.id === '2026-11-13-universal-harnesses',
     );
-    const keepOptGithub = harnessQuestionGithub.options.find((opt) => opt.id === 'keep-current');
-    const repoOptGithub = harnessQuestionGithub.options.find((opt) => opt.id === 'repo-inferred');
+    const universalOptGithub = harnessQuestionGithub.options.find(
+      (opt) => opt.id === 'universal-layout',
+    );
+    const keepOptGithub = harnessQuestionGithub.options.find(
+      (opt) => opt.id === 'keep-current',
+    );
+    assert.equal(universalOptGithub.recommended, true);
     assert.equal(keepOptGithub.recommended, false);
-    assert.equal(repoOptGithub.recommended, true);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -191,7 +203,7 @@ test('pre-existing 0.1.1 config without evaluatedUpgrades skips 0.1.1 advisories
     const rawExisting = buildConfigFromPreset('spec-driven', {
       reporigVersion: '0.1.1',
       project: { name: 'app', description: '', packageManager: 'npm' },
-      harnesses: ['claude-code', 'antigravity'],
+      harnesses: [],
       sdlc: {
         writingStyle: { plainEnglish: true, noEmDashes: true },
       },
@@ -228,8 +240,25 @@ test('pre-existing 0.1.1 config without evaluatedUpgrades skips 0.1.1 advisories
     assert.equal(vetoIdsStandard.includes('2026-11-13-decouple-testbotpro'), false);
     assert.equal(vetoIdsStandard.includes('2026-11-13-neutral-no-em-dashes'), false);
     assert.equal(
-      evaluatedStandard.questionnaireItems.some((item) => item.id === '2026-11-13-default-harnesses-check'),
+      evaluatedStandard.questionnaireItems.some((item) => item.id === '2026-11-13-universal-harnesses'),
       false,
+    );
+
+    // Legacy 0.1.1 config with harnesses still fires universal-harnesses advisory
+    const rawLegacy011 = structuredClone(rawExisting);
+    rawLegacy011.harnesses = ['claude-code', 'antigravity'];
+    const valLegacy011 = validateConfig(rawLegacy011).value;
+    const evaluatedLegacy011 = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: rawLegacy011,
+      config: valLegacy011,
+      inspection,
+    });
+    assert.equal(
+      evaluatedLegacy011.questionnaireItems.some(
+        (item) => item.id === '2026-11-13-universal-harnesses',
+      ),
+      true,
     );
 
     const syntheticAdvisories = [
@@ -425,19 +454,20 @@ test('draftUpgradedConfig applies accepted veto items, records evaluated upgrade
       inspection,
       accept: 'all',
       answers: {
-        '2026-11-13-default-harnesses-check': 'repo-inferred',
+        '2026-11-13-universal-harnesses': 'universal-with-cli-fallback',
       },
     });
 
     assert.equal(draftAll.config.reporigVersion, REPORIG_VERSION);
     assert.equal(draftAll.config.sdlc.writingStyle.noEmDashes, false);
     assert.equal(draftAll.config.skills.packs.some((p) => p.source === 'timothyjordan/testbotpro'), false);
-    assert.deepEqual(draftAll.config.harnesses, ['claude-code']);
+    assert.deepEqual(draftAll.config.harnesses, []);
+    assert.equal(draftAll.config.providers.issues.includeCliFallback, true);
     assert.equal(draftAll.requiresApply, true);
     assert.equal(draftAll.requiresSkillSync, true);
     assert.ok(draftAll.config.evaluatedUpgrades.includes('2026-11-13-decouple-testbotpro'));
     assert.ok(draftAll.config.evaluatedUpgrades.includes('2026-11-13-neutral-no-em-dashes'));
-    assert.ok(draftAll.config.evaluatedUpgrades.includes('2026-11-13-default-harnesses-check'));
+    assert.ok(draftAll.config.evaluatedUpgrades.includes('2026-11-13-universal-harnesses'));
 
     const draftVetoTestbot = draftUpgradedConfig({
       cwd: tmp,
@@ -447,7 +477,7 @@ test('draftUpgradedConfig applies accepted veto items, records evaluated upgrade
       accept: 'all',
       veto: ['2026-11-13-decouple-testbotpro'],
       answers: {
-        '2026-11-13-default-harnesses-check': 'keep-current',
+        '2026-11-13-universal-harnesses': 'keep-current',
       },
     });
 
@@ -455,9 +485,11 @@ test('draftUpgradedConfig applies accepted veto items, records evaluated upgrade
     assert.equal(draftVetoTestbot.config.skills.packs.some((p) => p.source === 'timothyjordan/testbotpro'), true);
     assert.equal(draftVetoTestbot.requiresSkillSync, false);
     assert.equal(draftVetoTestbot.requiresApply, true);
+    assert.deepEqual(draftVetoTestbot.config.harnesses, ['claude-code', 'antigravity']);
     assert.ok(draftVetoTestbot.config.evaluatedUpgrades.includes('2026-11-13-decouple-testbotpro'));
+    assert.ok(draftVetoTestbot.config.evaluatedUpgrades.includes('2026-11-13-universal-harnesses'));
 
-    const draftAllCommon = draftUpgradedConfig({
+    const draftUniversalMcpOnly = draftUpgradedConfig({
       cwd: tmp,
       rawConfigObject: rawLegacy,
       config,
@@ -465,12 +497,13 @@ test('draftUpgradedConfig applies accepted veto items, records evaluated upgrade
       accept: 'all',
       veto: 'drift:managed-files',
       answers: {
-        '2026-11-13-default-harnesses-check': 'all-common',
+        '2026-11-13-universal-harnesses': 'universal-mcp-only',
       },
     });
-    assert.deepEqual(draftAllCommon.config.harnesses, ['claude-code', 'antigravity', 'codex', 'cursor']);
-    assert.equal(draftAllCommon.requiresApply, true);
-    assert.ok(draftAllCommon.vetoedIds.includes('drift:managed-files'));
+    assert.deepEqual(draftUniversalMcpOnly.config.harnesses, []);
+    assert.equal(draftUniversalMcpOnly.config.providers.issues.includeCliFallback, false);
+    assert.equal(draftUniversalMcpOnly.requiresApply, true);
+    assert.ok(draftUniversalMcpOnly.vetoedIds.includes('drift:managed-files'));
 
     fs.writeFileSync(path.join(tmp, 'eslint.config.mjs'), 'export default [];\n');
     const draftWithExternalAction = draftUpgradedConfig({
@@ -480,7 +513,7 @@ test('draftUpgradedConfig applies accepted veto items, records evaluated upgrade
       inspection,
       accept: 'hygiene:eslint-ignore',
       answers: {
-        '2026-11-13-default-harnesses-check': 'keep-current',
+        '2026-11-13-universal-harnesses': 'keep-current',
       },
     });
     assert.ok(draftWithExternalAction.externalActions.includes("Add '.agents/**' to ignores in eslint.config.mjs"));
@@ -498,7 +531,7 @@ test('draftUpgradedConfig applies accepted veto items, records evaluated upgrade
     assert.equal(draftNone.requiresSkillSync, false);
     assert.deepEqual(draftNone.config.harnesses, ['claude-code', 'antigravity']);
     assert.equal(draftNone.config.sdlc.writingStyle.noEmDashes, true);
-    assert.ok(draftNone.config.evaluatedUpgrades.includes('2026-11-13-default-harnesses-check'));
+    assert.ok(draftNone.config.evaluatedUpgrades.includes('2026-11-13-universal-harnesses'));
 
     assert.throws(
       () => {
@@ -522,7 +555,7 @@ test('draftUpgradedConfig applies accepted veto items, records evaluated upgrade
           config,
           inspection,
           accept: 'all',
-          answers: { '2026-11-13-default-harnesses-check': 'invalid-option' },
+          answers: { '2026-11-13-universal-harnesses': 'invalid-option' },
         });
       },
       (err) => err.errors && err.errors.some((e) => e.includes('Invalid option')),
