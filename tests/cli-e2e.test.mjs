@@ -1423,6 +1423,549 @@ test('profiles CLI error handling and strict repo-only isolation when REPORIG_PR
   assert.equal(fs.existsSync(cleanProfilesPath), false);
 });
 
+test('E2E brownfield lifecycle: inspect -> preset -> apply --dry-run -> apply -> offline prune and claude.md normalization', (t) => {
+  const targetRepo = createTempDir(t, 'reporig-e2e-brownfield-');
+  const scratchDir = createTempDir(t, 'reporig-e2e-brownfield-scratch-');
+
+  const externalTargetDir = createTempDir(t, 'reporig-e2e-bf-ext-link-');
+  const externalCursorRuleTarget = path.join(externalTargetDir, 'shared-cursorrules.md');
+  fs.writeFileSync(externalCursorRuleTarget, '# Shared External Cursor Rules\n', 'utf8');
+
+  writeFiles(targetRepo, {
+    'package.json': JSON.stringify(
+      {
+        name: 'legacy-billing-service',
+        version: '1.2.0',
+        scripts: {
+          lint: 'eslint .',
+          test: 'node --test',
+        },
+      },
+      null,
+      2,
+    ),
+    'package-lock.json': '{"lockfileVersion":3}\n',
+    'agents.md': '# Legacy Billing Agents\n\nKeep domain invariants intact.\n',
+    'CLAUDE.md': '# Legacy Claude Instructions\n\nAlways run npm test before commits.\n',
+    '.cursor/rules/legacy.mdc': '---\ndescription: legacy cursor rule\n---\nPrefer ESM.\n',
+    '.github/copilot-instructions.md': '# Copilot Legacy Rules\n\nUse strict assertions.\n',
+    'skills-lock.json': JSON.stringify(
+      {
+        version: 1,
+        skills: {
+          brainstorming: {
+            source: 'obra/superpowers',
+            sourceType: 'github',
+          },
+        },
+      },
+      null,
+      2,
+    ),
+    '.agents/skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\n---\n# Stale Brainstorming v0\n',
+    '.agents/skills/my-custom/SKILL.md':
+      '---\nname: my-custom\n---\n# My Custom Repo Skill\n',
+    '.claude/skills/claude-custom/SKILL.md':
+      '---\nname: claude-custom\n---\n# Claude Custom Repo Skill\n',
+  });
+  // Make .cursorrules a symlink to an external file to verify symlink-safe legacy cleanup
+  fs.symlinkSync(externalCursorRuleTarget, path.join(targetRepo, '.cursorrules'));
+
+  const obraRepo = createGitFixtureRepo(t, 'superpowers', {
+    'skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\n---\n# Brainstorming Upstream v1\n',
+    'skills/test-driven-development/SKILL.md':
+      '---\nname: test-driven-development\n---\n# TDD Upstream v1\n',
+  });
+
+  // 1. inspect detects full brownfield footprint, lowercase agents.md, obra/superpowers, and both custom skills
+  const inspectRes = runCli(['inspect', '--cwd', targetRepo]);
+  assert.equal(inspectRes.status, 0, `inspect failed: ${inspectRes.stderr}`);
+  assert.equal(inspectRes.json.mode, 'setup');
+  assert.equal(inspectRes.json.brownfield.hasFootprint, true);
+  assert.equal(
+    inspectRes.json.brownfield.instructionFiles.agentsMd.filename,
+    'agents.md',
+  );
+  assert.equal(
+    inspectRes.json.brownfield.instructionFiles.claudeMd.filename,
+    'CLAUDE.md',
+  );
+  assert.equal(
+    inspectRes.json.brownfield.instructionFiles.claudeMd.isBridgeOnly,
+    false,
+  );
+  assert.deepEqual(
+    inspectRes.json.brownfield.skills.recognizedPacks.map((p) => p.source),
+    ['obra/superpowers'],
+  );
+  assert.deepEqual(inspectRes.json.brownfield.skills.customSkills, [
+    { name: 'claude-custom', locations: ['.claude/skills'] },
+    { name: 'my-custom', locations: ['.agents/skills'] },
+  ]);
+
+  // 2. preset infers harnesses from CLAUDE.md, .cursor, and .github/copilot-instructions.md
+  const presetRes = runCli(['preset', '--id', 'spec-driven', '--cwd', targetRepo]);
+  assert.equal(presetRes.status, 0, `preset failed: ${presetRes.stderr}`);
+  assert.deepEqual(presetRes.json.harnesses, [
+    'claude-code',
+    'cursor',
+    'github-copilot',
+  ]);
+
+  const draft = {
+    ...presetRes.json,
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: obraRepo.url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  };
+  const draftPath = path.join(scratchDir, 'brownfield-draft.json');
+  fs.writeFileSync(draftPath, JSON.stringify(draft, null, 2), 'utf8');
+
+  const headerPath = path.join(scratchDir, 'reconciled-header.md');
+  const reconciledHeaderText = [
+    '# AGENTS.md',
+    '',
+    '## This project',
+    '',
+    '**legacy-billing-service**: Billing domain service keeping ledger invariants intact.',
+    '',
+    '| Action | Command |',
+    '|---|---|',
+    '| Install | `npm install` |',
+    '| Lint | `npm run lint` |',
+    '| Unit tests | `npm test` |',
+  ].join('\n');
+  fs.writeFileSync(headerPath, `${reconciledHeaderText}\n`, 'utf8');
+
+  const brownfieldFlags = [
+    '--non-managed-header',
+    headerPath,
+    '--replace-claude-md',
+    '--adopt-skills',
+    'all',
+    '--migrate-claude-skills',
+    'all',
+    '--prune-skills',
+    'old-unused',
+    '--remove-legacy-files',
+    '.cursorrules,.cursor/rules/legacy.mdc,skills-lock.json',
+  ];
+
+  // 3. apply --dry-run mutates zero files and previews all brownfield operations
+  const dryRunRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    ...brownfieldFlags,
+    '--dry-run',
+  ]);
+  assert.equal(
+    dryRunRes.status,
+    0,
+    `dry-run failed: ${dryRunRes.json?.error || dryRunRes.stderr}`,
+  );
+  assert.equal(dryRunRes.json.ok, true);
+  assert.equal(dryRunRes.json.dryRun, true);
+  assert.equal(dryRunRes.json.agentsMd.reconciledNonManagedHeader, true);
+  assert.equal(dryRunRes.json.agentsMd.wouldNormalizeCaseFrom, 'agents.md');
+  assert.equal(dryRunRes.json.agentsMd.appendedToUnfencedFile, false);
+  assert.equal(dryRunRes.json.claudeMd.replacedExisting, true);
+  assert.equal(dryRunRes.json.claudeMd.wouldNormalizeCaseFrom, null);
+  assert.equal(dryRunRes.json.skills.adoptSkills, 'all');
+  assert.deepEqual(dryRunRes.json.skills.wouldAdoptDirs, ['brainstorming']);
+  assert.deepEqual(dryRunRes.json.skills.wouldMigrateClaudeDirs, ['claude-custom']);
+  assert.deepEqual(dryRunRes.json.skills.wouldPruneDirs, []);
+  assert.deepEqual(dryRunRes.json.legacyFilesWouldRemove, [
+    '.cursor/rules/legacy.mdc',
+    '.cursorrules',
+    'skills-lock.json',
+  ]);
+
+  // Verify zero disk mutations after --dry-run
+  assert.equal(fs.readdirSync(targetRepo).includes('agents.md'), true);
+  assert.equal(fs.readdirSync(targetRepo).includes('AGENTS.md'), false);
+  assert.match(
+    fs.readFileSync(path.join(targetRepo, 'CLAUDE.md'), 'utf8'),
+    /Legacy Claude Instructions/,
+  );
+  assert.equal(fs.lstatSync(path.join(targetRepo, '.cursorrules')).isSymbolicLink(), true);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.cursor', 'rules', 'legacy.mdc')),
+    true,
+  );
+  assert.equal(fs.existsSync(path.join(targetRepo, 'skills-lock.json')), true);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.claude', 'skills', 'claude-custom', 'SKILL.md')),
+    true,
+  );
+
+  // 4. Live apply normalizes AGENTS.md case, reconciles header, replaces CLAUDE.md, adopts/migrates skills, and deletes allowlisted legacy files
+  const applyRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    ...brownfieldFlags,
+  ]);
+  assert.equal(applyRes.status, 0, `apply failed: ${applyRes.stderr}`);
+  assert.equal(applyRes.json.ok, true);
+  assert.equal(applyRes.json.agentsMd.reconciledNonManagedHeader, true);
+  assert.equal(applyRes.json.agentsMd.normalizedCaseFrom, 'agents.md');
+  assert.equal(applyRes.json.claudeMd.written, true);
+  assert.equal(applyRes.json.claudeMd.replacedExisting, true);
+  assert.equal(applyRes.json.claudeMd.normalizedCaseFrom, null);
+  assert.deepEqual(applyRes.json.skills.adoptedDirs, ['brainstorming']);
+  assert.deepEqual(applyRes.json.skills.migratedClaudeDirs, ['claude-custom']);
+  assert.deepEqual(applyRes.json.legacyFilesRemoved, [
+    '.cursor/rules/legacy.mdc',
+    '.cursorrules',
+    'skills-lock.json',
+  ]);
+
+  const rootEntriesAfter = fs.readdirSync(targetRepo);
+  assert.equal(rootEntriesAfter.includes('AGENTS.md'), true);
+  assert.equal(rootEntriesAfter.includes('agents.md'), false);
+
+  const finalAgentsMd = fs.readFileSync(path.join(targetRepo, 'AGENTS.md'), 'utf8');
+  assert.match(finalAgentsMd, /Billing domain service keeping ledger invariants intact\./);
+  assert.match(finalAgentsMd, /<!-- reporig:start -->/);
+  assert.doesNotMatch(finalAgentsMd, /# Legacy Billing Agents/);
+
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, 'CLAUDE.md'), 'utf8'),
+    '@AGENTS.md\n',
+  );
+
+  // Adopted brainstorming in place without collision prefixing
+  const skillsDir = path.join(targetRepo, '.agents', 'skills');
+  assert.match(
+    fs.readFileSync(path.join(skillsDir, 'brainstorming', 'SKILL.md'), 'utf8'),
+    /Brainstorming Upstream v1/,
+  );
+  assert.equal(
+    fs.existsSync(path.join(skillsDir, 'superpowers-brainstorming')),
+    false,
+  );
+  assert.match(
+    fs.readFileSync(path.join(skillsDir, 'claude-custom', 'SKILL.md'), 'utf8'),
+    /Claude Custom Repo Skill/,
+  );
+  assert.match(
+    fs.readFileSync(path.join(skillsDir, 'my-custom', 'SKILL.md'), 'utf8'),
+    /My Custom Repo Skill/,
+  );
+  assert.equal(fs.existsSync(path.join(targetRepo, '.claude')), false);
+
+  // Deleted allowlisted legacy files safely without deleting external symlink target or unlisted .github/copilot-instructions.md
+  assert.equal(fs.existsSync(path.join(targetRepo, '.cursorrules')), false);
+  assert.equal(
+    fs.readFileSync(externalCursorRuleTarget, 'utf8'),
+    '# Shared External Cursor Rules\n',
+  );
+  assert.equal(fs.existsSync(path.join(targetRepo, '.cursor')), false);
+  assert.equal(fs.existsSync(path.join(targetRepo, 'skills-lock.json')), false);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.github', 'copilot-instructions.md')),
+    true,
+  );
+
+  // Remove remaining .github/copilot-instructions.md via offline --skip-skills apply and verify brownfield.hasFootprint becomes false
+  const removeCopilotRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--skip-skills',
+    '--remove-legacy-files',
+    '.github/copilot-instructions.md',
+  ]);
+  assert.equal(removeCopilotRes.status, 0, removeCopilotRes.stderr);
+  assert.deepEqual(removeCopilotRes.json.legacyFilesRemoved, [
+    '.github/copilot-instructions.md',
+  ]);
+
+  const inspectAfter = runCli(['inspect', '--cwd', targetRepo]);
+  assert.equal(inspectAfter.status, 0);
+  assert.equal(inspectAfter.json.mode, 'update');
+  assert.equal(inspectAfter.json.brownfield.hasFootprint, false);
+
+  // 5. Verify offline --skip-skills with --migrate-claude-skills, --prune-skills, and lowercase claude.md normalization
+  const offlineRepo = createTempDir(t, 'reporig-e2e-bf-offline-');
+  writeFiles(offlineRepo, {
+    'claude.md': '# Lowercase Claude Rules\n',
+    '.agents/skills/obsolete-pack-skill/SKILL.md':
+      '---\nname: obsolete-pack-skill\n---\n# Obsolete Skill\n',
+    '.claude/skills/offline-claude-skill/SKILL.md':
+      '---\nname: offline-claude-skill\n---\n# Offline Claude Skill\n',
+  });
+  const offlinePreset = runCli(['preset', '--id', 'lightweight', '--cwd', offlineRepo]);
+  assert.equal(offlinePreset.status, 0);
+  assert.deepEqual(
+    offlinePreset.json.harnesses,
+    ['claude-code'],
+    'Expected lowercase claude.md to infer claude-code harness',
+  );
+  const offlineCfgPath = path.join(scratchDir, 'offline-cfg.json');
+  fs.writeFileSync(offlineCfgPath, JSON.stringify(offlinePreset.json, null, 2), 'utf8');
+
+  const offlineDry = runCli([
+    'apply',
+    '--cwd',
+    offlineRepo,
+    '--config',
+    offlineCfgPath,
+    '--skip-skills',
+    '--replace-claude-md',
+    '--migrate-claude-skills',
+    'offline-claude-skill',
+    '--prune-skills',
+    'obsolete-pack-skill',
+    '--dry-run',
+  ]);
+  assert.equal(offlineDry.status, 0, offlineDry.stderr);
+  assert.equal(offlineDry.json.claudeMd.wouldNormalizeCaseFrom, 'claude.md');
+  assert.equal(offlineDry.json.claudeMd.replacedExisting, true);
+  assert.deepEqual(offlineDry.json.skills.wouldMigrateClaudeDirs, [
+    'offline-claude-skill',
+  ]);
+  assert.deepEqual(offlineDry.json.skills.wouldPruneDirs, ['obsolete-pack-skill']);
+
+  const offlineApply = runCli([
+    'apply',
+    '--cwd',
+    offlineRepo,
+    '--config',
+    offlineCfgPath,
+    '--skip-skills',
+    '--replace-claude-md',
+    '--migrate-claude-skills',
+    'offline-claude-skill',
+    '--prune-skills',
+    'obsolete-pack-skill',
+  ]);
+  assert.equal(offlineApply.status, 0, offlineApply.stderr);
+  assert.equal(offlineApply.json.claudeMd.normalizedCaseFrom, 'claude.md');
+  assert.equal(offlineApply.json.skills.skipped, true);
+  assert.deepEqual(offlineApply.json.skills.migratedClaudeDirs, [
+    'offline-claude-skill',
+  ]);
+  assert.deepEqual(offlineApply.json.skills.removedDirs, ['obsolete-pack-skill']);
+  assert.equal(fs.readdirSync(offlineRepo).includes('CLAUDE.md'), true);
+  assert.equal(fs.readdirSync(offlineRepo).includes('claude.md'), false);
+  assert.equal(
+    fs.existsSync(
+      path.join(offlineRepo, '.agents', 'skills', 'offline-claude-skill', 'SKILL.md'),
+    ),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(offlineRepo, '.agents', 'skills', 'obsolete-pack-skill')),
+    false,
+  );
+});
+
+test('brownfield allowlist and input validation errors exit 1 with structured JSON and leave repository untouched', (t) => {
+  const targetRepo = createTempDir(t, 'reporig-e2e-bf-validation-');
+  const scratchDir = createTempDir(t, 'reporig-e2e-bf-val-scratch-');
+  const outsideDir = createTempDir(t, 'reporig-e2e-bf-outside-');
+
+  const originalPkgJson = '{"name":"safe-repo","version":"1.0.0"}\n';
+  const originalAgentsMd = '# Safe Agents\n';
+  writeFiles(targetRepo, {
+    'package.json': originalPkgJson,
+    'AGENTS.md': originalAgentsMd,
+  });
+  writeFiles(outsideDir, {
+    'outside.txt': 'DO NOT TOUCH\n',
+    'escaped.mdc': 'DO NOT DELETE VIA SYMLINKED PARENT\n',
+  });
+
+  const presetRes = runCli(['preset', '--id', 'lightweight', '--cwd', targetRepo]);
+  assert.equal(presetRes.status, 0);
+  const cfgPath = path.join(scratchDir, 'valid-cfg.json');
+  fs.writeFileSync(cfgPath, JSON.stringify(presetRes.json, null, 2), 'utf8');
+
+  const fencedBadHeaderPath = path.join(scratchDir, 'fenced-header.md');
+  fs.writeFileSync(
+    fencedBadHeaderPath,
+    '# Header\n<!-- reporig:start -->\nSneaky fence\n<!-- reporig:end -->\n',
+    'utf8',
+  );
+
+  const invalidFlagMatrix = [
+    ['--remove-legacy-files', 'package.json'],
+    ['--remove-legacy-files', '.cursor/rules/../../outside.txt'],
+    ['--remove-legacy-files', '.cursor/rules/..'],
+    ['--remove-legacy-files', '.cursor/rules/.'],
+    ['--remove-legacy-files', ''],
+    ['--non-managed-header', ''],
+    ['--non-managed-header', path.join(scratchDir, 'nope.md')],
+    ['--non-managed-header', fencedBadHeaderPath],
+    ['--adopt-skills', '../bad'],
+    ['--adopt-skills', ''],
+    ['--migrate-claude-skills', '../bad'],
+    ['--prune-skills', '../bad'],
+  ];
+
+  for (const extraArgs of invalidFlagMatrix) {
+    const res = runCli([
+      'apply',
+      '--cwd',
+      targetRepo,
+      '--config',
+      cfgPath,
+      '--skip-skills',
+      ...extraArgs,
+    ]);
+    assert.equal(
+      res.status,
+      1,
+      `Expected status 1 for args ${JSON.stringify(extraArgs)}, got ${res.status}`,
+    );
+    assert.equal(res.json?.ok, false);
+    assert.equal(typeof res.json?.error, 'string');
+    assert.ok(res.json.error.length > 0);
+    assert.doesNotMatch(res.json.error, /Unknown option/i);
+  }
+
+  // Symlinked parent directory (.cursor/rules -> outsideDir) must be rejected with CliError
+  fs.mkdirSync(path.join(targetRepo, '.cursor'), { recursive: true });
+  fs.symlinkSync(outsideDir, path.join(targetRepo, '.cursor', 'rules'));
+
+  const symlinkEscapeRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    cfgPath,
+    '--skip-skills',
+    '--remove-legacy-files',
+    '.cursor/rules/escaped.mdc',
+  ]);
+  assert.equal(symlinkEscapeRes.status, 1);
+  assert.equal(symlinkEscapeRes.json?.ok, false);
+  assert.doesNotMatch(symlinkEscapeRes.json?.error ?? '', /Unknown option/i);
+  assert.equal(
+    fs.readFileSync(path.join(outsideDir, 'escaped.mdc'), 'utf8'),
+    'DO NOT DELETE VIA SYMLINKED PARENT\n',
+  );
+
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, 'package.json'), 'utf8'),
+    originalPkgJson,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, 'AGENTS.md'), 'utf8'),
+    originalAgentsMd,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'reporig.json')),
+    false,
+  );
+});
+
+test('brownfield rollback on pack clone failure restores exact lowercase agents.md, CLAUDE.md, and .cursorrules', (t) => {
+  const targetRepo = createTempDir(t, 'reporig-e2e-bf-rollback-');
+  const scratchDir = createTempDir(t, 'reporig-e2e-bf-rollback-scratch-');
+  const unreachableUrl = pathToFileURL(
+    path.join(scratchDir, 'unreachable-brownfield-pack.git'),
+  ).href;
+
+  const originalAgents = '# Lowercase Agents Rules\n\nPreserve exact filename on rollback.\n';
+  const originalClaude = '# Standalone Claude Prose\n\nPreserve exact content on rollback.\n';
+  const originalCursorrules = 'Always run unit tests.\n';
+
+  writeFiles(targetRepo, {
+    'agents.md': originalAgents,
+    'CLAUDE.md': originalClaude,
+    '.cursorrules': originalCursorrules,
+  });
+
+  const headerPath = path.join(scratchDir, 'header.md');
+  fs.writeFileSync(headerPath, '# Reconciled Header\n', 'utf8');
+
+  const presetRes = runCli(['preset', '--id', 'lightweight', '--cwd', targetRepo]);
+  assert.equal(presetRes.status, 0);
+  const brokenDraft = {
+    ...presetRes.json,
+    harnesses: ['claude-code', 'cursor'],
+    skills: {
+      packs: [
+        {
+          source: 'acme/unreachable-pack',
+          url: unreachableUrl,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  };
+  const draftPath = path.join(scratchDir, 'broken-draft.json');
+  fs.writeFileSync(draftPath, JSON.stringify(brokenDraft, null, 2), 'utf8');
+
+  const failedRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--non-managed-header',
+    headerPath,
+    '--replace-claude-md',
+    '--remove-legacy-files',
+    '.cursorrules',
+  ]);
+  assert.equal(failedRes.status, 1, 'Expected apply to fail on unreachable pack URL');
+  assert.equal(failedRes.json?.ok, false);
+  assert.match(failedRes.json?.error ?? '', /Failed to clone/i);
+
+  const rootEntries = fs.readdirSync(targetRepo);
+  assert.equal(
+    rootEntries.includes('agents.md'),
+    true,
+    `Expected exact lowercase agents.md restored, got: ${JSON.stringify(rootEntries)}`,
+  );
+  assert.equal(
+    rootEntries.includes('AGENTS.md'),
+    false,
+    `Expected uppercase AGENTS.md not present after rollback, got: ${JSON.stringify(rootEntries)}`,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, 'agents.md'), 'utf8'),
+    originalAgents,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, 'CLAUDE.md'), 'utf8'),
+    originalClaude,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, '.cursorrules'), 'utf8'),
+    originalCursorrules,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'reporig.json')),
+    false,
+  );
+  assert.equal(fs.existsSync(path.join(targetRepo, '.agents')), false);
+});
+
 test('cli.mjs and cli-e2e.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     CLI_PATH,
