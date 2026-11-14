@@ -1,0 +1,579 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  REPORIG_VERSION,
+  CURATED_SKILLS,
+} from '../skills/reporig/scripts/catalog.mjs';
+import {
+  buildConfigFromPreset,
+  validateConfig,
+} from '../skills/reporig/scripts/schema.mjs';
+import {
+  computeGitignoreUpdate,
+  detectEslintIgnoreTarget,
+  checkEslintIgnoreHygiene,
+  inferRepoHarnesses,
+  compareSemver,
+  UPGRADE_ADVISORIES,
+  collectBaselineEvaluatedIds,
+  evaluateRepoUpgrades,
+  draftUpgradedConfig,
+} from '../skills/reporig/scripts/upgrades.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+test('compareSemver handles less than, equality, greater than, and invalid formats', () => {
+  assert.equal(compareSemver('0.1.0', '0.1.1'), -1);
+  assert.equal(compareSemver('0.1.1', '0.1.1'), 0);
+  assert.equal(compareSemver('0.2.0', '0.1.1'), 1);
+  assert.equal(compareSemver('1.0.0', '0.9.9'), 1);
+  assert.equal(compareSemver('0.1.0', '1.0.0'), -1);
+  assert.equal(compareSemver('0.10.0', '0.2.0'), 1);
+
+  assert.equal(compareSemver('0.1', '0.1.0'), null);
+  assert.equal(compareSemver('0.1.0-alpha', '0.1.0'), null);
+  assert.equal(compareSemver('v0.1.0', '0.1.0'), null);
+  assert.equal(compareSemver('unreleased', '0.1.0'), null);
+  assert.equal(compareSemver(null, '0.1.0'), null);
+  assert.equal(compareSemver('0.1.0', undefined), null);
+  assert.equal(compareSemver(123, '0.1.0'), null);
+});
+
+test('computeGitignoreUpdate, detectEslintIgnoreTarget, checkEslintIgnoreHygiene, and inferRepoHarnesses work as expected', () => {
+  const nullResult = computeGitignoreUpdate(null);
+  assert.equal(nullResult.shouldUpdate, true);
+  assert.equal(nullResult.content, '.env*\n!.env.example\n');
+
+  const cleanResult = computeGitignoreUpdate('.env*\n!.env.example\n');
+  assert.equal(cleanResult.shouldUpdate, false);
+
+  const missingExample = computeGitignoreUpdate('node_modules\n.env*\n');
+  assert.equal(missingExample.shouldUpdate, true);
+  assert.ok(missingExample.content.includes('!.env.example'));
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-upgrades-helpers-'));
+  try {
+    assert.equal(detectEslintIgnoreTarget(tmp), null);
+    assert.equal(checkEslintIgnoreHygiene(tmp), null);
+    assert.deepEqual(inferRepoHarnesses(tmp), ['claude-code']);
+
+    fs.writeFileSync(path.join(tmp, 'CLAUDE.md'), '# Claude');
+    fs.mkdirSync(path.join(tmp, '.cursor'));
+    assert.deepEqual(inferRepoHarnesses(tmp), ['claude-code', 'cursor']);
+
+    fs.writeFileSync(path.join(tmp, 'eslint.config.mjs'), 'export default [];\n');
+    const detected = detectEslintIgnoreTarget(tmp);
+    assert.notEqual(detected, null);
+    assert.equal(detected.fileName, 'eslint.config.mjs');
+    assert.match(detected.warning, /without "\.agents\/\*\*"/);
+    assert.equal(detected.externalAction, "Add '.agents/**' to ignores in eslint.config.mjs");
+    assert.equal(checkEslintIgnoreHygiene(tmp), detected.warning);
+
+    fs.writeFileSync(path.join(tmp, 'eslint.config.mjs'), 'export default [{ ignores: [".agents/**"] }];\n');
+    assert.equal(detectEslintIgnoreTarget(tmp), null);
+    assert.equal(checkEslintIgnoreHygiene(tmp), null);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('legacy 0.1.0 config surfaces testbotpro, no-em-dashes, and default-harnesses advisories', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-upgrades-legacy-'));
+  try {
+    const rawLegacy = buildConfigFromPreset('spec-driven', {
+      reporigVersion: '0.1.0',
+      project: { name: 'legacy-demo', description: 'desc', packageManager: 'npm' },
+      harnesses: ['claude-code', 'antigravity'],
+      sdlc: {
+        writingStyle: { plainEnglish: true, noEmDashes: true },
+      },
+      providers: {
+        issues: { id: 'linear', projectHint: 'reporig' },
+      },
+      skills: {
+        packs: [
+          {
+            source: 'obra/superpowers',
+            url: 'https://github.com/obra/superpowers.git',
+            kind: 'spine',
+            installedDirs: ['superpowers'],
+            commitSha: 'abc',
+            installedAt: new Date().toISOString(),
+          },
+          {
+            source: 'timothyjordan/testbotpro',
+            url: 'https://github.com/timothyjordan/testbotpro.git',
+            kind: 'verification',
+            installedDirs: ['testbotpro'],
+            commitSha: 'def',
+            installedAt: new Date().toISOString(),
+          },
+        ],
+      },
+    });
+    delete rawLegacy.evaluatedUpgrades;
+
+    const validated = validateConfig(rawLegacy);
+    assert.equal(validated.valid, true);
+
+    const inspection = {
+      commands: {
+        install: 'npm install',
+        dev: null,
+        build: null,
+        lint: null,
+        typecheck: null,
+        testUnit: 'npm test',
+        testE2e: null,
+      },
+      ciProvider: 'github-actions',
+      hasPlaywright: false,
+      hasFrontendUi: false,
+      hasWebSurface: false,
+    };
+
+    const evaluatedLinear = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: rawLegacy,
+      config: validated.value,
+      inspection,
+    });
+
+    assert.equal(evaluatedLinear.previousReporigVersion, '0.1.0');
+    assert.equal(evaluatedLinear.currentReporigVersion, REPORIG_VERSION);
+    assert.equal(evaluatedLinear.versionChanged, true);
+    assert.equal(evaluatedLinear.hasRecommendations, true);
+
+    const vetoIds = evaluatedLinear.vetoItems.map((item) => item.id);
+    assert.ok(vetoIds.includes('2026-11-13-decouple-testbotpro'));
+    assert.ok(vetoIds.includes('2026-11-13-neutral-no-em-dashes'));
+
+    const questionIds = evaluatedLinear.questionnaireItems.map((item) => item.id);
+    assert.ok(questionIds.includes('2026-11-13-default-harnesses-check'));
+
+    const harnessQuestionLinear = evaluatedLinear.questionnaireItems.find(
+      (item) => item.id === '2026-11-13-default-harnesses-check',
+    );
+    const keepOptLinear = harnessQuestionLinear.options.find((opt) => opt.id === 'keep-current');
+    const repoOptLinear = harnessQuestionLinear.options.find((opt) => opt.id === 'repo-inferred');
+    assert.equal(keepOptLinear.recommended, true);
+    assert.equal(repoOptLinear.recommended, false);
+
+    const rawGithubIssues = structuredClone(rawLegacy);
+    rawGithubIssues.providers.issues.id = 'github-issues';
+    const valGithub = validateConfig(rawGithubIssues).value;
+
+    const evaluatedGithub = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: rawGithubIssues,
+      config: valGithub,
+      inspection,
+    });
+    const harnessQuestionGithub = evaluatedGithub.questionnaireItems.find(
+      (item) => item.id === '2026-11-13-default-harnesses-check',
+    );
+    const keepOptGithub = harnessQuestionGithub.options.find((opt) => opt.id === 'keep-current');
+    const repoOptGithub = harnessQuestionGithub.options.find((opt) => opt.id === 'repo-inferred');
+    assert.equal(keepOptGithub.recommended, false);
+    assert.equal(repoOptGithub.recommended, true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('pre-existing 0.1.1 config without evaluatedUpgrades skips 0.1.1 advisories, but synthetic 0.2.0 advisory fires', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-upgrades-existing-'));
+  try {
+    const rawExisting = buildConfigFromPreset('spec-driven', {
+      reporigVersion: '0.1.1',
+      project: { name: 'app', description: '', packageManager: 'npm' },
+      harnesses: ['claude-code', 'antigravity'],
+      sdlc: {
+        writingStyle: { plainEnglish: true, noEmDashes: true },
+      },
+      providers: {
+        issues: { id: 'linear' },
+      },
+      skills: {
+        packs: [
+          {
+            source: 'timothyjordan/testbotpro',
+            url: 'https://github.com/timothyjordan/testbotpro.git',
+            kind: 'verification',
+            installedDirs: ['testbotpro'],
+            commitSha: 'def',
+            installedAt: new Date().toISOString(),
+          },
+        ],
+      },
+    });
+    delete rawExisting.evaluatedUpgrades;
+
+    const validated = validateConfig(rawExisting);
+    assert.equal(validated.valid, true);
+    const config = validated.value;
+    const inspection = { commands: {}, ciProvider: 'github-actions', hasPlaywright: false };
+
+    const evaluatedStandard = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: rawExisting,
+      config,
+      inspection,
+    });
+    const vetoIdsStandard = evaluatedStandard.vetoItems.map((item) => item.id);
+    assert.equal(vetoIdsStandard.includes('2026-11-13-decouple-testbotpro'), false);
+    assert.equal(vetoIdsStandard.includes('2026-11-13-neutral-no-em-dashes'), false);
+    assert.equal(
+      evaluatedStandard.questionnaireItems.some((item) => item.id === '2026-11-13-default-harnesses-check'),
+      false,
+    );
+
+    const syntheticAdvisories = [
+      ...UPGRADE_ADVISORIES,
+      {
+        id: '2026-12-01-synthetic-future-advisory',
+        kind: 'veto',
+        category: 'recommendation-change',
+        introducedIn: '0.2.0',
+        title: 'Synthetic Future Advisory',
+        rationale: 'Testing future advisory trigger.',
+        recommendedAction: 'Apply future change',
+        changesConfig: true,
+        requiresApply: true,
+        requiresSkillSync: false,
+        trackInEvaluated: true,
+        externalAction: null,
+        appliesWhen: () => true,
+        transform: (draft) => {
+          draft.project.name = 'future-app';
+        },
+      },
+    ];
+
+    const evaluatedSynthetic = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: rawExisting,
+      config,
+      inspection,
+      advisories: syntheticAdvisories,
+    });
+    const syntheticVetoIds = evaluatedSynthetic.vetoItems.map((item) => item.id);
+    assert.ok(syntheticVetoIds.includes('2026-12-01-synthetic-future-advisory'));
+    assert.ok(evaluatedSynthetic.pendingEvaluatedIds.includes('2026-12-01-synthetic-future-advisory'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('collectBaselineEvaluatedIds records advisories and active signals, preventing duplicate nags', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-baseline-'));
+  try {
+    fs.writeFileSync(path.join(tmp, 'eslint.config.js'), 'export default [];\n');
+
+    const inspection = {
+      commands: {
+        install: 'pnpm install',
+        dev: 'pnpm dev',
+        build: null,
+        lint: 'pnpm lint',
+        typecheck: null,
+        testUnit: 'pnpm test',
+        testE2e: 'pnpm test:e2e',
+      },
+      ciProvider: 'github-actions',
+      hasPlaywright: true,
+      hasFrontendUi: true,
+      hasWebSurface: false,
+    };
+
+    const baselineIds = collectBaselineEvaluatedIds(tmp, inspection);
+    assert.ok(baselineIds.includes('2026-11-13-decouple-testbotpro'));
+    assert.ok(baselineIds.includes('signal:curated-skill:pbakaus/impeccable'));
+    assert.ok(baselineIds.includes('signal:playwright-e2e'));
+    assert.ok(baselineIds.includes('signal:ci-provider:github-actions'));
+    assert.ok(baselineIds.includes('signal:command:install:pnpm install'));
+    assert.ok(baselineIds.includes('signal:command:lint:pnpm lint'));
+    assert.ok(baselineIds.includes('hygiene:eslint-ignore'));
+    assert.equal(baselineIds.includes('signal:command:testE2e:pnpm test:e2e'), false);
+
+    const configWithBaseline = buildConfigFromPreset('spec-driven', {
+      evaluatedUpgrades: baselineIds,
+      project: { commands: { install: 'pnpm install' } },
+    });
+
+    const evaluated = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: { evaluatedUpgrades: baselineIds },
+      config: configWithBaseline,
+      inspection,
+    });
+    assert.equal(evaluated.vetoItems.some((item) => item.id.startsWith('signal:')), false);
+    assert.equal(evaluated.vetoItems.some((item) => item.id === 'hygiene:eslint-ignore'), false);
+
+    const inspectionWithNewCommand = {
+      ...inspection,
+      commands: {
+        ...inspection.commands,
+        build: 'pnpm build',
+      },
+    };
+    const evaluatedNewSignal = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: { evaluatedUpgrades: baselineIds },
+      config: configWithBaseline,
+      inspection: inspectionWithNewCommand,
+    });
+    const newVetoIds = evaluatedNewSignal.vetoItems.map((item) => item.id);
+    assert.ok(newVetoIds.includes('signal:command:build:pnpm build'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('drift:managed-files detects file changes, throws on malformed fence, and stays out of pendingEvaluatedIds', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-drift-'));
+  try {
+    const config = buildConfigFromPreset('spec-driven', {
+      project: { name: 'drift-test', description: 'drift test', packageManager: 'npm', commands: {} },
+      harnesses: ['claude-code', 'antigravity'],
+      providers: { issues: { id: 'linear', projectHint: 'reporig' } },
+    });
+    const inspection = { commands: {}, ciProvider: 'none', hasPlaywright: false };
+
+    const evaluatedMissingFiles = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: { evaluatedUpgrades: [] },
+      config,
+      inspection,
+    });
+    const driftItem = evaluatedMissingFiles.vetoItems.find((item) => item.id === 'drift:managed-files');
+    assert.notEqual(driftItem, undefined);
+    assert.equal(driftItem.trackInEvaluated, false);
+    assert.equal(driftItem.changesConfig, false);
+    assert.equal(driftItem.requiresApply, true);
+    assert.equal(evaluatedMissingFiles.pendingEvaluatedIds.includes('drift:managed-files'), false);
+    assert.match(driftItem.recommendedAction, /AGENTS\.md/);
+
+    fs.writeFileSync(path.join(tmp, 'AGENTS.md'), '<!-- reporig:start -->\nOnly start marker without end\n');
+    assert.throws(
+      () => {
+        evaluateRepoUpgrades({
+          cwd: tmp,
+          rawConfigObject: { evaluatedUpgrades: [] },
+          config,
+          inspection,
+        });
+      },
+      /Malformed reporig fence/,
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('draftUpgradedConfig applies accepted veto items, records evaluated upgrades, and handles questionnaire answers', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-draft-'));
+  try {
+    const rawLegacy = buildConfigFromPreset('spec-driven', {
+      reporigVersion: '0.1.0',
+      project: { name: 'legacy-demo', description: 'desc', packageManager: 'npm' },
+      harnesses: ['claude-code', 'antigravity'],
+      sdlc: {
+        writingStyle: { plainEnglish: true, noEmDashes: true },
+      },
+      providers: {
+        issues: { id: 'linear', projectHint: 'reporig' },
+        ci: { id: 'local-only' },
+      },
+      skills: {
+        packs: [
+          {
+            source: 'timothyjordan/testbotpro',
+            url: 'https://github.com/timothyjordan/testbotpro.git',
+            kind: 'verification',
+            installedDirs: ['testbotpro'],
+            commitSha: 'def',
+            installedAt: new Date().toISOString(),
+          },
+        ],
+      },
+    });
+    delete rawLegacy.evaluatedUpgrades;
+    const config = validateConfig(rawLegacy).value;
+    const inspection = {
+      commands: {
+        install: 'npm install',
+        dev: null,
+        build: null,
+        lint: null,
+        typecheck: null,
+        testUnit: 'npm test',
+        testE2e: null,
+      },
+      ciProvider: 'github-actions',
+      hasPlaywright: false,
+    };
+
+    const draftAll = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: rawLegacy,
+      config,
+      inspection,
+      accept: 'all',
+      answers: {
+        '2026-11-13-default-harnesses-check': 'repo-inferred',
+      },
+    });
+
+    assert.equal(draftAll.config.reporigVersion, REPORIG_VERSION);
+    assert.equal(draftAll.config.sdlc.writingStyle.noEmDashes, false);
+    assert.equal(draftAll.config.skills.packs.some((p) => p.source === 'timothyjordan/testbotpro'), false);
+    assert.deepEqual(draftAll.config.harnesses, ['claude-code']);
+    assert.equal(draftAll.requiresApply, true);
+    assert.equal(draftAll.requiresSkillSync, true);
+    assert.ok(draftAll.config.evaluatedUpgrades.includes('2026-11-13-decouple-testbotpro'));
+    assert.ok(draftAll.config.evaluatedUpgrades.includes('2026-11-13-neutral-no-em-dashes'));
+    assert.ok(draftAll.config.evaluatedUpgrades.includes('2026-11-13-default-harnesses-check'));
+
+    const draftVetoTestbot = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: rawLegacy,
+      config,
+      inspection,
+      accept: 'all',
+      veto: ['2026-11-13-decouple-testbotpro'],
+      answers: {
+        '2026-11-13-default-harnesses-check': 'keep-current',
+      },
+    });
+
+    assert.ok(draftVetoTestbot.vetoedIds.includes('2026-11-13-decouple-testbotpro'));
+    assert.equal(draftVetoTestbot.config.skills.packs.some((p) => p.source === 'timothyjordan/testbotpro'), true);
+    assert.equal(draftVetoTestbot.requiresSkillSync, false);
+    assert.equal(draftVetoTestbot.requiresApply, true);
+    assert.ok(draftVetoTestbot.config.evaluatedUpgrades.includes('2026-11-13-decouple-testbotpro'));
+
+    const draftAllCommon = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: rawLegacy,
+      config,
+      inspection,
+      accept: 'all',
+      veto: 'drift:managed-files',
+      answers: {
+        '2026-11-13-default-harnesses-check': 'all-common',
+      },
+    });
+    assert.deepEqual(draftAllCommon.config.harnesses, ['claude-code', 'antigravity', 'codex', 'cursor']);
+    assert.equal(draftAllCommon.requiresApply, true);
+    assert.ok(draftAllCommon.vetoedIds.includes('drift:managed-files'));
+
+    fs.writeFileSync(path.join(tmp, 'eslint.config.mjs'), 'export default [];\n');
+    const draftWithExternalAction = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: rawLegacy,
+      config,
+      inspection,
+      accept: 'hygiene:eslint-ignore',
+      answers: {
+        '2026-11-13-default-harnesses-check': 'keep-current',
+      },
+    });
+    assert.ok(draftWithExternalAction.externalActions.includes("Add '.agents/**' to ignores in eslint.config.mjs"));
+
+    const draftNone = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: rawLegacy,
+      config,
+      inspection,
+      accept: 'none',
+      answers: {},
+    });
+    assert.equal(draftNone.acceptedVetoIds.length, 0);
+    assert.equal(draftNone.requiresApply, false);
+    assert.equal(draftNone.requiresSkillSync, false);
+    assert.deepEqual(draftNone.config.harnesses, ['claude-code', 'antigravity']);
+    assert.equal(draftNone.config.sdlc.writingStyle.noEmDashes, true);
+    assert.ok(draftNone.config.evaluatedUpgrades.includes('2026-11-13-default-harnesses-check'));
+
+    assert.throws(
+      () => {
+        draftUpgradedConfig({
+          cwd: tmp,
+          rawConfigObject: rawLegacy,
+          config,
+          inspection,
+          accept: 'all',
+          answers: {},
+        });
+      },
+      (err) => err.errors && err.errors.some((e) => e.includes('Missing required answer')),
+    );
+
+    assert.throws(
+      () => {
+        draftUpgradedConfig({
+          cwd: tmp,
+          rawConfigObject: rawLegacy,
+          config,
+          inspection,
+          accept: 'all',
+          answers: { '2026-11-13-default-harnesses-check': 'invalid-option' },
+        });
+      },
+      (err) => err.errors && err.errors.some((e) => e.includes('Invalid option')),
+    );
+
+    assert.throws(
+      () => {
+        draftUpgradedConfig({
+          cwd: tmp,
+          rawConfigObject: rawLegacy,
+          config,
+          inspection,
+          accept: 'none',
+          veto: ['2026-11-13-decouple-testbotpro'],
+        });
+      },
+      (err) => err.errors && err.errors.some((e) => e.includes('Combining')),
+    );
+
+    assert.throws(
+      () => {
+        draftUpgradedConfig({
+          cwd: tmp,
+          rawConfigObject: rawLegacy,
+          config,
+          inspection,
+          accept: ['unknown-upgrade-id'],
+        });
+      },
+      (err) => err.errors && err.errors.some((e) => e.includes('Unknown upgrade ID')),
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('upgrades.mjs and upgrades.test.mjs obey prose hygiene (no em dashes or spaced hyphens)', () => {
+  const files = [
+    path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'upgrades.mjs'),
+    path.join(REPO_ROOT, 'tests', 'upgrades.test.mjs'),
+  ];
+  for (const filePath of files) {
+    if (!fs.existsSync(filePath)) {
+      continue;
+    }
+    const text = fs.readFileSync(filePath, 'utf8');
+    assert.equal(text.includes('\u2014'), false, `Found em dash in ${filePath}`);
+    assert.equal(
+      /\x20--?\x20/.test(text),
+      false,
+      `Found spaced hyphen in ${filePath}`,
+    );
+  }
+});
