@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CURATED_SKILLS } from '../skills/reporig/scripts/catalog.mjs';
 import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
 import * as inspectMod from '../skills/reporig/scripts/inspect.mjs';
 import { applyAgentsMd } from '../skills/reporig/scripts/render-agents-md.mjs';
@@ -21,6 +22,7 @@ const EXPECTED_TOP_KEYS = [
   'hasFrontendUi',
   'hasWebSurface',
   'hasPlaywright',
+  'stackSignals',
   'packageManager',
   'commands',
   'gitRemoteHost',
@@ -110,6 +112,12 @@ test('Fixture 1: inspects JS/TS + Vite + Playwright + pnpm + GitHub Actions repo
     assert.equal(result.hasFrontendUi, true);
     assert.equal(result.hasWebSurface, true);
     assert.equal(result.hasPlaywright, true);
+    assert.deepEqual(result.stackSignals, {
+      hasReact: true,
+      hasReactNative: false,
+      hasPostgres: false,
+      hasSwift: false,
+    });
     assert.equal(result.packageManager, 'pnpm');
     assert.equal(result.gitRemoteHost, 'github');
     assert.equal(result.ciProvider, 'github-actions');
@@ -167,6 +175,12 @@ test('Fixture 2: inspects Python + uv.lock + pyproject.toml backend repo without
     assert.equal(result.hasFrontendUi, false);
     assert.equal(result.hasWebSurface, false);
     assert.equal(result.hasPlaywright, false);
+    assert.deepEqual(result.stackSignals, {
+      hasReact: false,
+      hasReactNative: false,
+      hasPostgres: false,
+      hasSwift: false,
+    });
     assert.equal(result.gitRemoteHost, 'none');
     assert.equal(result.ciProvider, 'none');
     assert.deepEqual(Object.keys(result.commands), EXPECTED_COMMAND_KEYS);
@@ -846,6 +860,317 @@ test('classifies brownfield skills via skills-lock.json, catalog matching, share
       'writing-plans',
     ]);
   });
+});
+
+test('TJ-1962: detects stackSignals across React, React Native, Postgres, and Swift ecosystems', async () => {
+  await withTempDir('reporig-inspect-stack-signals-', async (baseDir) => {
+    const rnOnlyDir = path.join(baseDir, 'rn-only');
+    writeFiles(rnOnlyDir, {
+      'package.json': JSON.stringify({
+        name: 'mobile-app',
+        dependencies: {
+          react: '^19.0.0',
+          'react-native': '0.78.0',
+          expo: '~53.0.0',
+        },
+      }),
+    });
+    assert.deepEqual((await inspectRepo(rnOnlyDir)).stackSignals, {
+      hasReact: false,
+      hasReactNative: true,
+      hasPostgres: false,
+      hasSwift: false,
+    });
+
+    const rnPlusWebDir = path.join(baseDir, 'rn-plus-web');
+    writeFiles(rnPlusWebDir, {
+      'package.json': JSON.stringify({
+        name: 'universal-app',
+        dependencies: {
+          react: '^19.0.0',
+          'react-native': '0.78.0',
+          'react-dom': '^19.0.0',
+        },
+      }),
+    });
+    assert.deepEqual((await inspectRepo(rnPlusWebDir)).stackSignals, {
+      hasReact: true,
+      hasReactNative: true,
+      hasPostgres: false,
+      hasSwift: false,
+    });
+
+    const rnPlusNextDir = path.join(baseDir, 'rn-plus-next');
+    writeFiles(rnPlusNextDir, {
+      'package.json': JSON.stringify({
+        name: 'solito-monorepo',
+        dependencies: {
+          react: '^19.0.0',
+          'react-native': '0.78.0',
+          next: '^15.2.0',
+        },
+      }),
+    });
+    assert.deepEqual((await inspectRepo(rnPlusNextDir)).stackSignals, {
+      hasReact: true,
+      hasReactNative: true,
+      hasPostgres: false,
+      hasSwift: false,
+    });
+
+    const pgCases = [
+      {
+        name: 'js-pg',
+        files: {
+          'package.json': JSON.stringify({
+            name: 'api',
+            dependencies: { pg: '^8.13.0' },
+          }),
+        },
+        expected: true,
+      },
+      {
+        name: 'js-drizzle-supabase',
+        files: {
+          'package.json': JSON.stringify({
+            name: 'api',
+            dependencies: { 'drizzle-orm': '^0.40.0', '@supabase/supabase-js': '^2.49.0' },
+          }),
+        },
+        expected: true,
+      },
+      {
+        name: 'py-pyproject',
+        files: {
+          'pyproject.toml': '[project]\nname = "svc"\ndependencies = ["psycopg[binary]>=3.2"]\n',
+        },
+        expected: true,
+      },
+      {
+        name: 'py-requirements',
+        files: {
+          'requirements-prod.txt': 'fastapi==0.115.0\nasyncpg==0.30.0\n',
+        },
+        expected: true,
+      },
+      {
+        name: 'rust-sqlx',
+        files: {
+          'Cargo.toml': '[package]\nname = "svc"\n[dependencies]\nsqlx = "0.8"\n',
+        },
+        expected: true,
+      },
+      {
+        name: 'rust-diesel-sqlite',
+        files: {
+          'Cargo.toml':
+            '[package]\nname = "svc"\n[dependencies]\ndiesel = { version = "2.2", features = ["sqlite"] }\n',
+        },
+        expected: false,
+      },
+      {
+        name: 'rust-diesel-postgres',
+        files: {
+          'Cargo.toml':
+            '[package]\nname = "svc"\n[dependencies]\ndiesel = { version = "2.2", features = ["postgres"] }\n',
+        },
+        expected: true,
+      },
+      {
+        name: 'go-pgx',
+        files: {
+          'go.mod': 'module example.com/svc\n\nrequire github.com/jackc/pgx/v5 v5.7.2\n',
+        },
+        expected: true,
+      },
+      {
+        name: 'prisma-postgres',
+        files: {
+          'prisma/schema.prisma':
+            'datasource db {\n  provider = "postgresql"\n  url = env("DATABASE_URL")\n}\n',
+        },
+        expected: true,
+      },
+      {
+        name: 'prisma-sqlite',
+        files: {
+          'prisma/schema.prisma':
+            'datasource db {\n  provider = "sqlite"\n  url = "file:./dev.db"\n}\n',
+        },
+        expected: false,
+      },
+      {
+        name: 'supabase-toml',
+        files: {
+          'supabase/config.toml': 'project_id = "local-dev"\n',
+        },
+        expected: true,
+      },
+      {
+        name: 'docker-compose-pg',
+        files: {
+          'docker-compose.yml': 'services:\n  db:\n    image: postgres:16-alpine\n',
+        },
+        expected: true,
+      },
+    ];
+
+    for (const tc of pgCases) {
+      const caseDir = path.join(baseDir, tc.name);
+      writeFiles(caseDir, tc.files);
+      const res = await inspectRepo(caseDir);
+      assert.equal(res.stackSignals.hasPostgres, tc.expected, `${tc.name} hasPostgres`);
+    }
+
+    const swiftPkgDir = path.join(baseDir, 'swift-pkg');
+    writeFiles(swiftPkgDir, {
+      'Package.swift': '// swift-tools-version: 6.0\n',
+    });
+    assert.equal((await inspectRepo(swiftPkgDir)).stackSignals.hasSwift, true);
+
+    const swiftSrcDir = path.join(baseDir, 'swift-src');
+    writeFiles(swiftSrcDir, {
+      'Sources/App.swift': 'import SwiftUI\n',
+    });
+    assert.equal((await inspectRepo(swiftSrcDir)).stackSignals.hasSwift, true);
+
+    const xcodeDir = path.join(baseDir, 'xcode-proj');
+    fs.mkdirSync(path.join(xcodeDir, 'DemoApp.xcodeproj'), { recursive: true });
+    assert.equal((await inspectRepo(xcodeDir)).stackSignals.hasSwift, true);
+  });
+});
+
+test('TJ-1962: attributes brownfield #subpack skills via skills-lock.json and unambiguous skillNames', async () => {
+  const injectedKeys = [
+    'vercel-labs/agent-skills#writing-guidelines',
+    'vercel-labs/agent-skills#react-web',
+    'synthetic/pack-a',
+    'synthetic/pack-b',
+  ];
+  const previousEntries = new Map(
+    injectedKeys.map((key) => [key, CURATED_SKILLS[key]]),
+  );
+
+  CURATED_SKILLS['vercel-labs/agent-skills#writing-guidelines'] = {
+    source: 'vercel-labs/agent-skills#writing-guidelines',
+    url: 'https://github.com/vercel-labs/agent-skills.git',
+    label: 'Writing Guidelines',
+    kind: 'craft',
+    defaultWhen: 'always',
+    includePaths: ['skills/writing-guidelines/**'],
+    excludePaths: [],
+    skillNames: ['writing-guidelines'],
+    description: 'Writing guidelines.',
+  };
+  CURATED_SKILLS['vercel-labs/agent-skills#react-web'] = {
+    source: 'vercel-labs/agent-skills#react-web',
+    url: 'https://github.com/vercel-labs/agent-skills.git',
+    label: 'React Web',
+    kind: 'craft',
+    defaultWhen: 'hasReact',
+    includePaths: ['skills/react-best-practices/**', 'skills/composition-patterns/**'],
+    excludePaths: [],
+    skillNames: ['composition-patterns', 'react-best-practices'],
+    description: 'React web craft.',
+  };
+  CURATED_SKILLS['synthetic/pack-a'] = {
+    source: 'synthetic/pack-a',
+    url: 'https://github.com/synthetic/pack-a.git',
+    label: 'Pack A',
+    kind: 'craft',
+    defaultWhen: null,
+    includePaths: [],
+    excludePaths: [],
+    skillNames: ['shared-skill'],
+    description: 'Synthetic pack A.',
+  };
+  CURATED_SKILLS['synthetic/pack-b'] = {
+    source: 'synthetic/pack-b',
+    url: 'https://github.com/synthetic/pack-b.git',
+    label: 'Pack B',
+    kind: 'craft',
+    defaultWhen: null,
+    includePaths: [],
+    excludePaths: [],
+    skillNames: ['shared-skill'],
+    description: 'Synthetic pack B.',
+  };
+
+  try {
+    await withTempDir('reporig-inspect-subpack-brownfield-', async (baseDir) => {
+      const subpackLockDir = path.join(baseDir, 'subpack-lock');
+      writeFiles(subpackLockDir, {
+        'skills-lock.json': JSON.stringify(
+          {
+            version: 1,
+            skills: {
+              'writing-guidelines': {
+                source: 'vercel-labs/agent-skills',
+                sourceType: 'github',
+              },
+              'deploy-to-vercel': {
+                source: 'vercel-labs/agent-skills',
+                sourceType: 'github',
+              },
+            },
+          },
+          null,
+          2,
+        ),
+        '.agents/skills/writing-guidelines/SKILL.md': '---\nname: writing-guidelines\n---\n',
+        '.agents/skills/deploy-to-vercel/SKILL.md': '---\nname: deploy-to-vercel\n---\n',
+      });
+
+      const lockRes = await inspectRepo(subpackLockDir);
+      assert.deepEqual(lockRes.brownfield.skills.recognizedPacks, [
+        {
+          source: 'vercel-labs/agent-skills',
+          url: 'https://github.com/vercel-labs/agent-skills.git',
+          kind: 'custom',
+          matchedSkills: ['deploy-to-vercel'],
+          via: 'skills-lock',
+        },
+        {
+          source: 'vercel-labs/agent-skills#writing-guidelines',
+          url: 'https://github.com/vercel-labs/agent-skills.git',
+          kind: 'craft',
+          matchedSkills: ['writing-guidelines'],
+          via: 'skills-lock',
+        },
+      ]);
+
+      const unlockedDir = path.join(baseDir, 'subpack-unlocked');
+      writeFiles(unlockedDir, {
+        '.agents/skills/composition-patterns/SKILL.md':
+          '---\nname: composition-patterns\n---\n',
+        '.agents/skills/react-best-practices/SKILL.md':
+          '---\nname: react-best-practices\n---\n',
+        '.agents/skills/shared-skill/SKILL.md': '---\nname: shared-skill\n---\n',
+      });
+
+      const unlockedRes = await inspectRepo(unlockedDir);
+      assert.deepEqual(unlockedRes.brownfield.skills.recognizedPacks, [
+        {
+          source: 'vercel-labs/agent-skills#react-web',
+          url: 'https://github.com/vercel-labs/agent-skills.git',
+          kind: 'craft',
+          matchedSkills: ['composition-patterns', 'react-best-practices'],
+          via: 'catalog-match',
+        },
+      ]);
+      assert.deepEqual(unlockedRes.brownfield.skills.customSkills, [
+        { name: 'shared-skill', locations: ['.agents/skills'] },
+      ]);
+    });
+  } finally {
+    for (const [key, prev] of previousEntries.entries()) {
+      if (prev === undefined) {
+        delete CURATED_SKILLS[key];
+      } else {
+        CURATED_SKILLS[key] = prev;
+      }
+    }
+  }
 });
 
 test('inspect.mjs and inspect.test.mjs contain zero em dashes and zero spaced hyphens', () => {
