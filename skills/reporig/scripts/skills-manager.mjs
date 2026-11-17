@@ -20,6 +20,9 @@ const SKIPPED_DISCOVERY_DIRS = new Set([
   'archive',
   'examples',
   'tests',
+  'test',
+  'fixtures',
+  'vendored',
   'node_modules',
   '.git',
 ]);
@@ -448,6 +451,71 @@ function walkSkillSearchRoot(cloneRoot, searchRoot, includeMatchers, excludeMatc
   return found;
 }
 
+function discoverDirectChildSkills(cloneRoot, includeMatchers, excludeMatchers) {
+  let realCloneRoot;
+  try {
+    realCloneRoot = fs.realpathSync(cloneRoot);
+  } catch {
+    realCloneRoot = path.resolve(cloneRoot);
+  }
+
+  let entries;
+  try {
+    entries = fs.readdirSync(cloneRoot, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  const reservedNames = new Set(['skills', 'plugins', 'plugin', 'template']);
+  const found = [];
+
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+
+  for (const entry of entries) {
+    if (
+      entry.name.startsWith('.') ||
+      SKIPPED_DISCOVERY_DIRS.has(entry.name) ||
+      reservedNames.has(entry.name) ||
+      entry.isSymbolicLink() ||
+      !entry.isDirectory()
+    ) {
+      continue;
+    }
+
+    const childDir = path.join(cloneRoot, entry.name);
+    try {
+      const realChild = fs.realpathSync(childDir);
+      if (
+        realChild !== realCloneRoot &&
+        !realChild.startsWith(`${realCloneRoot}${path.sep}`)
+      ) {
+        continue;
+      }
+    } catch {
+      continue;
+    }
+
+    if (!isFile(path.join(childDir, 'SKILL.md'))) {
+      continue;
+    }
+
+    const relDir = toPosixPath(path.relative(cloneRoot, childDir));
+    const relFile = `${relDir}/SKILL.md`;
+    const safeName = sanitizeSkillName(entry.name);
+    if (
+      SAFE_SKILL_NAME_RE.test(safeName) &&
+      passesPathFilters(relDir, relFile, includeMatchers, excludeMatchers)
+    ) {
+      found.push({
+        name: safeName,
+        sourceDir: childDir,
+      });
+    }
+  }
+
+  return found;
+}
+
 export function discoverSkillsInClone(cloneDir, options = {}) {
   if (typeof cloneDir !== 'string' || cloneDir.trim().length === 0) {
     return [];
@@ -475,7 +543,32 @@ export function discoverSkillsInClone(cloneDir, options = {}) {
     }
   }
 
-  // Priority 2: root SKILL.md
+  // Priority 2: plugins/**/skills/**/SKILL.md and plugin/**/skills/**/SKILL.md
+  const discoveredInPlugins = [];
+  for (const pluginFolder of ['plugins', 'plugin']) {
+    const pluginRoot = path.join(resolvedCloneDir, pluginFolder);
+    if (isDirectory(pluginRoot)) {
+      discoveredInPlugins.push(
+        ...walkSkillSearchRoot(
+          resolvedCloneDir,
+          pluginRoot,
+          includeMatchers,
+          excludeMatchers,
+        ),
+      );
+    }
+  }
+  if (discoveredInPlugins.length > 0) {
+    discoveredInPlugins.sort((a, b) => {
+      if (a.name !== b.name) {
+        return a.name < b.name ? -1 : 1;
+      }
+      return a.sourceDir < b.sourceDir ? -1 : a.sourceDir > b.sourceDir ? 1 : 0;
+    });
+    return discoveredInPlugins;
+  }
+
+  // Priority 3: root SKILL.md or direct 1-level <skill>/SKILL.md subdirectories
   const rootSkillMd = path.join(resolvedCloneDir, 'SKILL.md');
   if (isFile(rootSkillMd)) {
     if (passesPathFilters('.', 'SKILL.md', includeMatchers, excludeMatchers)) {
@@ -509,7 +602,16 @@ export function discoverSkillsInClone(cloneDir, options = {}) {
     }
   }
 
-  // Priority 3: .agents/skills/**/SKILL.md or .claude/skills/**/SKILL.md (only when not an installed workspace unless explicitly included)
+  const directChildSkills = discoverDirectChildSkills(
+    resolvedCloneDir,
+    includeMatchers,
+    excludeMatchers,
+  );
+  if (directChildSkills.length > 0) {
+    return directChildSkills;
+  }
+
+  // Priority 4: .agents/skills/**/SKILL.md or .claude/skills/**/SKILL.md (only when not an installed workspace unless explicitly included)
   const hasWorkspaceManifest =
     isFile(path.join(resolvedCloneDir, '.agents', 'reporig.json')) ||
     isFile(path.join(resolvedCloneDir, 'skills-lock.json'));
@@ -560,7 +662,12 @@ export function discoverSkillsInClone(cloneDir, options = {}) {
 
 function extractFallbackNameFromPack(pack) {
   if (typeof pack?.source === 'string' && pack.source.trim().length > 0) {
-    const parts = pack.source.trim().split('/').filter(Boolean);
+    const [baseSource = '', subpackRaw = ''] = pack.source.trim().split('#');
+    const subpackClean = sanitizeSkillName(subpackRaw);
+    if (subpackClean && SAFE_SKILL_NAME_RE.test(subpackClean)) {
+      return subpackClean;
+    }
+    const parts = baseSource.split('/').filter(Boolean);
     const lastPart = parts.at(-1) ?? '';
     const cleaned = sanitizeSkillName(lastPart.replace(/\.git$/i, ''));
     if (SAFE_SKILL_NAME_RE.test(cleaned)) {
@@ -581,18 +688,22 @@ function extractFallbackNameFromPack(pack) {
 function derivePackSlugCandidates(source) {
   const candidates = [];
   if (typeof source === 'string' && source.trim().length > 0) {
-    const parts = source
-      .trim()
+    const [baseSource = '', subpackRaw = ''] = source.trim().split('#');
+    const parts = baseSource
       .replace(/\.git$/i, '')
       .split('/')
       .filter(Boolean);
     const repoSlug = sanitizeSkillName(parts.at(-1) ?? '');
     const ownerRepoSlug = sanitizeSkillName(parts.join('-'));
+    const subpackSlug = sanitizeSkillName(subpackRaw);
     if (SAFE_SKILL_NAME_RE.test(repoSlug)) {
       candidates.push(repoSlug);
     }
-    if (SAFE_SKILL_NAME_RE.test(ownerRepoSlug) && ownerRepoSlug !== repoSlug) {
+    if (SAFE_SKILL_NAME_RE.test(ownerRepoSlug) && !candidates.includes(ownerRepoSlug)) {
       candidates.push(ownerRepoSlug);
+    }
+    if (SAFE_SKILL_NAME_RE.test(subpackSlug) && !candidates.includes(subpackSlug)) {
+      candidates.push(subpackSlug);
     }
   }
   candidates.push('pack');
@@ -955,8 +1066,12 @@ function discoverAndFilterPackSkills(cloneDir, pack, allPacks, spinePrecedence) 
     fallbackName,
   });
 
+  const selectedFiltered = Array.isArray(pack?.selectedSkills)
+    ? discovered.filter((skill) => pack.selectedSkills.includes(skill.name))
+    : discovered;
+
   return filterPackSkillsForMultiSpine(
-    discovered,
+    selectedFiltered,
     pack,
     allPacks,
     spinePrecedence,
@@ -1025,9 +1140,11 @@ function collectKnownCatalogSkillsForPacks(configuredPacks, spinePrecedence) {
     const source = typeof pack?.source === 'string' ? pack.source.trim() : '';
     const curatedSpine = CURATED_SPINES[source];
     if (curatedSpine?.stageSkills) {
-      const allSpineSkills = Object.values(curatedSpine.stageSkills)
-        .flat()
-        .map((name) => ({ name }));
+      const rawSpineNames = Object.values(curatedSpine.stageSkills).flat();
+      const filteredSpineNames = Array.isArray(pack?.selectedSkills)
+        ? rawSpineNames.filter((name) => pack.selectedSkills.includes(name))
+        : rawSpineNames;
+      const allSpineSkills = filteredSpineNames.map((name) => ({ name }));
       const kept = filterPackSkillsForMultiSpine(
         allSpineSkills,
         pack,
@@ -1040,9 +1157,18 @@ function collectKnownCatalogSkillsForPacks(configuredPacks, spinePrecedence) {
         }
       }
     } else if (CURATED_SKILLS[source]) {
-      const slug = sanitizeSkillName(source.split('/').at(-1) ?? '');
-      if (slug !== 'reporig' && SAFE_SKILL_NAME_RE.test(slug)) {
-        known.add(slug);
+      const curatedSkill = CURATED_SKILLS[source];
+      const baseNames =
+        Array.isArray(curatedSkill.skillNames) && curatedSkill.skillNames.length > 0
+          ? curatedSkill.skillNames
+          : [sanitizeSkillName(source.split('#')[0].split('/').at(-1) ?? '')];
+      const effectiveNames = Array.isArray(pack?.selectedSkills)
+        ? baseNames.filter((name) => pack.selectedSkills.includes(name))
+        : baseNames;
+      for (const slug of effectiveNames) {
+        if (slug !== 'reporig' && SAFE_SKILL_NAME_RE.test(slug)) {
+          known.add(slug);
+        }
       }
     }
 
@@ -1203,24 +1329,31 @@ export async function syncSkillPacks({
     // Stage 1: Clone all configured packs into temp directories first so any network or URL error aborts cleanly before mutating .agents/skills
     const stagedClones = [];
     if (!shouldSkipPackClone) {
+      const cloneCacheByUrl = new Map();
       for (let i = 0; i < configuredPacks.length; i += 1) {
         const pack = configuredPacks[i];
-        const cloneDir = path.join(tempRoot, `pack-${i}`);
-        const commitSha = await cloneRepoShallow(
-          pack.url,
-          cloneDir,
-          pack.source || `pack-${i}`,
-        );
+        const urlKey = typeof pack.url === 'string' ? pack.url.trim() : '';
+        let cached = cloneCacheByUrl.get(urlKey);
+        if (!cached) {
+          const cloneDir = path.join(tempRoot, `pack-${cloneCacheByUrl.size}`);
+          const commitSha = await cloneRepoShallow(
+            pack.url,
+            cloneDir,
+            pack.source || `pack-${i}`,
+          );
+          cached = { cloneDir, commitSha };
+          cloneCacheByUrl.set(urlKey, cached);
+        }
         const keptSkills = discoverAndFilterPackSkills(
-          cloneDir,
+          cached.cloneDir,
           pack,
           configuredPacks,
           spinePrecedence,
         );
         stagedClones.push({
           pack,
-          cloneDir,
-          commitSha,
+          cloneDir: cached.cloneDir,
+          commitSha: cached.commitSha,
           keptSkills,
         });
       }
@@ -1388,6 +1521,9 @@ export async function syncSkillPacks({
             : {}),
           ...(Array.isArray(staged.pack.excludePaths)
             ? { excludePaths: [...staged.pack.excludePaths] }
+            : {}),
+          ...(Array.isArray(staged.pack.selectedSkills)
+            ? { selectedSkills: [...staged.pack.selectedSkills] }
             : {}),
         });
       }
@@ -1728,15 +1864,28 @@ export async function checkPackUpdates(options = {}) {
 
   const packs = Array.isArray(config?.skills?.packs) ? config.skills.packs : [];
   const updates = [];
+  const remoteShaCache = new Map();
 
   for (const pack of packs) {
     const currentSha =
       typeof pack.commitSha === 'string' && pack.commitSha.trim().length > 0
         ? pack.commitSha.trim().toLowerCase()
         : null;
+    const urlKey = typeof pack.url === 'string' ? pack.url.trim() : '';
 
-    try {
-      const remoteSha = await queryRemoteHeadSha(pack.url);
+    let cachedResult = remoteShaCache.get(urlKey);
+    if (!cachedResult) {
+      try {
+        const remoteSha = await queryRemoteHeadSha(pack.url);
+        cachedResult = { ok: true, remoteSha };
+      } catch (err) {
+        cachedResult = { ok: false, err };
+      }
+      remoteShaCache.set(urlKey, cachedResult);
+    }
+
+    if (cachedResult.ok) {
+      const { remoteSha } = cachedResult;
       updates.push({
         source: pack.source,
         url: pack.url,
@@ -1745,14 +1894,14 @@ export async function checkPackUpdates(options = {}) {
         hasUpdate: Boolean(remoteSha && remoteSha !== currentSha),
         error: null,
       });
-    } catch (err) {
+    } else {
       updates.push({
         source: pack.source,
         url: pack.url,
         currentSha,
         remoteSha: null,
         hasUpdate: false,
-        error: formatGitError(err, `Unable to check ${pack.source}`),
+        error: formatGitError(cachedResult.err, `Unable to check ${pack.source}`),
       });
     }
   }
@@ -1912,24 +2061,35 @@ export async function updateInstalledPacks(options = {}) {
   try {
     // Stage 1: Clone all targeted packs first so failures abort cleanly before mutating .agents/skills
     const stagedByIndex = new Map();
+    const cloneCacheByUrl = new Map();
     for (let i = 0; i < configuredPacks.length; i += 1) {
       const pack = configuredPacks[i];
       if (!targetSourceSet.has(pack.source)) {
         continue;
       }
-      const cloneDir = path.join(tempRoot, `pack-${i}`);
-      const commitSha = await cloneRepoShallow(
-        pack.url,
-        cloneDir,
-        pack.source || `pack-${i}`,
-      );
+      const urlKey = typeof pack.url === 'string' ? pack.url.trim() : '';
+      let cached = cloneCacheByUrl.get(urlKey);
+      if (!cached) {
+        const cloneDir = path.join(tempRoot, `pack-${cloneCacheByUrl.size}`);
+        const commitSha = await cloneRepoShallow(
+          pack.url,
+          cloneDir,
+          pack.source || `pack-${i}`,
+        );
+        cached = { cloneDir, commitSha };
+        cloneCacheByUrl.set(urlKey, cached);
+      }
       const keptSkills = discoverAndFilterPackSkills(
-        cloneDir,
+        cached.cloneDir,
         pack,
         configuredPacks,
         spinePrecedence,
       );
-      stagedByIndex.set(i, { cloneDir, commitSha, keptSkills });
+      stagedByIndex.set(i, {
+        cloneDir: cached.cloneDir,
+        commitSha: cached.commitSha,
+        keptSkills,
+      });
     }
 
     // Optional self-update via effectiveSelfRepoUrl (with local selfSkillDir fallback when offline)
@@ -2083,6 +2243,9 @@ export async function updateInstalledPacks(options = {}) {
           : {}),
         ...(Array.isArray(pack.excludePaths)
           ? { excludePaths: [...pack.excludePaths] }
+          : {}),
+        ...(Array.isArray(pack.selectedSkills)
+          ? { selectedSkills: [...pack.selectedSkills] }
           : {}),
       });
     }
