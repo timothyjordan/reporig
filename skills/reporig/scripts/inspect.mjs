@@ -1,8 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CURATED_SKILLS, CURATED_SPINES } from './catalog.mjs';
+import { CURATED_SKILLS, CURATED_SPINES, SELF_SKILL_NAMES } from './catalog.mjs';
 import { parseConfigFile } from './schema.mjs';
 import { hasValidReporigFence } from './render-agents-md.mjs';
+
+const SELF_SKILL_NAME_SET = new Set(SELF_SKILL_NAMES);
 
 const IGNORED_SCAN_DIRS = new Set([
   '.git',
@@ -1402,13 +1404,13 @@ function classifyBrownfieldSkills({ agentsSkills, claudeSkills, skillsLockParsed
   const { curatedSkillByName, spineSkillSets } = buildCatalogBrownfieldIndex();
   const skillLocations = new Map();
   for (const name of agentsSkills) {
-    if (name === 'reporig') {
+    if (SELF_SKILL_NAME_SET.has(name)) {
       continue;
     }
     skillLocations.set(name, new Set(['.agents/skills']));
   }
   for (const name of claudeSkills) {
-    if (name === 'reporig') {
+    if (SELF_SKILL_NAME_SET.has(name)) {
       continue;
     }
     if (!skillLocations.has(name)) {
@@ -1443,7 +1445,10 @@ function classifyBrownfieldSkills({ agentsSkills, claudeSkills, skillsLockParsed
   }
 
   for (const entry of skillsLockParsed.rawEntries) {
-    if (entry.name === 'reporig' || entry.source === 'timothyjordan/reporig') {
+    if (
+      SELF_SKILL_NAME_SET.has(entry.name) ||
+      entry.source === 'timothyjordan/reporig'
+    ) {
       continue;
     }
     const meta = resolvePackMetaFromLock(
@@ -1658,7 +1663,8 @@ function inspectBrownfield(
       copilotInstructions.exists ||
       skills.claudeSkills.length > 0 ||
       skills.skillsLock.exists ||
-      (!reporigJsonExists && skills.agentsSkills.some((name) => name !== 'reporig')),
+      (!reporigJsonExists &&
+        skills.agentsSkills.some((name) => !SELF_SKILL_NAME_SET.has(name))),
   );
 
   return {

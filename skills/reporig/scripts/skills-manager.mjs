@@ -8,9 +8,12 @@ import {
   CURATED_SPINES,
   SPINE_STAGES,
   REPORIG_REPO_URL,
+  SELF_SKILL_NAMES,
 } from './catalog.mjs';
 
 const execFileAsync = promisify(execFile);
+
+const SELF_SKILL_NAME_SET = new Set(SELF_SKILL_NAMES);
 
 const SAFE_SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -167,7 +170,7 @@ function normalizeSkillFilterOption(option, label) {
         `Unsafe skill directory name rejected in ${label}: "${String(entry)}".`,
       );
     }
-    if (entry !== 'reporig') {
+    if (!SELF_SKILL_NAME_SET.has(entry)) {
       names.add(entry);
     }
   }
@@ -190,7 +193,7 @@ function normalizePruneList(list) {
         `Unsafe skill directory name rejected in pruneSkills: "${String(entry)}".`,
       );
     }
-    if (entry !== 'reporig') {
+    if (!SELF_SKILL_NAME_SET.has(entry)) {
       names.add(entry);
     }
   }
@@ -198,7 +201,7 @@ function normalizePruneList(list) {
 }
 
 function matchesSkillFilter(skillName, normalizedFilter) {
-  if (normalizedFilter === null || skillName === 'reporig') {
+  if (normalizedFilter === null || SELF_SKILL_NAME_SET.has(skillName)) {
     return false;
   }
   if (normalizedFilter === 'all') {
@@ -996,7 +999,7 @@ function collectManagedDirsFromPacks(packs) {
       continue;
     }
     for (const dirName of pack.installedDirs) {
-      if (dirName !== 'reporig' && SAFE_SKILL_NAME_RE.test(dirName)) {
+      if (!SELF_SKILL_NAME_SET.has(dirName) && SAFE_SKILL_NAME_RE.test(dirName)) {
         managed.add(dirName);
       }
     }
@@ -1031,26 +1034,55 @@ async function vendorSelfSkillDirectory(selfSkillDir, skillsRootDir) {
   }
 
   const targetReporigDir = resolveContainedSkillDir(skillsRootDir, 'reporig');
-  if (isSameDirectory(resolvedSource, targetReporigDir)) {
-    return true;
+  const alreadyInPlace = isSameDirectory(resolvedSource, targetReporigDir);
+  let detectedSha = null;
+
+  if (!alreadyInPlace) {
+    fs.mkdirSync(skillsRootDir, { recursive: true });
+    removeEntrySafe(targetReporigDir);
+    copyDirectoryFiltered(
+      resolvedSource,
+      targetReporigDir,
+      resolvedSource,
+      SUBDIR_SKILL_COPY_EXCLUDES,
+    );
   }
 
-  fs.mkdirSync(skillsRootDir, { recursive: true });
-  removeEntrySafe(targetReporigDir);
-  copyDirectoryFiltered(
-    resolvedSource,
-    targetReporigDir,
-    resolvedSource,
-    SUBDIR_SKILL_COPY_EXCLUDES,
-  );
-
   const copiedShaPath = path.join(targetReporigDir, REPORIG_SHA_FILE);
-  if (!isFile(copiedShaPath)) {
-    const detectedSha = await resolveLocalGitHeadSha(resolvedSource);
+  if (isFile(copiedShaPath)) {
+    detectedSha = fs.readFileSync(copiedShaPath, 'utf8').trim() || null;
+  } else {
+    detectedSha = await resolveLocalGitHeadSha(resolvedSource);
     if (detectedSha) {
       fs.writeFileSync(copiedShaPath, `${detectedSha}\n`, 'utf8');
     }
   }
+
+  for (const siblingName of SELF_SKILL_NAMES) {
+    if (siblingName === 'reporig') {
+      continue;
+    }
+    const siblingSource = path.resolve(resolvedSource, '..', siblingName);
+    if (!isDirectory(siblingSource) || !isFile(path.join(siblingSource, 'SKILL.md'))) {
+      continue;
+    }
+    const targetSiblingDir = resolveContainedSkillDir(skillsRootDir, siblingName);
+    if (!isSameDirectory(siblingSource, targetSiblingDir)) {
+      fs.mkdirSync(skillsRootDir, { recursive: true });
+      removeEntrySafe(targetSiblingDir);
+      copyDirectoryFiltered(
+        siblingSource,
+        targetSiblingDir,
+        siblingSource,
+        SUBDIR_SKILL_COPY_EXCLUDES,
+      );
+    }
+    const siblingShaPath = path.join(targetSiblingDir, REPORIG_SHA_FILE);
+    if (!isFile(siblingShaPath) && detectedSha) {
+      fs.writeFileSync(siblingShaPath, `${detectedSha}\n`, 'utf8');
+    }
+  }
+
   return true;
 }
 
@@ -1090,7 +1122,7 @@ function listValidClaudeSkillDirs(claudeSkillsDir) {
     return [];
   }
   for (const entry of entries) {
-    if (entry.name.startsWith('.') || entry.name === 'reporig') {
+    if (entry.name.startsWith('.') || SELF_SKILL_NAME_SET.has(entry.name)) {
       continue;
     }
     if (!SAFE_SKILL_NAME_RE.test(entry.name)) {
@@ -1152,7 +1184,7 @@ function collectKnownCatalogSkillsForPacks(configuredPacks, spinePrecedence) {
         spinePrecedence,
       );
       for (const item of kept) {
-        if (item.name !== 'reporig' && SAFE_SKILL_NAME_RE.test(item.name)) {
+        if (!SELF_SKILL_NAME_SET.has(item.name) && SAFE_SKILL_NAME_RE.test(item.name)) {
           known.add(item.name);
         }
       }
@@ -1166,7 +1198,7 @@ function collectKnownCatalogSkillsForPacks(configuredPacks, spinePrecedence) {
         ? baseNames.filter((name) => pack.selectedSkills.includes(name))
         : baseNames;
       for (const slug of effectiveNames) {
-        if (slug !== 'reporig' && SAFE_SKILL_NAME_RE.test(slug)) {
+        if (!SELF_SKILL_NAME_SET.has(slug) && SAFE_SKILL_NAME_RE.test(slug)) {
           known.add(slug);
         }
       }
@@ -1174,7 +1206,7 @@ function collectKnownCatalogSkillsForPacks(configuredPacks, spinePrecedence) {
 
     if (Array.isArray(pack?.installedDirs)) {
       for (const dirName of pack.installedDirs) {
-        if (dirName !== 'reporig' && SAFE_SKILL_NAME_RE.test(dirName)) {
+        if (!SELF_SKILL_NAME_SET.has(dirName) && SAFE_SKILL_NAME_RE.test(dirName)) {
           known.add(dirName);
         }
       }
@@ -1231,7 +1263,7 @@ export function previewBrownfieldSkillOps({
   const existingAgentsFolders = new Set(
     [...listExistingSkillFolders(skillsRootDir)].filter(
       (name) =>
-        name !== 'reporig' &&
+        !SELF_SKILL_NAME_SET.has(name) &&
         SAFE_SKILL_NAME_RE.test(name) &&
         !pruneSet.has(name),
     ),
@@ -1445,7 +1477,7 @@ export async function syncSkillPacks({
     if (!shouldSkipPackClone && normalizedAdopt !== null) {
       for (const folder of existingFolders) {
         if (
-          folder !== 'reporig' &&
+          !SELF_SKILL_NAME_SET.has(folder) &&
           incomingSkillNames.has(folder) &&
           matchesSkillFilter(folder, normalizedAdopt)
         ) {
@@ -1461,7 +1493,11 @@ export async function syncSkillPacks({
       }
     }
     if (vendoredSelf) {
-      claimedDirs.add('reporig');
+      for (const selfName of SELF_SKILL_NAMES) {
+        if (isDirectory(path.join(skillsRootDir, selfName))) {
+          claimedDirs.add(selfName);
+        }
+      }
     }
 
     if (stagedClones.length > 0) {
@@ -1535,7 +1571,7 @@ export async function syncSkillPacks({
       isSeparateClaudeSkillsDir(skillsRootDir, claudeSkillsDir)
     ) {
       for (const entryName of listExistingSkillFolders(claudeSkillsDir)) {
-        if (entryName === 'reporig' || !SAFE_SKILL_NAME_RE.test(entryName)) {
+        if (SELF_SKILL_NAME_SET.has(entryName) || !SAFE_SKILL_NAME_RE.test(entryName)) {
           continue;
         }
         const targeted =
@@ -1567,8 +1603,10 @@ export async function syncSkillPacks({
     const migratedClaudeDirs = [...migratedClaudeSet].sort(lexCompare);
 
     const managedForBridge = new Set(collectManagedDirsFromPacks(updatedPacks));
-    if (isDirectory(path.join(skillsRootDir, 'reporig'))) {
-      managedForBridge.add('reporig');
+    for (const selfName of SELF_SKILL_NAMES) {
+      if (isDirectory(path.join(skillsRootDir, selfName))) {
+        managedForBridge.add(selfName);
+      }
     }
     syncClaudeSkillsBridge({
       cwd: repoRoot,
@@ -1972,26 +2010,47 @@ async function cloneAndVendorSelfFromRemote(remoteUrl, tempRoot, skillsRootDir) 
     selfCloneDir,
     'timothyjordan/reporig',
   );
-  const candidateSubdir = path.join(selfCloneDir, 'skills', 'reporig');
-  const sourceForSelf = isDirectory(candidateSubdir)
-    ? candidateSubdir
-    : selfCloneDir;
-  const targetReporigDir = resolveContainedSkillDir(skillsRootDir, 'reporig');
+  const candidateSkillsParent = path.join(selfCloneDir, 'skills');
+  const hasSkillsSubdirLayout = isDirectory(
+    path.join(candidateSkillsParent, 'reporig'),
+  );
   fs.mkdirSync(skillsRootDir, { recursive: true });
-  removeEntrySafe(targetReporigDir);
-  copyDirectoryFiltered(
-    sourceForSelf,
-    targetReporigDir,
-    selfCloneDir,
-    isSameDirectory(sourceForSelf, selfCloneDir)
-      ? ROOT_SKILL_COPY_EXCLUDES
-      : SUBDIR_SKILL_COPY_EXCLUDES,
-  );
-  fs.writeFileSync(
-    path.join(targetReporigDir, REPORIG_SHA_FILE),
-    `${selfCommitSha}\n`,
-    'utf8',
-  );
+
+  if (hasSkillsSubdirLayout) {
+    for (const selfName of SELF_SKILL_NAMES) {
+      const candidateSubdir = path.join(candidateSkillsParent, selfName);
+      if (!isDirectory(candidateSubdir)) {
+        continue;
+      }
+      const targetSelfDir = resolveContainedSkillDir(skillsRootDir, selfName);
+      removeEntrySafe(targetSelfDir);
+      copyDirectoryFiltered(
+        candidateSubdir,
+        targetSelfDir,
+        selfCloneDir,
+        SUBDIR_SKILL_COPY_EXCLUDES,
+      );
+      fs.writeFileSync(
+        path.join(targetSelfDir, REPORIG_SHA_FILE),
+        `${selfCommitSha}\n`,
+        'utf8',
+      );
+    }
+  } else {
+    const targetReporigDir = resolveContainedSkillDir(skillsRootDir, 'reporig');
+    removeEntrySafe(targetReporigDir);
+    copyDirectoryFiltered(
+      selfCloneDir,
+      targetReporigDir,
+      selfCloneDir,
+      ROOT_SKILL_COPY_EXCLUDES,
+    );
+    fs.writeFileSync(
+      path.join(targetReporigDir, REPORIG_SHA_FILE),
+      `${selfCommitSha}\n`,
+      'utf8',
+    );
+  }
   return selfCommitSha;
 }
 
@@ -2146,8 +2205,10 @@ export async function updateInstalledPacks(options = {}) {
         claimedDirs.add(folderName);
       }
     }
-    if (isDirectory(path.join(skillsRootDir, 'reporig'))) {
-      claimedDirs.add('reporig');
+    for (const selfName of SELF_SKILL_NAMES) {
+      if (isDirectory(path.join(skillsRootDir, selfName))) {
+        claimedDirs.add(selfName);
+      }
     }
 
     // Claim untouched packs' installedDirs so refreshed packs never collide with them
@@ -2168,7 +2229,7 @@ export async function updateInstalledPacks(options = {}) {
         ? configuredPacks[idx].installedDirs
         : [];
       for (const oldDir of oldDirs) {
-        if (oldDir === 'reporig' || !SAFE_SKILL_NAME_RE.test(oldDir)) {
+        if (SELF_SKILL_NAME_SET.has(oldDir) || !SAFE_SKILL_NAME_RE.test(oldDir)) {
           continue;
         }
         const oldPath = resolveContainedSkillDir(skillsRootDir, oldDir);
@@ -2251,8 +2312,10 @@ export async function updateInstalledPacks(options = {}) {
     }
 
     const managedAfterUpdate = new Set(collectManagedDirsFromPacks(resultPacks));
-    if (isDirectory(path.join(skillsRootDir, 'reporig'))) {
-      managedAfterUpdate.add('reporig');
+    for (const selfName of SELF_SKILL_NAMES) {
+      if (isDirectory(path.join(skillsRootDir, selfName))) {
+        managedAfterUpdate.add(selfName);
+      }
     }
     const removedDuringUpdate = [...allKnownManaged].filter(
       (dirName) => !managedAfterUpdate.has(dirName),

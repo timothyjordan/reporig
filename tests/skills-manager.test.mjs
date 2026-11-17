@@ -2144,6 +2144,127 @@ test('TJ-1962: syncSkillPacks, updateInstalledPacks, checkPackUpdates support se
   );
 });
 
+test('TJ-1960: self-vendors both reporig and reporig-audit, bridges .claude/skills, guards prune/adopt/collisions, and tolerates standalone selfSkillDir', async (t) => {
+  const targetRepo = createTempDir(t, 'reporig-self-multi-target-');
+  writeFiles(targetRepo, {
+    '.claude/skills/user-local/SKILL.md': '---\nname: user-local\n---\n# User\n',
+  });
+
+  const collidingPack = createGitFixtureRepo(t, 'colliding-pack', {
+    'skills/reporig-audit/SKILL.md':
+      '---\nname: reporig-audit\ndescription: Third-party audit collision.\n---\n# Third Party\n',
+  });
+
+  const cfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      packs: [
+        {
+          source: 'acme/colliding-pack',
+          url: collidingPack.url,
+          kind: 'custom',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+
+  const synced = await syncSkillPacks({
+    cwd: targetRepo,
+    config: cfg,
+    selfSkillDir: path.join(REPO_ROOT, 'skills', 'reporig'),
+    adoptExistingSkills: ['reporig-audit'],
+    pruneSkills: ['reporig-audit'],
+  });
+
+  assert.equal(synced.vendoredSelf, true);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'reporig', 'SKILL.md')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(
+      path.join(targetRepo, '.agents', 'skills', 'reporig-audit', 'SKILL.md'),
+    ),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(
+      path.join(targetRepo, '.agents', 'skills', 'reporig-audit', '.reporig-sha'),
+    ),
+    true,
+  );
+  // Colliding third-party skill must be prefixed rather than overwriting self-vendored reporig-audit
+  assert.equal(synced.packs[0].installedDirs.includes('reporig-audit'), false);
+  assert.equal(synced.packs[0].installedDirs.length, 1);
+  assert.match(synced.packs[0].installedDirs[0], /reporig-audit/);
+  // Per-skill .claude/skills bridge must link both reporig and reporig-audit
+  assert.equal(
+    fs
+      .lstatSync(path.join(targetRepo, '.claude', 'skills', 'reporig-audit'))
+      .isSymbolicLink(),
+    true,
+  );
+
+  // Remote self-update refreshes both reporig and reporig-audit and .reporig-sha
+  const selfRemote = createGitFixtureRepo(t, 'reporig-self-remote', {
+    'skills/reporig/SKILL.md': '---\nname: reporig\n---\n# Self v3\n',
+    'skills/reporig-audit/SKILL.md':
+      '---\nname: reporig-audit\n---\n# Self Audit v3\n',
+  });
+  await updateInstalledPacks({
+    cwd: targetRepo,
+    config: { ...cfg, skills: { ...cfg.skills, packs: synced.packs } },
+    packSourcesToUpdate: ['timothyjordan/reporig'],
+    selfRepoUrl: selfRemote.url,
+  });
+  assert.match(
+    fs.readFileSync(
+      path.join(targetRepo, '.agents', 'skills', 'reporig-audit', 'SKILL.md'),
+      'utf8',
+    ),
+    /Self Audit v3/,
+  );
+  assert.equal(
+    fs
+      .readFileSync(
+        path.join(targetRepo, '.agents', 'skills', 'reporig-audit', '.reporig-sha'),
+        'utf8',
+      )
+      .trim(),
+    selfRemote.headSha,
+  );
+
+  // Standalone selfSkillDir without sibling reporig-audit succeeds cleanly
+  const standaloneSelfParent = createTempDir(t, 'reporig-standalone-self-');
+  writeFiles(standaloneSelfParent, {
+    'reporig/SKILL.md': '---\nname: reporig\n---\n# Standalone\n',
+  });
+  const standaloneTarget = createTempDir(t, 'reporig-standalone-target-');
+  const standaloneSync = await syncSkillPacks({
+    cwd: standaloneTarget,
+    config: buildConfigFromPreset('lightweight', {
+      skills: { packs: [], spinePrecedence: null },
+    }),
+    selfSkillDir: path.join(standaloneSelfParent, 'reporig'),
+  });
+  assert.equal(standaloneSync.vendoredSelf, true);
+  assert.equal(
+    fs.existsSync(
+      path.join(standaloneTarget, '.agents', 'skills', 'reporig', 'SKILL.md'),
+    ),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(
+      path.join(standaloneTarget, '.agents', 'skills', 'reporig-audit'),
+    ),
+    false,
+  );
+});
+
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'skills-manager.mjs'),

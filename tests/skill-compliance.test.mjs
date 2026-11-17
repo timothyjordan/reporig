@@ -36,6 +36,12 @@ const REPO_ROOT = path.resolve(
 );
 
 const SKILL_MD_PATH = path.join(REPO_ROOT, 'skills', 'reporig', 'SKILL.md');
+const AUDIT_SKILL_MD_PATH = path.join(
+  REPO_ROOT,
+  'skills',
+  'reporig-audit',
+  'SKILL.md',
+);
 const AGENTS_MD_PATH = path.join(REPO_ROOT, 'AGENTS.md');
 const CLAUDE_MD_PATH = path.join(REPO_ROOT, 'CLAUDE.md');
 const REPORIG_JSON_PATH = path.join(REPO_ROOT, '.agents', 'reporig.json');
@@ -109,6 +115,45 @@ test('skills/reporig/SKILL.md has valid frontmatter obeying CSO discovery rules'
       `Description must not leak internal workflow term "${leakedProcessTerm}"`,
     );
   }
+});
+
+test('skills/reporig-audit/SKILL.md obeys CSO discovery rules, resolves cli.mjs audit without duplicating scripts, and stays read-only', () => {
+  assert.equal(
+    fs.existsSync(AUDIT_SKILL_MD_PATH),
+    true,
+    'Expected skills/reporig-audit/SKILL.md to exist',
+  );
+  assert.equal(
+    fs.existsSync(path.join(REPO_ROOT, 'skills', 'reporig-audit', 'scripts')),
+    false,
+    'Expected zero duplicated scripts directory under skills/reporig-audit/',
+  );
+
+  const content = fs.readFileSync(AUDIT_SKILL_MD_PATH, 'utf8');
+  const fm = parseYamlFrontmatter(content);
+  assert.ok(fm, 'Expected valid YAML frontmatter delimited by ---');
+  assert.ok(fm.rawBlock.length <= 1024);
+  assert.equal(fm.fields.name, 'reporig-audit');
+  assert.match(fm.fields.name, /^[a-z0-9-]+$/);
+
+  const description = fm.fields.description ?? '';
+  assert.match(description, /^Use when\s+/);
+  assert.ok(description.length <= 500);
+  for (const leakedTerm of ['cli.mjs', '--dry-run', 'reporig:start']) {
+    assert.equal(
+      description.includes(leakedTerm),
+      false,
+      `Audit skill description must not leak "${leakedTerm}"`,
+    );
+  }
+
+  assert.match(content, /\.\.\/reporig\/scripts\/cli\.mjs/);
+  assert.match(content, /\.agents\/skills\/reporig\/scripts\/cli\.mjs/);
+  assert.match(content, /npx --yes reporig/);
+  assert.match(content, /\baudit\s+--cwd\b/);
+  assert.match(content, /read-only/i);
+  assert.match(content, /selectedSkills/);
+  assert.match(content, /\/reporig\b/);
 });
 
 test('skills/reporig/SKILL.md enforces <skill-dir>/scripts/cli.mjs invocation and fence integrity', () => {
@@ -813,6 +858,7 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
 
   const checkedFiles = [
     SKILL_MD_PATH,
+    AUDIT_SKILL_MD_PATH,
     README_MD_PATH,
     path.join(REPO_ROOT, 'RELEASING.md'),
     AGENTS_MD_PATH,

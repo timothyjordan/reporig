@@ -30,6 +30,7 @@ test('npm pack --dry-run includes exact public files and excludes repo-internal 
     'plugin.json',
     '.claude-plugin/plugin.json',
     'skills/reporig/SKILL.md',
+    'skills/reporig-audit/SKILL.md',
     'skills/reporig/scripts/audit.mjs',
     'skills/reporig/scripts/cli.mjs',
     'skills/reporig/scripts/profiles.mjs',

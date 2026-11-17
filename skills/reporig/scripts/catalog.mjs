@@ -2,6 +2,8 @@ export const REPORIG_VERSION = '0.1.2'; // x-release-please-version
 
 export const REPORIG_REPO_URL = 'https://github.com/timothyjordan/reporig.git';
 
+export const SELF_SKILL_NAMES = ['reporig', 'reporig-audit'];
+
 export const SPINE_STAGES = [
   'discoverySpec',
   'taskBreakdown',
