@@ -9,11 +9,20 @@ import {
   CURATED_SPINES,
   REPORIG_REPO_URL,
   REPORIG_VERSION,
+  SELF_SKILL_NAMES,
   matchesCatalogCondition,
 } from './catalog.mjs';
-import { auditRepo } from './audit.mjs';
+import {
+  auditRepo,
+  discoverScaffoldContextPointers,
+  validateAgentsMdPointers,
+} from './audit.mjs';
 import { findCaseInsensitiveRootFile, inspectRepo } from './inspect.mjs';
-import { applyAgentsMd, applyClaudeMd } from './render-agents-md.mjs';
+import {
+  applyAgentsMd,
+  applyClaudeMd,
+  scanFenceMarkers,
+} from './render-agents-md.mjs';
 import {
   LEGACY_MANAGED_REFERENCE_FILES,
   MANAGED_REFERENCE_FILES,
@@ -79,6 +88,17 @@ const FLAT_ESLINT_CONFIG_FILES = [
 ];
 
 const SAFE_SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const SAFE_REFERENCE_MD_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*\.md$/;
+const RESERVED_SCOPED_TOP_DIRS = new Set([
+  '.git',
+  '.agents',
+  '.claude',
+  '.cursor',
+  '.github',
+  'node_modules',
+  '.worktrees',
+  '.superpowers',
+]);
 const LEGACY_FILE_ALLOWLIST_RE =
   /^(?:\.cursorrules|\.github\/copilot-instructions\.md|skills-lock\.json|\.cursor\/rules\/[A-Za-z0-9_.-]+)$/;
 class CliError extends Error {
@@ -523,6 +543,265 @@ function parseAndValidateLegacyFiles(rawValue, cwd) {
   return [...unique].sort(lexCompare);
 }
 
+function parseAndValidateWriteReferences(rawValues, cwd) {
+  if (!Array.isArray(rawValues) || rawValues.length === 0) {
+    return [];
+  }
+
+  const resolvedCwd = path.resolve(cwd);
+  const realCwd = fs.realpathSync(resolvedCwd);
+  const reservedRefNames = new Set([
+    ...MANAGED_REFERENCE_FILES,
+    ...LEGACY_MANAGED_REFERENCE_FILES,
+  ]);
+
+  for (const relContainer of ['.agents', '.agents/references']) {
+    const containerPath = path.join(resolvedCwd, relContainer);
+    const stat = safeLstat(containerPath);
+    if (!stat) {
+      continue;
+    }
+    if (!stat.isDirectory() && !stat.isSymbolicLink()) {
+      throw new CliError(
+        `Container path "${relContainer}" is not a directory in repository.`,
+      );
+    }
+    let realContainer;
+    try {
+      realContainer = fs.realpathSync(containerPath);
+    } catch {
+      throw new CliError(
+        `Broken symlink on container path "${relContainer}" in --write-reference.`,
+      );
+    }
+    if (
+      realContainer !== realCwd &&
+      !realContainer.startsWith(`${realCwd}${path.sep}`)
+    ) {
+      throw new CliError(
+        `Container symlink "${relContainer}" escapes repository root in --write-reference.`,
+      );
+    }
+    if (!fs.statSync(realContainer).isDirectory()) {
+      throw new CliError(
+        `Container path "${relContainer}" does not resolve to a directory in --write-reference.`,
+      );
+    }
+  }
+
+  const seenNames = new Set();
+  const entries = [];
+
+  for (const rawEntry of rawValues) {
+    if (typeof rawEntry !== 'string') {
+      throw new CliError(
+        'Flag --write-reference expects <name.md>=<scratch-path>.',
+      );
+    }
+    const eqIdx = rawEntry.indexOf('=');
+    if (eqIdx <= 0 || eqIdx === rawEntry.length-1) {
+      throw new CliError(
+        `Invalid --write-reference entry "${rawEntry}"; expected <name.md>=<scratch-path>.`,
+      );
+    }
+    const name = rawEntry.slice(0, eqIdx).trim();
+    const scratchRaw = rawEntry.slice(eqIdx + 1).trim();
+
+    if (!SAFE_REFERENCE_MD_NAME_RE.test(name)) {
+      throw new CliError(
+        `Invalid reference filename "${name}" in --write-reference; expected lowercase kebab-case <name>.md.`,
+      );
+    }
+    if (reservedRefNames.has(name)) {
+      throw new CliError(
+        `Reference filename "${name}" in --write-reference is reserved by reporig managed references.`,
+      );
+    }
+    if (seenNames.has(name)) {
+      throw new CliError(
+        `Duplicate reference filename "${name}" in --write-reference.`,
+      );
+    }
+    seenNames.add(name);
+
+    const scratchPath = path.resolve(scratchRaw);
+    if (!isFile(scratchPath)) {
+      throw new CliError(
+        `Scratch reference file not found for "${name}": ${scratchPath}`,
+      );
+    }
+
+    const targetPath = path.join(resolvedCwd, '.agents', 'references', name);
+    const targetStat = safeLstat(targetPath);
+    if (targetStat && (targetStat.isDirectory() || targetStat.isSymbolicLink())) {
+      throw new CliError(
+        `Target reference path ".agents/references/${name}" cannot be a directory or symlink.`,
+      );
+    }
+
+    const realScratch = fs.realpathSync(scratchPath);
+    if (
+      scratchPath === targetPath ||
+      (targetStat && fs.realpathSync(targetPath) === realScratch)
+    ) {
+      throw new CliError(
+        `Scratch file for "${name}" in --write-reference must be outside .agents/references/${name}.`,
+      );
+    }
+
+    entries.push({
+      name,
+      targetPath,
+      content: fs.readFileSync(scratchPath, 'utf8'),
+    });
+  }
+
+  return entries.sort((a, b) => lexCompare(a.name, b.name));
+}
+
+function parseAndValidateWriteScopedAgents(rawValues, cwd) {
+  if (!Array.isArray(rawValues) || rawValues.length === 0) {
+    return [];
+  }
+
+  const resolvedCwd = path.resolve(cwd);
+  const realCwd = fs.realpathSync(resolvedCwd);
+  const seenDirs = new Set();
+  const entries = [];
+
+  for (const rawEntry of rawValues) {
+    if (typeof rawEntry !== 'string') {
+      throw new CliError(
+        'Flag --write-scoped-agents expects <rel-dir>=<scratch-path>.',
+      );
+    }
+    const eqIdx = rawEntry.indexOf('=');
+    if (eqIdx <= 0 || eqIdx === rawEntry.length-1) {
+      throw new CliError(
+        `Invalid --write-scoped-agents entry "${rawEntry}"; expected <rel-dir>=<scratch-path>.`,
+      );
+    }
+    const relDirInput = rawEntry.slice(0, eqIdx).trim();
+    const scratchRaw = rawEntry.slice(eqIdx + 1).trim();
+
+    if (
+      relDirInput.length === 0 ||
+      relDirInput.includes('\\') ||
+      relDirInput.startsWith('/')
+    ) {
+      throw new CliError(
+        `Invalid relative directory "${relDirInput}" in --write-scoped-agents.`,
+      );
+    }
+    const normalizedRelDir = relDirInput.replace(/^\.\//, '').replace(/\/+$/, '');
+    const parts = normalizedRelDir.split('/');
+    if (
+      normalizedRelDir.length === 0 ||
+      parts.some((part) => part.length === 0 || part === '.' || part === '..')
+    ) {
+      throw new CliError(
+        `Unsafe relative directory "${relDirInput}" in --write-scoped-agents.`,
+      );
+    }
+    if (RESERVED_SCOPED_TOP_DIRS.has(parts[0])) {
+      throw new CliError(
+        `Disallowed reserved directory "${parts[0]}" in --write-scoped-agents.`,
+      );
+    }
+    if (seenDirs.has(normalizedRelDir)) {
+      throw new CliError(
+        `Duplicate target directory "${normalizedRelDir}" in --write-scoped-agents.`,
+      );
+    }
+    seenDirs.add(normalizedRelDir);
+
+    let currentDir = resolvedCwd;
+    for (const seg of parts) {
+      currentDir = path.join(currentDir, seg);
+      const segStat = safeLstat(currentDir);
+      if (!segStat) {
+        throw new CliError(
+          `Target subdirectory does not exist in --write-scoped-agents: "${normalizedRelDir}".`,
+        );
+      }
+      let realSeg;
+      try {
+        realSeg = fs.realpathSync(currentDir);
+      } catch {
+        throw new CliError(
+          `Broken symlink in --write-scoped-agents path: "${normalizedRelDir}".`,
+        );
+      }
+      if (!realSeg.startsWith(`${realCwd}${path.sep}`)) {
+        throw new CliError(
+          `Directory symlink escapes repository root in --write-scoped-agents: "${normalizedRelDir}".`,
+        );
+      }
+      if (!fs.statSync(realSeg).isDirectory()) {
+        throw new CliError(
+          `Path component is not a directory in --write-scoped-agents: "${normalizedRelDir}".`,
+        );
+      }
+    }
+
+    const scratchPath = path.resolve(scratchRaw);
+    if (!isFile(scratchPath)) {
+      throw new CliError(
+        `Scratch scoped AGENTS.md file not found for "${normalizedRelDir}": ${scratchPath}`,
+      );
+    }
+
+    const targetDir = path.join(resolvedCwd, normalizedRelDir);
+    const targetPath = path.join(targetDir, 'AGENTS.md');
+    const targetStat = safeLstat(targetPath);
+    if (targetStat && (targetStat.isDirectory() || targetStat.isSymbolicLink())) {
+      throw new CliError(
+        `Target "${normalizedRelDir}/AGENTS.md" cannot be a directory or symlink.`,
+      );
+    }
+
+    const foundExistingScoped = findCaseInsensitiveRootFile(
+      targetDir,
+      'AGENTS.md',
+    );
+    const realScratch = fs.realpathSync(scratchPath);
+    if (
+      scratchPath === targetPath ||
+      (foundExistingScoped.exists &&
+        foundExistingScoped.fullPath &&
+        fs.realpathSync(foundExistingScoped.fullPath) === realScratch)
+    ) {
+      throw new CliError(
+        `Scratch file for "${normalizedRelDir}" in --write-scoped-agents must be outside ${normalizedRelDir}/AGENTS.md.`,
+      );
+    }
+
+    const content = fs.readFileSync(scratchPath, 'utf8');
+    const { startMatches, endMatches } = scanFenceMarkers(content);
+    if (startMatches.length > 0 || endMatches.length > 0) {
+      throw new CliError(
+        `Scoped AGENTS.md for "${normalizedRelDir}" must not contain reporig fence markers.`,
+      );
+    }
+
+    entries.push({
+      relDir: normalizedRelDir,
+      relFilePath: `${normalizedRelDir}/AGENTS.md`,
+      targetDir,
+      existingFilename: foundExistingScoped.exists
+        ? foundExistingScoped.filename
+        : null,
+      existingContent:
+        foundExistingScoped.exists && foundExistingScoped.fullPath
+          ? readTextIfExists(foundExistingScoped.fullPath)
+          : null,
+      content,
+    });
+  }
+
+  return entries.sort((a, b) => lexCompare(a.relFilePath, b.relFilePath));
+}
+
 function renameCasePreserving(cwd, fromName, toName) {
   if (!fromName || fromName === toName) {
     return;
@@ -624,6 +903,8 @@ function capturePreApplySnapshot(
   existingClaudeMd,
   existingGitignore,
   legacyFilesToRemove,
+  customReferencesToWrite = [],
+  scopedAgentsToWrite = [],
 ) {
   const agentsDir = path.join(cwd, '.agents');
   const refsDir = path.join(agentsDir, 'references');
@@ -642,6 +923,7 @@ function capturePreApplySnapshot(
     path.join(agentsDir, 'reporig.json'),
   );
   const managedReferences = new Map();
+  const customReferences = new Map();
 
   if (hadReferencesDir) {
     for (const managedName of [
@@ -653,7 +935,23 @@ function capturePreApplySnapshot(
         readTextIfExists(path.join(refsDir, managedName)),
       );
     }
+    for (const customRef of customReferencesToWrite) {
+      customReferences.set(
+        customRef.name,
+        readTextIfExists(path.join(refsDir, customRef.name)),
+      );
+    }
+  } else {
+    for (const customRef of customReferencesToWrite) {
+      customReferences.set(customRef.name, null);
+    }
   }
+
+  const scopedAgents = scopedAgentsToWrite.map((entry) => ({
+    targetDir: entry.targetDir,
+    previousFilename: entry.existingFilename,
+    previousContent: entry.existingContent,
+  }));
 
   const legacyFiles = [];
   for (const relPath of legacyFilesToRemove) {
@@ -697,6 +995,8 @@ function capturePreApplySnapshot(
     hadClaudeSkillsEntry,
     claudeSkillsLinkTarget,
     managedReferences,
+    customReferences,
+    scopedAgents,
     legacyFiles,
   };
 }
@@ -743,7 +1043,17 @@ function restorePreApplySnapshot(cwd, snapshot, mutationFlags) {
       snapshot.existingReporigJson,
     );
   }
-  if (mutationFlags.referencesSynced) {
+  if (mutationFlags.scopedAgentsWritten) {
+    for (const scopedEntry of snapshot.scopedAgents) {
+      restoreRootTextFile(
+        scopedEntry.targetDir,
+        'AGENTS.md',
+        scopedEntry.previousFilename,
+        scopedEntry.previousContent,
+      );
+    }
+  }
+  if (mutationFlags.referencesSynced || mutationFlags.customReferencesWritten) {
     const agentsDir = path.join(cwd, '.agents');
     const refsDir = path.join(agentsDir, 'references');
 
@@ -755,29 +1065,39 @@ function restorePreApplySnapshot(cwd, snapshot, mutationFlags) {
         ]) {
           fs.rmSync(path.join(refsDir, managedName), { force: true });
         }
+        for (const [customName] of snapshot.customReferences.entries()) {
+          fs.rmSync(path.join(refsDir, customName), { force: true });
+        }
         if (fs.readdirSync(refsDir).length === 0) {
           fs.rmdirSync(refsDir);
         }
       }
     } else {
       fs.mkdirSync(refsDir, { recursive: true });
-      for (const [managedName, prevContent] of snapshot.managedReferences.entries()) {
-        const targetPath = path.join(refsDir, managedName);
-        if (prevContent === null) {
-          fs.rmSync(targetPath, { force: true });
-        } else {
-          const isExecutableScript = managedName === 'linear-cli.mjs';
-          fs.writeFileSync(targetPath, prevContent, {
-            encoding: 'utf8',
-            ...(isExecutableScript ? { mode: 0o755 } : {}),
-          });
-          if (isExecutableScript) {
-            try {
-              fs.chmodSync(targetPath, 0o755);
-            } catch {
-              // Ignore chmod errors on filesystems without POSIX mode bits.
+      if (mutationFlags.referencesSynced) {
+        for (const [managedName, prevContent] of snapshot.managedReferences.entries()) {
+          const targetPath = path.join(refsDir, managedName);
+          if (prevContent === null) {
+            fs.rmSync(targetPath, { force: true });
+          } else {
+            const isExecutableScript = managedName === 'linear-cli.mjs';
+            fs.writeFileSync(targetPath, prevContent, {
+              encoding: 'utf8',
+              ...(isExecutableScript ? { mode: 0o755 } : {}),
+            });
+            if (isExecutableScript) {
+              try {
+                fs.chmodSync(targetPath, 0o755);
+              } catch {
+                // Ignore chmod errors on filesystems without POSIX mode bits.
+              }
             }
           }
+        }
+      }
+      if (mutationFlags.customReferencesWritten) {
+        for (const [customName, prevContent] of snapshot.customReferences.entries()) {
+          restoreOptionalTextFile(path.join(refsDir, customName), prevContent);
         }
       }
     }
@@ -863,6 +1183,8 @@ async function handleApply(restArgs) {
     'dry-run': { type: 'boolean', default: false },
     'skip-skills': { type: 'boolean', default: false },
     'non-managed-header': { type: 'string' },
+    'write-reference': { type: 'string', multiple: true },
+    'write-scoped-agents': { type: 'string', multiple: true },
     'replace-claude-md': { type: 'boolean', default: false },
     'adopt-skills': { type: 'string' },
     'migrate-claude-skills': { type: 'string' },
@@ -912,6 +1234,14 @@ async function handleApply(restArgs) {
     values['remove-legacy-files'],
     cwd,
   );
+  const customReferencesToWrite = parseAndValidateWriteReferences(
+    values['write-reference'],
+    cwd,
+  );
+  const scopedAgentsToWrite = parseAndValidateWriteScopedAgents(
+    values['write-scoped-agents'],
+    cwd,
+  );
 
   const targetReporigJsonPath = path.join(cwd, '.agents', 'reporig.json');
   const configPath =
@@ -942,6 +1272,14 @@ async function handleApply(restArgs) {
 
   const existingGitignore = readTextIfExists(path.join(cwd, '.gitignore'));
 
+  const greenfieldContextPointers =
+    existingAgentsMd === null && nonManagedHeader === null
+      ? discoverScaffoldContextPointers(cwd, {
+          stagedCustomReferences: customReferencesToWrite.map((r) => r.name),
+          stagedScopedAgents: scopedAgentsToWrite.map((s) => s.relFilePath),
+        })
+      : [];
+
   let agentsMdResult;
   let claudeMdResult;
   let skillPreview;
@@ -950,6 +1288,7 @@ async function handleApply(restArgs) {
       existingContent: existingAgentsMd,
       nonManagedHeader,
       config,
+      contextPointers: greenfieldContextPointers,
     });
     claudeMdResult = applyClaudeMd({
       existingContent: existingClaudeMd,
@@ -992,10 +1331,43 @@ async function handleApply(restArgs) {
   );
 
   const plannedReferenceFiles = [...renderReferenceFiles(config).keys()].sort();
+  const referencesWouldWriteCustom = customReferencesToWrite.map((r) => r.name);
+  const scopedAgentsWouldWrite = scopedAgentsToWrite.map((s) => s.relFilePath);
+
+  const extraLazyDirs =
+    config.providers?.specs?.id === 'in-repo'
+      ? [
+          config.providers.specs.specsDir,
+          config.providers.specs.plansDir,
+        ].filter(Boolean)
+      : [];
+  const pointerValidation = validateAgentsMdPointers(
+    agentsMdResult.content,
+    cwd,
+    {
+      additionalValidPaths: [
+        'CLAUDE.md',
+        ...plannedReferenceFiles.map((f) => `.agents/references/${f}`),
+        ...referencesWouldWriteCustom.map((f) => `.agents/references/${f}`),
+        ...scopedAgentsWouldWrite,
+      ],
+      removedPaths: legacyFilesToRemove,
+      lazyDirs: extraLazyDirs,
+    },
+  );
+  const brokenPointerWarning =
+    pointerValidation.brokenPointers.length > 0
+      ? `AGENTS.md contains broken file or directory pointers: ${pointerValidation.brokenPointers.map((b) => `${b.path} (line ${b.line})`).join(', ')}.`
+      : null;
+
   const gitignoreCheck = computeGitignoreUpdate(existingGitignore);
   const eslintWarning = checkEslintIgnoreHygiene(cwd);
-  const warnings = [
+  const agentsMdWarnings = [
     ...agentsMdResult.warnings,
+    ...(brokenPointerWarning ? [brokenPointerWarning] : []),
+  ];
+  const warnings = [
+    ...agentsMdWarnings,
     ...(eslintWarning ? [eslintWarning] : []),
   ];
 
@@ -1013,7 +1385,7 @@ async function handleApply(restArgs) {
           appendedToUnfencedFile: agentsMdResult.appendedToUnfencedFile,
           reconciledNonManagedHeader: agentsMdResult.reconciledNonManagedHeader,
           wouldNormalizeCaseFrom: agentsWouldNormalizeCaseFrom,
-          warnings: agentsMdResult.warnings,
+          warnings: agentsMdWarnings,
           preview: agentsMdResult.content,
         },
         agentsMdPreview: agentsMdResult.content,
@@ -1027,6 +1399,8 @@ async function handleApply(restArgs) {
         references: {
           planned: plannedReferenceFiles,
         },
+        referencesWouldWriteCustom,
+        scopedAgentsWouldWrite,
         skills: {
           skipped: skipSkills,
           plannedPacks: config.skills.packs.map((pack) => ({
@@ -1064,11 +1438,15 @@ async function handleApply(restArgs) {
     existingClaudeMd,
     existingGitignore,
     legacyFilesToRemove,
+    customReferencesToWrite,
+    scopedAgentsToWrite,
   );
   const mutationFlags = {
     agentsMdWritten: false,
     claudeMdWritten: false,
     referencesSynced: false,
+    customReferencesWritten: false,
+    scopedAgentsWritten: false,
     gitignoreWritten: false,
     claudeBridgeSynced: false,
     legacyFilesRemoved: false,
@@ -1104,6 +1482,27 @@ async function handleApply(restArgs) {
     referencesResult = syncReferences(cwd, config);
     mutationFlags.referencesSynced = true;
 
+    if (customReferencesToWrite.length > 0) {
+      const refsDir = path.join(cwd, '.agents', 'references');
+      fs.mkdirSync(refsDir, { recursive: true });
+      mutationFlags.customReferencesWritten = true;
+      for (const customRef of customReferencesToWrite) {
+        fs.writeFileSync(customRef.targetPath, customRef.content, 'utf8');
+      }
+    }
+
+    if (scopedAgentsToWrite.length > 0) {
+      mutationFlags.scopedAgentsWritten = true;
+      for (const scopedEntry of scopedAgentsToWrite) {
+        writeCanonicalRootFile(
+          scopedEntry.targetDir,
+          'AGENTS.md',
+          scopedEntry.existingFilename,
+          scopedEntry.content,
+        );
+      }
+    }
+
     if (gitignoreCheck.shouldUpdate) {
       fs.writeFileSync(
         path.join(cwd, '.gitignore'),
@@ -1138,8 +1537,10 @@ async function handleApply(restArgs) {
         const existingManaged = config.skills.packs.flatMap((p) =>
           Array.isArray(p.installedDirs) ? p.installedDirs : [],
         );
-        if (isDirectory(path.join(cwd, '.agents', 'skills', 'reporig'))) {
-          existingManaged.push('reporig');
+        for (const selfName of SELF_SKILL_NAMES) {
+          if (isDirectory(path.join(cwd, '.agents', 'skills', selfName))) {
+            existingManaged.push(selfName);
+          }
         }
         syncClaudeSkillsBridge({
           cwd,
@@ -1227,7 +1628,7 @@ async function handleApply(restArgs) {
         appendedToUnfencedFile: agentsMdResult.appendedToUnfencedFile,
         reconciledNonManagedHeader: agentsMdResult.reconciledNonManagedHeader,
         normalizedCaseFrom: agentsWouldNormalizeCaseFrom,
-        warnings: agentsMdResult.warnings,
+        warnings: agentsMdWarnings,
       },
       claudeMd: {
         written: shouldWriteClaude,
@@ -1237,6 +1638,8 @@ async function handleApply(restArgs) {
           : null,
       },
       references: referencesResult,
+      referencesWrittenCustom: referencesWouldWriteCustom,
+      scopedAgentsWritten: scopedAgentsWouldWrite,
       skills: skillsSummary,
       legacyFilesRemoved,
       gitignoreUpdated: gitignoreCheck.shouldUpdate,

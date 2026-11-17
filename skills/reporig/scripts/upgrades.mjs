@@ -5,6 +5,7 @@ import {
   CURATED_SKILLS,
   matchesCatalogCondition,
 } from './catalog.mjs';
+import { auditRepo } from './audit.mjs';
 import { findCaseInsensitiveRootFile } from './inspect.mjs';
 import { validateConfig } from './schema.mjs';
 import {
@@ -630,7 +631,7 @@ function detectLiveSignals({ cwd, config, inspection }) {
     }
   }
 
-  // 5. hygiene:eslint-ignore
+  // 5. hygiene:eslint-ignore and hygiene:progressive-disclosure
   if (cwd) {
     const eslintTarget = detectEslintIgnoreTarget(cwd);
     if (eslintTarget) {
@@ -647,6 +648,43 @@ function detectLiveSignals({ cwd, config, inspection }) {
         requiresSkillSync: false,
         trackInEvaluated: true,
         externalAction: eslintTarget.externalAction,
+        transform: () => {},
+      });
+    }
+
+    let auditReport = null;
+    try {
+      auditReport = auditRepo(cwd);
+    } catch {
+      auditReport = null;
+    }
+    if (auditReport?.needsProgressiveDisclosureMigration) {
+      const triggerIds = auditReport.findings
+        .filter((f) =>
+          [
+            'malformed-reporig-fence',
+            'tier1-over-ceiling',
+            'monolithic-wiki-sections',
+            'broken-context-pointers',
+            'fragmented-always-on-files',
+            'agents-md-unfenced',
+          ].includes(f.id),
+        )
+        .map((f) => f.id);
+      items.push({
+        id: 'hygiene:progressive-disclosure',
+        kind: 'veto',
+        category: 'hygiene',
+        introducedIn: 'unreleased',
+        title: 'Adapt AGENTS.md to Three-Tier Progressive Disclosure',
+        rationale: `Always-on instruction files (${auditReport.tier1.alwaysOnTotalLines} lines) triggered progressive disclosure findings: ${triggerIds.join(', ')}.`,
+        recommendedAction:
+          'Extract deep inline wiki sections into .agents/references/ with Tier 1 Context map pointers via /reporig',
+        changesConfig: false,
+        requiresApply: true,
+        requiresSkillSync: false,
+        trackInEvaluated: true,
+        externalAction: null,
         transform: () => {},
       });
     }
@@ -708,6 +746,16 @@ export function collectBaselineEvaluatedIds(
 
   if (cwd && detectEslintIgnoreTarget(cwd) != null) {
     ids.push('hygiene:eslint-ignore');
+  }
+
+  if (cwd) {
+    try {
+      if (auditRepo(cwd).needsProgressiveDisclosureMigration) {
+        ids.push('hygiene:progressive-disclosure');
+      }
+    } catch {
+      // Ignore audit errors on unreadable or non-existent directories.
+    }
   }
 
   return [...new Set(ids)].sort();
@@ -1040,7 +1088,7 @@ export function draftUpgradedConfig({
       const signal = liveSignalsMap.get(item.id);
       if (signal && typeof signal.transform === 'function') {
         signal.transform(draft, inspection, cwd);
-        if (signal.changesConfig) {
+        if (signal.changesConfig || signal.requiresApply) {
           requiresApply = true;
         }
         if (signal.requiresSkillSync) {

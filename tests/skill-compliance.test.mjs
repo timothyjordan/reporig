@@ -164,6 +164,7 @@ test('skills/reporig/SKILL.md enforces <skill-dir>/scripts/cli.mjs invocation an
 
   for (const subcommand of [
     'inspect',
+    'audit',
     'preset',
     'validate',
     'apply',
@@ -206,7 +207,13 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
   const content = fs.readFileSync(SKILL_MD_PATH, 'utf8');
 
   // Step 0 modes and reset confirmation
-  for (const modeToken of ['"setup"', '"update"', '"invalid-config"', '/reporig reset']) {
+  for (const modeToken of [
+    '"setup"',
+    '"update"',
+    '"invalid-config"',
+    '/reporig reset',
+    '/reporig audit',
+  ]) {
     assert.ok(
       content.includes(modeToken),
       `Expected Step 0 to cover ${modeToken}`,
@@ -448,6 +455,8 @@ test('skills/reporig/SKILL.md and README.md cover brownfield inventory, reconcil
   // 2. All 6 brownfield cli.mjs apply flags documented in both SKILL.md and README.md
   for (const flag of [
     '--non-managed-header',
+    '--write-reference',
+    '--write-scoped-agents',
     '--replace-claude-md',
     '--adopt-skills',
     '--migrate-claude-skills',
@@ -554,6 +563,16 @@ test('skills/reporig/SKILL.md and README.md cover brownfield inventory, reconcil
     readme,
     /brownfield/i,
     'Expected README.md to describe brownfield repository setup and reconciliation',
+  );
+  assert.match(
+    skillMd,
+    /hygiene:progressive-disclosure/,
+    'Expected SKILL.md Update Mode to document hygiene:progressive-disclosure handling',
+  );
+  assert.match(
+    readme,
+    /reporig-audit/,
+    'Expected README.md to document /reporig-audit',
   );
 });
 
@@ -704,6 +723,7 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   );
   for (const subcommand of [
     'inspect',
+    'audit',
     'preset',
     'validate',
     'apply',
@@ -867,7 +887,9 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
     path.join(REPO_ROOT, '.agents', 'references', 'architecture.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli-shim.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
+    path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'audit.mjs'),
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'upgrades.mjs'),
+    path.join(REPO_ROOT, 'tests', 'audit.test.mjs'),
     path.join(REPO_ROOT, 'tests', 'upgrades.test.mjs'),
     path.join(
       REPO_ROOT,
@@ -896,6 +918,20 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
       'superpowers',
       'plans',
       '2026-11-16-comprehensive-spine-and-craft-skills.md',
+    ),
+    path.join(
+      REPO_ROOT,
+      'docs',
+      'superpowers',
+      'specs',
+      '2026-11-16-three-tier-progressive-disclosure-design.md',
+    ),
+    path.join(
+      REPO_ROOT,
+      'docs',
+      'superpowers',
+      'plans',
+      '2026-11-17-three-tier-progressive-disclosure.md',
     ),
     SELF_TEST_PATH,
   ];

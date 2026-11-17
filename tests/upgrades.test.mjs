@@ -12,6 +12,7 @@ import {
   buildConfigFromPreset,
   validateConfig,
 } from '../skills/reporig/scripts/schema.mjs';
+import { applyAgentsMd } from '../skills/reporig/scripts/render-agents-md.mjs';
 import {
   computeGitignoreUpdate,
   detectEslintIgnoreTarget,
@@ -749,6 +750,102 @@ test('TJ-1962: matchesCatalogCondition drives curated-skill signals and signal:p
     assert.equal(
       baselinePgIds.includes(
         'signal:curated-skill:supabase/agent-skills#postgres-best-practices',
+      ),
+      false,
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('TJ-1960: hygiene:progressive-disclosure fires on bloated or wiki-inlined AGENTS.md, records setup declines, and catches post-setup regressions', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-upg-pd-'));
+  try {
+    const config = buildConfigFromPreset('spec-driven', {
+      project: {
+        name: 'pd-app',
+        description: 'Service testing progressive disclosure upgrades.',
+        packageManager: 'pnpm',
+        commands: {
+          install: 'pnpm install',
+          lint: 'pnpm lint',
+          testUnit: 'pnpm test',
+        },
+      },
+      sdlc: {
+        e2eTool: 'none',
+      },
+    });
+    config.reporigVersion = REPORIG_VERSION;
+
+    const cleanAgents = applyAgentsMd({ existingContent: null, config });
+    fs.mkdirSync(path.join(tmp, '.agents'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'AGENTS.md'), cleanAgents.content, 'utf8');
+    fs.writeFileSync(path.join(tmp, 'CLAUDE.md'), '@AGENTS.md\n', 'utf8');
+    fs.writeFileSync(path.join(tmp, '.gitignore'), '.env*\n!.env.example\n', 'utf8');
+
+    // Clean repo at setup time does NOT record hygiene:progressive-disclosure in baseline
+    const cleanBaseline = collectBaselineEvaluatedIds(tmp, {});
+    assert.equal(cleanBaseline.includes('hygiene:progressive-disclosure'), false);
+
+    config.evaluatedUpgrades = cleanBaseline;
+    fs.writeFileSync(
+      path.join(tmp, '.agents', 'reporig.json'),
+      `${JSON.stringify(config, null, 2)}\n`,
+      'utf8',
+    );
+
+    const healthyEval = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: config,
+      config,
+      inspection: {},
+    });
+    assert.equal(healthyEval.hasRecommendations, false);
+
+    // Post-setup regression: team dumps a 35-line inline wiki section into AGENTS.md
+    const wikiLines = Array.from(
+      { length: 35 },
+      (_, idx) => `Inline wiki step ${idx + 1}`,
+    ).join('\n');
+    const regressedAgents = applyAgentsMd({
+      existingContent: null,
+      nonManagedHeader: `# AGENTS.md\n\n## Monolithic Runbook\n\n${wikiLines}\n`,
+      config,
+    });
+    fs.writeFileSync(path.join(tmp, 'AGENTS.md'), regressedAgents.content, 'utf8');
+
+    const regressedEval = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: config,
+      config,
+      inspection: {},
+    });
+    const pdItem = regressedEval.vetoItems.find(
+      (i) => i.id === 'hygiene:progressive-disclosure',
+    );
+    assert.ok(pdItem, 'Expected hygiene:progressive-disclosure veto item');
+    assert.equal(pdItem.category, 'hygiene');
+    assert.equal(pdItem.changesConfig, false);
+    assert.equal(pdItem.requiresApply, true);
+    assert.equal(pdItem.trackInEvaluated, true);
+    assert.match(pdItem.rationale, /monolithic-wiki-sections/);
+
+    // Setup-time brownfield decline: collectBaselineEvaluatedIds includes hygiene:progressive-disclosure when bloated
+    const bloatedBaseline = collectBaselineEvaluatedIds(tmp, {});
+    assert.ok(bloatedBaseline.includes('hygiene:progressive-disclosure'));
+
+    // Once recorded in evaluatedUpgrades (via setup decline or ack-upgrades veto), it does not re-nag
+    const vetoedCfg = { ...config, evaluatedUpgrades: bloatedBaseline };
+    const suppressedEval = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: vetoedCfg,
+      config: vetoedCfg,
+      inspection: {},
+    });
+    assert.equal(
+      suppressedEval.vetoItems.some(
+        (i) => i.id === 'hygiene:progressive-disclosure',
       ),
       false,
     );
