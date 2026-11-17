@@ -30,6 +30,7 @@ test('npm pack --dry-run includes exact public files and excludes repo-internal 
     'plugin.json',
     '.claude-plugin/plugin.json',
     'skills/reporig/SKILL.md',
+    'skills/reporig/scripts/audit.mjs',
     'skills/reporig/scripts/cli.mjs',
     'skills/reporig/scripts/profiles.mjs',
     'skills/reporig/scripts/upgrades.mjs',
@@ -126,6 +127,7 @@ test('bin.reporig points to an executable Node ESM entrypoint documented in READ
     SELF_PATH,
     path.join(REPO_ROOT, 'tests', 'upgrades.test.mjs'),
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'upgrades.mjs'),
+    path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'audit.mjs'),
   ]) {
     assert.equal(fs.existsSync(checkPath), true, `Expected file to exist: ${checkPath}`);
     const text = fs.readFileSync(checkPath, 'utf8');

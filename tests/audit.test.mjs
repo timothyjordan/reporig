@@ -1,0 +1,408 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
+import { applyAgentsMd } from '../skills/reporig/scripts/render-agents-md.mjs';
+import { syncReferences } from '../skills/reporig/scripts/render-references.mjs';
+import {
+  auditRepo,
+  validateAgentsMdPointers,
+  discoverScaffoldContextPointers,
+} from '../skills/reporig/scripts/audit.mjs';
+
+const SELF_PATH = fileURLToPath(import.meta.url);
+const REPO_ROOT = path.resolve(path.dirname(SELF_PATH), '..');
+const CLI_PATH = path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'cli.mjs');
+
+function withTempDir(prefix, fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  try {
+    return fn(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function writeFiles(rootDir, files) {
+  for (const [relPath, content] of Object.entries(files)) {
+    const fullPath = path.join(rootDir, relPath);
+    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+    fs.writeFileSync(fullPath, content, 'utf8');
+  }
+}
+
+test('reports healthy status and zero broken pointers on freshly scaffolded repo with lazy specs/skills dirs', () => {
+  withTempDir('reporig-audit-healthy-', (dir) => {
+    const config = buildConfigFromPreset('adversarial-zero-trust', {
+      project: {
+        name: 'clean-api',
+        description: 'Telemetry ingest service.',
+        packageManager: 'pnpm',
+        commands: {
+          install: 'pnpm install',
+          lint: 'pnpm lint',
+          typecheck: 'pnpm typecheck',
+          testUnit: 'pnpm test',
+        },
+      },
+      providers: {
+        specs: {
+          id: 'in-repo',
+          specsDir: 'docs/superpowers/specs',
+          plansDir: 'docs/superpowers/plans',
+          customName: null,
+          notes: null,
+        },
+      },
+    });
+    const scaffolded = applyAgentsMd({
+      existingContent: null,
+      config,
+      contextPointers: [
+        { label: 'Solutions log', path: 'docs/solutions/' },
+      ],
+    });
+
+    writeFiles(dir, {
+      '.agents/reporig.json': JSON.stringify(config, null, 2),
+      'AGENTS.md': scaffolded.content,
+      'CLAUDE.md': '@AGENTS.md\n',
+    });
+    syncReferences(dir, config);
+
+    const report = auditRepo(dir);
+    assert.equal(report.ok, true);
+    assert.equal(report.status, 'healthy');
+    assert.equal(report.needsProgressiveDisclosureMigration, false);
+    assert.deepEqual(report.tier1.pointers.brokenPointers, []);
+    assert.deepEqual(report.tier1.pointers.unindexedDocs, []);
+    assert.deepEqual(report.findings, []);
+    assert.equal(report.tier1.agentsMd.hasContextMap, true);
+  });
+});
+
+test('handles missing AGENTS.md and malformed reporig fences accurately', () => {
+  withTempDir('reporig-audit-missing-', (dir) => {
+    const emptyReport = auditRepo(dir);
+    assert.equal(emptyReport.status, 'needs-migration');
+    assert.equal(emptyReport.needsProgressiveDisclosureMigration, false);
+    assert.ok(emptyReport.findings.some((f) => f.id === 'missing-agents-md'));
+
+    writeFiles(dir, {
+      'CLAUDE.md': '# Standalone Claude instructions\n\nAlways run tests.\n',
+    });
+    const fragmentedMissingReport = auditRepo(dir);
+    assert.equal(fragmentedMissingReport.status, 'needs-migration');
+    assert.equal(
+      fragmentedMissingReport.needsProgressiveDisclosureMigration,
+      true,
+    );
+    assert.ok(
+      fragmentedMissingReport.findings.some(
+        (f) => f.id === 'fragmented-always-on-files',
+      ),
+    );
+
+    writeFiles(dir, {
+      'AGENTS.md': '# Broken Fence\n<!-- reporig:start -->\nNo end marker\n',
+    });
+    const malformedReport = auditRepo(dir);
+    assert.equal(malformedReport.status, 'needs-migration');
+    assert.equal(malformedReport.needsProgressiveDisclosureMigration, true);
+    assert.ok(
+      malformedReport.findings.some((f) => f.id === 'malformed-reporig-fence'),
+    );
+  });
+});
+
+test('detects tier-1 ceiling bloat, monolithic wiki sections, ASCII trees, broken pointers, fragmented files, and unindexed docs', () => {
+  withTempDir('reporig-audit-bloated-', (dir) => {
+    const runbookLines = Array.from(
+      { length: 40 },
+      (_, idx) => `Step ${idx + 1}: Execute migration verification query.`,
+    ).join('\n');
+
+    const bloatedAgentsMd = [
+      '# AGENTS.md',
+      '',
+      '## This project',
+      '',
+      'Monolithic company wiki anti-pattern fixture.',
+      'See `.agents/references/missing-guide.md` and [Missing API](docs/missing-api.md#auth).',
+      '',
+      '## Database Migration Runbook',
+      '',
+      runbookLines,
+      '',
+      '## Directory Tree',
+      '',
+      '├── src/',
+      '│   └── index.ts',
+      '└── package.json',
+      '',
+      ...Array.from({ length: 95 }, (_, idx) => `Extra rule line ${idx + 1}.`),
+      '',
+    ].join('\n');
+
+    writeFiles(dir, {
+      'AGENTS.md': bloatedAgentsMd,
+      'CLAUDE.md': '# Separate Claude Guide\n\nDuplicate instructions.\n',
+      '.cursorrules': 'Always prefer functional components.\n',
+      '.github/copilot-instructions.md': 'Use TypeScript strict mode.\n',
+      '.cursor/rules/global.mdc':
+        '---\ndescription: Global rule\nalwaysApply: true\n---\nGlobal prose.\n',
+      '.cursor/rules/ui.mdc':
+        '---\ndescription: Scoped UI rule\nglobs: ["src/**/*.tsx"]\n---\nScoped UI prose.\n',
+      'docs/architecture.md': '# Architecture\n\nModular boundaries.\n',
+      '.agents/references/custom-ops.md': '# Ops\n\nDeploy checklist.\n',
+    });
+
+    const report = auditRepo(dir);
+    assert.equal(report.status, 'needs-migration');
+    assert.equal(report.needsProgressiveDisclosureMigration, true);
+    assert.ok(report.tier1.alwaysOnTotalLines > 130);
+    assert.deepEqual(report.tier2.scopedRuleFiles, ['.cursor/rules/ui.mdc']);
+    assert.equal(report.tier1.otherAlwaysOnFiles.length, 4);
+
+    const findingIds = new Set(report.findings.map((f) => f.id));
+    assert.ok(findingIds.has('tier1-over-ceiling'));
+    assert.ok(findingIds.has('monolithic-wiki-sections'));
+    assert.ok(findingIds.has('broken-context-pointers'));
+    assert.ok(findingIds.has('fragmented-always-on-files'));
+    assert.ok(findingIds.has('agents-md-unfenced'));
+    assert.ok(findingIds.has('missing-context-map'));
+
+    const wikiFinding = report.findings.find(
+      (f) => f.id === 'monolithic-wiki-sections',
+    );
+    assert.match(wikiFinding.detail, /Database Migration Runbook/);
+    assert.match(wikiFinding.detail, /Directory Tree/);
+
+    const brokenPaths = report.tier1.pointers.brokenPointers.map((p) => p.path);
+    assert.ok(brokenPaths.includes('.agents/references/missing-guide.md'));
+    assert.ok(brokenPaths.includes('docs/missing-api.md'));
+
+    assert.ok(
+      report.tier1.pointers.unindexedDocs.includes('docs/architecture.md'),
+    );
+    assert.ok(
+      report.tier1.pointers.unindexedDocs.includes(
+        '.agents/references/custom-ops.md',
+      ),
+    );
+  });
+});
+
+test('ignores fenced code blocks, commands, globs, and placeholders during pointer extraction and covers dated spec/solution dirs', () => {
+  withTempDir('reporig-audit-pointers-', (dir) => {
+    const config = buildConfigFromPreset('spec-driven', {
+      sdlc: {
+        autonomy: {
+          protectedPaths: ['src/generated/**'],
+        },
+      },
+    });
+    const base = applyAgentsMd({
+      existingContent: null,
+      config,
+      contextPointers: [
+        { label: 'Architecture', path: 'docs/architecture.md' },
+        { label: 'Compound learnings', path: 'docs/solutions/' },
+      ],
+    });
+    const extraCodeBlock = [
+      '',
+      '```bash',
+      'node scripts/nonexistent-example.mjs --config fake/path.json',
+      '```',
+      'Bootstrap `<APP_DATA_DIR>/bin/linear` or `.agents/references/<topic>.md` or `.agents/references/*.md`.',
+      '',
+    ].join('\n');
+
+    const withCodeFence = base.content.replace(
+      '## Repo boundaries',
+      `${extraCodeBlock}\n## Repo boundaries`,
+    );
+
+    writeFiles(dir, {
+      '.agents/reporig.json': JSON.stringify(config, null, 2),
+      'AGENTS.md': withCodeFence,
+      'CLAUDE.md': '@AGENTS.md\n',
+      'docs/architecture.md': '# Architecture\n',
+      'docs/specs/2026-11-17-feature-design.md': '# Spec\n',
+      'docs/plans/2026-11-17-feature-plan.md': '# Plan\n',
+      'docs/solutions/2026-11-17-fix.md': '# Solution\n',
+    });
+
+    const report = auditRepo(dir);
+    assert.deepEqual(report.tier1.pointers.brokenPointers, []);
+    assert.deepEqual(report.tier1.pointers.unindexedDocs, []);
+    assert.equal(report.status, 'healthy');
+  });
+});
+
+test('detects skill-metadata-bloat, unfilteredMultiSkillPacks, oversized SKILL.md bodies, separate Claude skills, and bloated nested AGENTS.md', () => {
+  withTempDir('reporig-audit-tier2-', (dir) => {
+    const installedGoDirs = Array.from(
+      { length: 22 },
+      (_, idx) => `golang-skill-${idx + 1}`,
+    );
+    const installedUiDirs = Array.from(
+      { length: 20 },
+      (_, idx) => `ui-skill-${idx + 1}`,
+    );
+    const config = buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'samber/cc-skills-golang',
+            url: 'https://github.com/samber/cc-skills-golang.git',
+            kind: 'craft',
+            installedDirs: installedGoDirs,
+            commitSha: '1111111',
+            installedAt: '2026-11-17T00:00:00.000Z',
+          },
+          {
+            source: 'emilkowalski/skills',
+            url: 'https://github.com/emilkowalski/skills.git',
+            kind: 'craft',
+            selectedSkills: installedUiDirs,
+            installedDirs: installedUiDirs,
+            commitSha: '2222222',
+            installedAt: '2026-11-17T00:00:00.000Z',
+          },
+        ],
+        spinePrecedence: null,
+      },
+    });
+    const scaffolded = applyAgentsMd({
+      existingContent: null,
+      config,
+      contextPointers: [
+        { label: 'API package rules', path: 'packages/api/AGENTS.md' },
+      ],
+    });
+
+    const files = {
+      '.agents/reporig.json': JSON.stringify(config, null, 2),
+      'AGENTS.md': scaffolded.content,
+      'CLAUDE.md': '@AGENTS.md\n',
+      'packages/api/AGENTS.md': Array.from(
+        { length: 120 },
+        (_, idx) => `Package rule ${idx + 1}`,
+      ).join('\n'),
+      '.claude/skills/legacy-isolated/SKILL.md':
+        '---\nname: legacy-isolated\ndescription: Use when legacy isolated.\n---\nBody\n',
+    };
+
+    for (const name of [...installedGoDirs, ...installedUiDirs]) {
+      files[`.agents/skills/${name}/SKILL.md`] =
+        `---\nname: ${name}\ndescription: Use when working on ${name} patterns and verification.\n---\n# ${name}\n`;
+    }
+    files['.agents/skills/oversized-pack/SKILL.md'] = [
+      '---',
+      'name: oversized-pack',
+      'description: Use when testing oversized skill detection.',
+      '---',
+      ...Array.from({ length: 520 }, (_, idx) => `Instruction line ${idx + 1}`),
+    ].join('\n');
+
+    writeFiles(dir, files);
+
+    const report = auditRepo(dir);
+    assert.equal(report.status, 'needs-recommendations');
+    assert.equal(report.needsProgressiveDisclosureMigration, false);
+    assert.ok(report.tier2.skills.installedCount >= 43);
+    assert.ok(
+      report.tier1.combinedAlwaysOnTokens > report.tier1.estimatedAlwaysOnTokens,
+    );
+    assert.deepEqual(report.tier2.skills.unfilteredMultiSkillPacks, [
+      'samber/cc-skills-golang',
+    ]);
+    assert.deepEqual(report.tier2.skills.oversizedSkills, [
+      { name: 'oversized-pack', path: '.agents/skills/oversized-pack/SKILL.md', lineCount: 524 },
+    ]);
+    assert.deepEqual(report.tier2.skills.separateClaudeSkills, [
+      'legacy-isolated',
+    ]);
+
+    const findingIds = new Set(report.findings.map((f) => f.id));
+    assert.ok(findingIds.has('skill-metadata-bloat'));
+    assert.ok(findingIds.has('oversized-skill-bodies'));
+    assert.ok(findingIds.has('separate-claude-skills'));
+    assert.ok(findingIds.has('nested-agents-md-bloated'));
+  });
+});
+
+test('exports validateAgentsMdPointers and discoverScaffoldContextPointers for dry-run and greenfield scaffolding', () => {
+  withTempDir('reporig-audit-helpers-', (dir) => {
+    writeFiles(dir, {
+      'docs/architecture.md': '# Architecture Guide\n',
+      '.agents/references/db-runbook.md': '# DB Runbook\n',
+      'packages/web/AGENTS.md': '# Web Rules\n',
+      'legacy-doc.md': '# Legacy\n',
+    });
+
+    const discovered = discoverScaffoldContextPointers(dir, {
+      stagedCustomReferences: ['api-conventions.md'],
+      stagedScopedAgents: ['packages/worker/AGENTS.md'],
+    });
+    const paths = discovered.map((entry) => entry.path);
+    assert.ok(paths.includes('docs/architecture.md'));
+    assert.ok(paths.includes('.agents/references/db-runbook.md'));
+    assert.ok(paths.includes('.agents/references/api-conventions.md'));
+    assert.ok(paths.includes('packages/web/AGENTS.md'));
+    assert.ok(paths.includes('packages/worker/AGENTS.md'));
+
+    const md = [
+      '# AGENTS.md',
+      '',
+      '## Context map',
+      '- **Staged ref:** `.agents/references/staged-new.md`',
+      '- **Removed legacy:** `legacy-doc.md`',
+    ].join('\n');
+
+    const pointerCheck = validateAgentsMdPointers(md, dir, {
+      additionalValidPaths: ['.agents/references/staged-new.md'],
+      removedPaths: ['legacy-doc.md'],
+    });
+    assert.deepEqual(pointerCheck.brokenPointers, [
+      { path: 'legacy-doc.md', line: 5 },
+    ]);
+  });
+});
+
+test('cli.mjs audit succeeds with healthy status on reporig repository itself and obeys prose style rules', () => {
+  const stdout = execFileSync(
+    process.execPath,
+    [CLI_PATH, 'audit', '--cwd', REPO_ROOT],
+    { encoding: 'utf8', timeout: 15000 },
+  );
+  const parsed = JSON.parse(stdout);
+  assert.equal(parsed.ok, true);
+  assert.equal(
+    parsed.status,
+    'healthy',
+    `Expected reporig repo audit to be healthy, got findings: ${JSON.stringify(parsed.findings)}`,
+  );
+  assert.equal(parsed.needsProgressiveDisclosureMigration, false);
+  assert.deepEqual(parsed.findings, []);
+
+  for (const checkFile of [
+    path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'audit.mjs'),
+    SELF_PATH,
+  ]) {
+    const text = fs.readFileSync(checkFile, 'utf8');
+    assert.equal(text.includes('\u2014'), false, `Found em dash in ${checkFile}`);
+    assert.equal(
+      /\x20--?\x20/.test(text),
+      false,
+      `Found spaced hyphen in ${checkFile}`,
+    );
+  }
+});

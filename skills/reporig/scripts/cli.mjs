@@ -11,6 +11,7 @@ import {
   REPORIG_VERSION,
   matchesCatalogCondition,
 } from './catalog.mjs';
+import { auditRepo } from './audit.mjs';
 import { findCaseInsensitiveRootFile, inspectRepo } from './inspect.mjs';
 import { applyAgentsMd, applyClaudeMd } from './render-agents-md.mjs';
 import {
@@ -54,6 +55,7 @@ const SELF_SKILL_DIR = path.resolve(SCRIPT_DIR, '..');
 
 const SUBCOMMANDS = [
   'inspect',
+  'audit',
   'preset',
   'validate',
   'apply',
@@ -197,6 +199,15 @@ async function handleInspect(restArgs) {
   });
   const cwd = resolveExistingCwd(values.cwd);
   const result = await inspectRepo(cwd);
+  writeJson(result, 0);
+}
+
+async function handleAudit(restArgs) {
+  const values = parseSubcommandFlags(restArgs, {
+    cwd: { type: 'string' },
+  });
+  const cwd = resolveExistingCwd(values.cwd);
+  const result = auditRepo(cwd);
   writeJson(result, 0);
 }
 
@@ -1722,6 +1733,9 @@ async function main(argv) {
   switch (subcommand) {
     case 'inspect':
       await handleInspect(restArgs);
+      break;
+    case 'audit':
+      await handleAudit(restArgs);
       break;
     case 'preset':
       await handlePreset(restArgs);
