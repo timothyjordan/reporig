@@ -631,12 +631,25 @@ function parseAndValidateWriteReferences(rawValues, cwd) {
       );
     }
 
-    const targetPath = path.join(resolvedCwd, '.agents', 'references', name);
+    const refsDir = path.join(resolvedCwd, '.agents', 'references');
+    const targetPath = path.join(refsDir, name);
     const targetStat = safeLstat(targetPath);
     if (targetStat && (targetStat.isDirectory() || targetStat.isSymbolicLink())) {
       throw new CliError(
         `Target reference path ".agents/references/${name}" cannot be a directory or symlink.`,
       );
+    }
+    if (isDirectory(refsDir)) {
+      for (const entryName of fs.readdirSync(refsDir)) {
+        if (entryName.toLowerCase() === name.toLowerCase()) {
+          const entryStat = safeLstat(path.join(refsDir, entryName));
+          if (entryStat && (entryStat.isDirectory() || entryStat.isSymbolicLink())) {
+            throw new CliError(
+              `Target reference path ".agents/references/${entryName}" cannot be a directory or symlink.`,
+            );
+          }
+        }
+      }
     }
 
     const realScratch = fs.realpathSync(scratchPath);
@@ -667,6 +680,7 @@ function parseAndValidateWriteScopedAgents(rawValues, cwd) {
   const resolvedCwd = path.resolve(cwd);
   const realCwd = fs.realpathSync(resolvedCwd);
   const seenDirs = new Set();
+  const seenRealDirs = new Set();
   const entries = [];
 
   for (const rawEntry of rawValues) {
@@ -703,17 +717,17 @@ function parseAndValidateWriteScopedAgents(rawValues, cwd) {
         `Unsafe relative directory "${relDirInput}" in --write-scoped-agents.`,
       );
     }
-    if (RESERVED_SCOPED_TOP_DIRS.has(parts[0])) {
+    if (RESERVED_SCOPED_TOP_DIRS.has(parts[0].toLowerCase())) {
       throw new CliError(
         `Disallowed reserved directory "${parts[0]}" in --write-scoped-agents.`,
       );
     }
-    if (seenDirs.has(normalizedRelDir)) {
+    if (seenDirs.has(normalizedRelDir.toLowerCase())) {
       throw new CliError(
         `Duplicate target directory "${normalizedRelDir}" in --write-scoped-agents.`,
       );
     }
-    seenDirs.add(normalizedRelDir);
+    seenDirs.add(normalizedRelDir.toLowerCase());
 
     let currentDir = resolvedCwd;
     for (const seg of parts) {
@@ -752,12 +766,30 @@ function parseAndValidateWriteScopedAgents(rawValues, cwd) {
     }
 
     const targetDir = path.join(resolvedCwd, normalizedRelDir);
+    const realTargetDir = fs.realpathSync(targetDir);
+    if (seenRealDirs.has(realTargetDir)) {
+      throw new CliError(
+        `Duplicate physical target directory "${normalizedRelDir}" in --write-scoped-agents.`,
+      );
+    }
+    seenRealDirs.add(realTargetDir);
+
     const targetPath = path.join(targetDir, 'AGENTS.md');
     const targetStat = safeLstat(targetPath);
     if (targetStat && (targetStat.isDirectory() || targetStat.isSymbolicLink())) {
       throw new CliError(
         `Target "${normalizedRelDir}/AGENTS.md" cannot be a directory or symlink.`,
       );
+    }
+    for (const entryName of fs.readdirSync(targetDir)) {
+      if (entryName.toLowerCase() === 'agents.md') {
+        const entryStat = safeLstat(path.join(targetDir, entryName));
+        if (entryStat && (entryStat.isDirectory() || entryStat.isSymbolicLink())) {
+          throw new CliError(
+            `Target "${normalizedRelDir}/${entryName}" cannot be a directory or symlink.`,
+          );
+        }
+      }
     }
 
     const foundExistingScoped = findCaseInsensitiveRootFile(

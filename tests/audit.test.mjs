@@ -377,6 +377,108 @@ test('exports validateAgentsMdPointers and discoverScaffoldContextPointers for d
   });
 });
 
+test('regression: scaffolded unindexed refs, local-markdown lazy docs/issues, fenced ASCII trees, blank-glob Cursor rules, and inline-code Markdown links', () => {
+  withTempDir('reporig-audit-regressions-', (dir) => {
+    const config = buildConfigFromPreset('spec-driven', {
+      providers: {
+        issues: {
+          id: 'local-markdown',
+          projectKey: null,
+          teamKey: null,
+          includeCliFallback: false,
+          customName: null,
+          notes: null,
+        },
+      },
+    });
+    const scaffolded = applyAgentsMd({
+      existingContent: null,
+      config,
+    });
+    const withInlineCodeLink = scaffolded.content.replace(
+      '## Repo boundaries',
+      'Write pointers using `[Guide](docs/example-only.md)` syntax.\n\n## Repo boundaries',
+    );
+
+    writeFiles(dir, {
+      '.agents/reporig.json': JSON.stringify(config, null, 2),
+      'AGENTS.md': withInlineCodeLink,
+      'CLAUDE.md': '@AGENTS.md\n',
+    });
+    syncReferences(dir, config);
+
+    // 1. Fresh local-markdown repo without docs/issues/ and with inline-code link syntax is healthy
+    const cleanLocalMdReport = auditRepo(dir);
+    assert.deepEqual(cleanLocalMdReport.tier1.pointers.brokenPointers, []);
+    assert.equal(cleanLocalMdReport.status, 'healthy');
+
+    // 2. Adding an unlinked .agents/references/*.md file on a scaffolded AGENTS.md surfaces unindexedDocs
+    writeFiles(dir, {
+      '.agents/references/unindexed-runbook.md': '# Unindexed Runbook\n\nSteps.\n',
+    });
+    const unindexedReport = auditRepo(dir);
+    assert.deepEqual(unindexedReport.tier1.pointers.unindexedDocs, [
+      '.agents/references/unindexed-runbook.md',
+    ]);
+    assert.ok(
+      unindexedReport.findings.some((f) => f.id === 'missing-context-map'),
+    );
+
+    // 3. Fenced ASCII tree (<= 12 lines) and blank-glob vs multiline-glob Cursor rules
+    const fencedTreeSection = [
+      '## Module Tree',
+      '',
+      '```text',
+      'reporig/',
+      '├── skills/',
+      '└── tests/',
+      '```',
+      '',
+      '## Repo boundaries',
+    ].join('\n');
+    writeFiles(dir, {
+      'AGENTS.md': withInlineCodeLink.replace('## Repo boundaries', fencedTreeSection),
+      '.cursor/rules/blank-glob.mdc': [
+        '---',
+        'description: Unscoped rule with empty globs key',
+        'globs:',
+        'alwaysApply: false',
+        '---',
+        'Global Cursor instruction.',
+      ].join('\n'),
+      '.cursor/rules/multiline-glob.mdc': [
+        '---',
+        'description: Scoped rule with YAML list globs',
+        'globs:',
+        `${'  '}-${' "src/**/*.tsx"'}`,
+        'alwaysApply: false',
+        '---',
+        'Scoped Cursor instruction.',
+      ].join('\n'),
+    });
+
+    const treeAndCursorReport = auditRepo(dir);
+    const treeSection = treeAndCursorReport.tier1.agentsMd.sections.find(
+      (sec) => sec.heading === '## Module Tree',
+    );
+    assert.ok(treeSection, 'Expected ## Module Tree section');
+    assert.equal(treeSection.hasAsciiTree, true);
+    assert.equal(treeSection.exceedsSectionLimit, true);
+    assert.ok(
+      treeAndCursorReport.findings.some(
+        (f) => f.id === 'monolithic-wiki-sections',
+      ),
+    );
+    assert.deepEqual(treeAndCursorReport.tier2.scopedRuleFiles, [
+      '.cursor/rules/multiline-glob.mdc',
+    ]);
+    assert.deepEqual(
+      treeAndCursorReport.tier1.otherAlwaysOnFiles.map((f) => f.path),
+      ['.cursor/rules/blank-glob.mdc'],
+    );
+  });
+});
+
 test('cli.mjs audit succeeds with healthy status on reporig repository itself and obeys prose style rules', () => {
   const stdout = execFileSync(
     process.execPath,

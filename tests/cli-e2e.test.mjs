@@ -2859,6 +2859,56 @@ test('TJ-1960: E2E three-tier progressive disclosure migration, dry-run preview,
     `Expected healthy post-migration audit, got: ${JSON.stringify(postAudit.json?.findings)}`,
   );
   assert.equal(postAudit.json?.needsProgressiveDisclosureMigration, false);
+
+  // Regression guards: case-insensitive reserved dirs, duplicate physical dirs via symlink, and lowercase agents.md symlink
+  const badCaseReserved = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--write-scoped-agents',
+    `.Agents=${scopedScratchPath}`,
+    '--dry-run',
+  ]);
+  assert.equal(badCaseReserved.status, 1);
+
+  fs.symlinkSync(
+    path.join(targetRepo, 'packages', 'api'),
+    path.join(targetRepo, 'packages', 'api-alias'),
+  );
+  const badDuplicatePhysicalDir = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--write-scoped-agents',
+    `packages/api=${scopedScratchPath}`,
+    '--write-scoped-agents',
+    `packages/api-alias=${scopedScratchPath}`,
+    '--dry-run',
+  ]);
+  assert.equal(badDuplicatePhysicalDir.status, 1);
+
+  const webPkgDir = path.join(targetRepo, 'packages', 'web');
+  fs.mkdirSync(webPkgDir, { recursive: true });
+  const outsideSecretFile = path.join(scratchDir, 'outside-secret.md');
+  fs.writeFileSync(outsideSecretFile, 'DO NOT OVERWRITE\n', 'utf8');
+  fs.symlinkSync(outsideSecretFile, path.join(webPkgDir, 'agents.md'));
+
+  const badCaseSymlinkFile = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--write-scoped-agents',
+    `packages/web=${scopedScratchPath}`,
+    '--skip-skills',
+  ]);
+  assert.equal(badCaseSymlinkFile.status, 1);
+  assert.equal(fs.readFileSync(outsideSecretFile, 'utf8'), 'DO NOT OVERWRITE\n');
 });
 
 test('cli.mjs and cli-e2e.test.mjs contain zero em dashes and zero spaced hyphens', () => {

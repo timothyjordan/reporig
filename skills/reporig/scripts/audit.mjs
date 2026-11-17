@@ -57,6 +57,7 @@ const IGNORED_WALK_DIRS = new Set([
 const DEFAULT_LAZY_DIRS = [
   '.agents/skills',
   '.claude/skills',
+  'docs/issues',
   'docs/solutions',
   'docs/specs',
   'docs/plans',
@@ -65,6 +66,15 @@ const DEFAULT_LAZY_DIRS = [
 ];
 
 const EXACT_LAZY_CONTAINER_DIRS = new Set(['.agents/references', 'docs']);
+
+const NON_COVERING_CONTAINER_DIRS = new Set([
+  '.agents/references',
+  'docs',
+  'packages',
+  'apps',
+  'services',
+  'crates',
+]);
 
 const BARE_PROTOCOL_FILENAMES = new Set([
   'agents.md',
@@ -164,7 +174,7 @@ function looksLikeBacktickPointer(rawSpan) {
     trimmed.length === 0 ||
     trimmed.length > 160 ||
     /\s/.test(trimmed) ||
-    /[*?<>|$=;:~]/.test(trimmed) ||
+    /[*?<>|$=;:~()[\]]/.test(trimmed) ||
     trimmed.startsWith('-') ||
     trimmed.startsWith('@') ||
     trimmed.includes('://')
@@ -178,7 +188,10 @@ function looksLikeBacktickPointer(rawSpan) {
     return false;
   }
 
-  if (normalized === '.agents/reporig.json') {
+  if (
+    normalized === '.agents/reporig.json' ||
+    normalized === '.agents/references'
+  ) {
     return false;
   }
 
@@ -238,36 +251,35 @@ export function extractPointersFromMarkdown(markdown) {
       continue;
     }
 
-    const mdLinkRe = /\[[^\]]*\]\(([^)\s]+)\)/g;
-    let linkMatch;
-    while ((linkMatch = mdLinkRe.exec(line)) !== null) {
-      const rawTarget = linkMatch[1].trim();
-      if (
-        rawTarget.startsWith('#') ||
-        /^(?:https?|mailto|file|tel|conversation):/i.test(rawTarget) ||
-        /[*?<>|$]/.test(rawTarget)
-      ) {
-        continue;
-      }
-      const cleanTarget = normalizeRelPath(rawTarget.split('#')[0].split('?')[0]);
-      if (isSafeRepoRelPath(cleanTarget) && !seen.has(cleanTarget)) {
-        seen.add(cleanTarget);
-        results.push({ path: cleanTarget, line: lineNumber });
-      }
-    }
-
-    const strippedLinks = line.replace(/\[[^\]]*\]\([^)]*\)/g, ' ');
-    const codeSpanRe = /`([^`]+)`/g;
-    let spanMatch;
-    while ((spanMatch = codeSpanRe.exec(strippedLinks)) !== null) {
-      const rawSpan = spanMatch[1];
-      if (!looksLikeBacktickPointer(rawSpan)) {
-        continue;
-      }
-      const cleanSpan = normalizeRelPath(rawSpan.split('#')[0].split('?')[0]);
-      if (isSafeRepoRelPath(cleanSpan) && !seen.has(cleanSpan)) {
-        seen.add(cleanSpan);
-        results.push({ path: cleanSpan, line: lineNumber });
+    const tokenRe = /(`+[^`]*`+)|\[[^\]]*\]\(([^)\s]+)\)/g;
+    let tokenMatch;
+    while ((tokenMatch = tokenRe.exec(line)) !== null) {
+      if (tokenMatch[1] !== undefined) {
+        const rawSpan = tokenMatch[1].replace(/^`+|`+$/g, '');
+        if (!looksLikeBacktickPointer(rawSpan)) {
+          continue;
+        }
+        const cleanSpan = normalizeRelPath(rawSpan.split('#')[0].split('?')[0]);
+        if (isSafeRepoRelPath(cleanSpan) && !seen.has(cleanSpan)) {
+          seen.add(cleanSpan);
+          results.push({ path: cleanSpan, line: lineNumber });
+        }
+      } else if (tokenMatch[2] !== undefined) {
+        const rawTarget = tokenMatch[2].trim();
+        if (
+          rawTarget.startsWith('#') ||
+          /^(?:https?|mailto|file|tel|conversation):/i.test(rawTarget) ||
+          /[*?<>|$]/.test(rawTarget)
+        ) {
+          continue;
+        }
+        const cleanTarget = normalizeRelPath(
+          rawTarget.split('#')[0].split('?')[0],
+        );
+        if (isSafeRepoRelPath(cleanTarget) && !seen.has(cleanTarget)) {
+          seen.add(cleanTarget);
+          results.push({ path: cleanTarget, line: lineNumber });
+        }
       }
     }
   }
@@ -346,6 +358,9 @@ function parseNonManagedRegionSections(regionText, baseLineNumber) {
       if (current) {
         current.lines.push(line);
         current.codeBlockLines += 1;
+        if (/(?:├──|└──|│\s{2,})/.test(line)) {
+          current.hasAsciiTree = true;
+        }
       }
       const closeMatch = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/);
       if (
@@ -454,16 +469,25 @@ function classifyCursorRules(rootDir) {
         let isScoped = false;
         if (fmMatch) {
           const fmBody = fmMatch[1];
-          const alwaysTrue = /^\s*alwaysApply\s*:\s*true\s*$/im.test(fmBody);
-          const globsLine = fmBody.match(/^\s*globs\s*:\s*(.+)$/im);
-          const hasNonEmptyGlobs = Boolean(
-            globsLine &&
-              globsLine[1].trim().length > 0 &&
-              globsLine[1].trim() !== '[]' &&
-              globsLine[1].trim() !== '""' &&
-              globsLine[1].trim() !== "''" &&
-              globsLine[1].trim() !== 'null',
-          );
+          const alwaysTrue =
+            /^[ \t]*alwaysApply[ \t]*:[ \t]*true[ \t]*$/im.test(fmBody);
+          const globsLine = fmBody.match(/^[ \t]*globs[ \t]*:[ \t]*(.*)$/im);
+          let hasNonEmptyGlobs = false;
+          if (globsLine) {
+            const inlineVal = globsLine[1].trim();
+            if (inlineVal.length > 0) {
+              hasNonEmptyGlobs =
+                inlineVal !== '[]' &&
+                inlineVal !== '""' &&
+                inlineVal !== "''" &&
+                inlineVal !== 'null';
+            } else {
+              hasNonEmptyGlobs =
+                /^[ \t]*globs[ \t]*:[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*-[ \t]*\S+/im.test(
+                  fmBody,
+                );
+            }
+          }
           isScoped = !alwaysTrue && hasNonEmptyGlobs;
         }
         if (isScoped) {
@@ -756,6 +780,7 @@ export function discoverScaffoldContextPointers(cwd, options = {}) {
   const repoDocs = scanRepoDocs(rootDir);
 
   const datedDocDirPrefixes = [
+    'docs/issues/',
     'docs/specs/',
     'docs/plans/',
     'docs/solutions/',
@@ -941,7 +966,10 @@ export function auditRepo(cwd) {
       return true;
     }
     for (const refPath of referencedSet) {
-      if (candidatePath.startsWith(`${refPath}/`)) {
+      if (
+        !NON_COVERING_CONTAINER_DIRS.has(refPath) &&
+        candidatePath.startsWith(`${refPath}/`)
+      ) {
         return true;
       }
     }
@@ -949,6 +977,7 @@ export function auditRepo(cwd) {
   }
 
   const artifactDirs = new Set([
+    'docs/issues',
     'docs/specs',
     'docs/plans',
     'docs/solutions',
@@ -980,6 +1009,9 @@ export function auditRepo(cwd) {
   const nonManagedPointers = extractPointersFromMarkdown(nonManagedCombinedText);
   const hasResolvedDocPointer = nonManagedPointers.some((ptr) => {
     const p = ptr.path;
+    if (NON_COVERING_CONTAINER_DIRS.has(p)) {
+      return false;
+    }
     if (
       p.startsWith('docs/') ||
       p.startsWith('.agents/references/') ||
