@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as catalogMod from '../skills/reporig/scripts/catalog.mjs';
 import {
   REPORIG_VERSION,
   REPORIG_REPO_URL,
@@ -713,4 +714,123 @@ test('validateConfig and buildConfigFromPreset handle evaluatedUpgrades normaliz
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('validateConfig normalizes and validates optional pack.selectedSkills', () => {
+  const base = buildConfigFromPreset('spec-driven', {
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: CURATED_SPINES['obra/superpowers'].url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+
+  const resOmitted = validateConfig(base);
+  assert.equal(resOmitted.valid, true);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(resOmitted.value.skills.packs[0], 'selectedSkills'),
+    false,
+  );
+
+  const withSelected = structuredClone(base);
+  withSelected.skills.packs[0].selectedSkills = ['tdd', ' grill-me ', 'tdd'];
+  const resValid = validateConfig(withSelected);
+  assert.equal(resValid.valid, true);
+  assert.deepEqual(resValid.value.skills.packs[0].selectedSkills, ['grill-me', 'tdd']);
+
+  for (const invalidSelected of [[], 'grill-me', ['../bad'], ['UpperCase'], ['']]) {
+    const invalidCfg = structuredClone(base);
+    invalidCfg.skills.packs[0].selectedSkills = invalidSelected;
+    const resInvalid = validateConfig(invalidCfg);
+    assert.equal(resInvalid.valid, false);
+    assert.ok(
+      resInvalid.errors.includes(
+        'skills.packs[0].selectedSkills must be a non-empty array of lowercase kebab-case skill names.',
+      ),
+      `Expected selectedSkills error for ${JSON.stringify(invalidSelected)}, got ${JSON.stringify(resInvalid.errors)}`,
+    );
+  }
+});
+
+test('getSpineSelectableSkills, computeSpineStageConflicts, and matchesCatalogCondition work deterministically', () => {
+  assert.equal(typeof catalogMod.getSpineSelectableSkills, 'function');
+  assert.equal(typeof catalogMod.computeSpineStageConflicts, 'function');
+  assert.equal(typeof catalogMod.matchesCatalogCondition, 'function');
+
+  const superpowersSelectable = catalogMod.getSpineSelectableSkills('obra/superpowers');
+  assert.ok(superpowersSelectable.some((s) => s.name === 'brainstorming' && s.stage === 'discoverySpec'));
+  assert.ok(superpowersSelectable.some((s) => s.name === 'systematic-debugging' && s.stage === 'utility'));
+  assert.deepEqual(catalogMod.getSpineSelectableSkills('unknown/spine'), []);
+
+  const singleSpine = catalogMod.computeSpineStageConflicts([
+    { source: 'obra/superpowers', kind: 'spine' },
+  ]);
+  assert.deepEqual(singleSpine, {
+    conflictingStages: [],
+    autoAssignedStages: {},
+    suggestedPrecedence: null,
+  });
+
+  const cherryPickedConflict = catalogMod.computeSpineStageConflicts([
+    { source: 'obra/superpowers', kind: 'spine' },
+    { source: 'mattpocock/skills', kind: 'spine', selectedSkills: ['grill-me'] },
+  ]);
+  assert.deepEqual(cherryPickedConflict.conflictingStages, ['discoverySpec']);
+  assert.deepEqual(cherryPickedConflict.autoAssignedStages, {
+    taskBreakdown: 'obra/superpowers',
+    implementation: 'obra/superpowers',
+    codeReview: 'obra/superpowers',
+  });
+  assert.deepEqual(cherryPickedConflict.suggestedPrecedence, {
+    discoverySpec: 'obra/superpowers',
+    taskBreakdown: 'obra/superpowers',
+    implementation: 'obra/superpowers',
+    codeReview: 'obra/superpowers',
+  });
+
+  const customWriteInConflict = catalogMod.computeSpineStageConflicts([
+    { source: 'mattpocock/skills', kind: 'spine', selectedSkills: ['grill-me'] },
+    { source: 'acme/custom-spine', kind: 'spine' },
+  ]);
+  assert.deepEqual(customWriteInConflict.conflictingStages, ['discoverySpec']);
+  assert.deepEqual(customWriteInConflict.autoAssignedStages, {
+    taskBreakdown: 'acme/custom-spine',
+    implementation: 'acme/custom-spine',
+    codeReview: 'acme/custom-spine',
+  });
+
+  const sampleInspection = {
+    languages: ['python', 'rust'],
+    hasFrontendUi: true,
+    hasWebSurface: false,
+    hasPlaywright: false,
+    stackSignals: {
+      hasReact: true,
+      hasReactNative: false,
+      hasPostgres: true,
+      hasSwift: false,
+    },
+  };
+  assert.equal(catalogMod.matchesCatalogCondition('always', sampleInspection), true);
+  assert.equal(catalogMod.matchesCatalogCondition(null, sampleInspection), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasFrontendUi', sampleInspection), true);
+  assert.equal(catalogMod.matchesCatalogCondition('hasWebSurface', sampleInspection), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasPlaywright', sampleInspection), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasPlaywrightOrWeb', { hasWebSurface: true }), true);
+  assert.equal(catalogMod.matchesCatalogCondition('hasReact', sampleInspection), true);
+  assert.equal(catalogMod.matchesCatalogCondition('hasPostgres', sampleInspection), true);
+  assert.equal(catalogMod.matchesCatalogCondition('hasReactNative', sampleInspection), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasSwift', sampleInspection), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasPython', sampleInspection), true);
+  assert.equal(catalogMod.matchesCatalogCondition('hasGo', sampleInspection), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasRust', sampleInspection), true);
+});
+
 

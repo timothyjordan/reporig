@@ -13,6 +13,7 @@ import { renderManagedBlock } from '../skills/reporig/scripts/render-agents-md.m
 import {
   MANAGED_REFERENCE_FILES,
   LEGACY_MANAGED_REFERENCE_FILES,
+  renderReferenceFiles,
   syncReferences,
 } from '../skills/reporig/scripts/render-references.mjs';
 
@@ -439,6 +440,48 @@ test('renders custom write-in spine precedence, null projectHint, and fallback P
 
   const pwMd = fs.readFileSync(path.join(refsDir, 'playwright-e2e.md'), 'utf8');
   assert.match(pwMd, /`npx playwright test`/);
+});
+
+test('filters spine-precedence.md primary stage skills by winningPack.selectedSkills when set', () => {
+  const config = buildConfigFromPreset('spec-driven', {
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: CURATED_SPINES['obra/superpowers'].url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+        {
+          source: 'mattpocock/skills',
+          url: CURATED_SPINES['mattpocock/skills'].url,
+          kind: 'spine',
+          selectedSkills: ['grill-me'],
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: {
+        discoverySpec: 'mattpocock/skills',
+        taskBreakdown: 'obra/superpowers',
+        implementation: 'obra/superpowers',
+        codeReview: 'obra/superpowers',
+      },
+    },
+  });
+
+  const refs = renderReferenceFiles(config);
+  const spineMd = refs.get('spine-precedence.md');
+  assert.ok(spineMd);
+  assert.match(
+    spineMd,
+    /\| Discovery and Spec Authoring \| `mattpocock\/skills` \| `grill-me` \|/,
+  );
+  assert.equal(spineMd.includes('grill-with-docs'), false);
+  assert.equal(spineMd.includes('to-spec'), false);
 });
 
 test('render-references.mjs and render-references.test.mjs contain zero em dashes and zero spaced hyphens', () => {

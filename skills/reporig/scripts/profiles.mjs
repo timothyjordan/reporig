@@ -45,6 +45,9 @@ function stripPackRuntimeFields(pack) {
     ...(Array.isArray(pack.excludePaths)
       ? { excludePaths: [...pack.excludePaths] }
       : {}),
+    ...(Array.isArray(pack.selectedSkills)
+      ? { selectedSkills: [...pack.selectedSkills] }
+      : {}),
   };
 }
 
@@ -368,6 +371,9 @@ function canonicalizePreferences(preferences) {
         : {}),
       ...(Array.isArray(pack.excludePaths)
         ? { excludePaths: [...new Set(pack.excludePaths)].sort() }
+        : {}),
+      ...(Array.isArray(pack.selectedSkills)
+        ? { selectedSkills: [...new Set(pack.selectedSkills)].sort() }
         : {}),
     }))
     .sort(

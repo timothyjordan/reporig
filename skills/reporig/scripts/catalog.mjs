@@ -280,3 +280,119 @@ export const PROVIDER_SLOTS = {
   ci: ['github-actions', 'gitlab-ci', 'circleci', 'local-only', 'none', 'custom'],
   specs: ['in-repo', 'linear-docs', 'notion', 'confluence', 'none', 'custom'],
 };
+
+export function getSpineSelectableSkills(source) {
+  const spine = CURATED_SPINES[source];
+  if (!spine?.stageSkills) {
+    return [];
+  }
+  const out = [];
+  for (const stage of [...SPINE_STAGES, 'utility']) {
+    for (const name of spine.stageSkills[stage] ?? []) {
+      out.push({ name, stage });
+    }
+  }
+  return out;
+}
+
+export function computeSpineStageConflicts(packs) {
+  const spinePacks = Array.isArray(packs)
+    ? packs.filter(
+        (p) =>
+          p &&
+          p.kind === 'spine' &&
+          typeof p.source === 'string' &&
+          p.source.trim().length > 0,
+      )
+    : [];
+
+  if (spinePacks.length < 2) {
+    return {
+      conflictingStages: [],
+      autoAssignedStages: {},
+      suggestedPrecedence: null,
+    };
+  }
+
+  const spineSources = spinePacks.map((p) => p.source.trim());
+  const defaultFallback = spineSources.includes('obra/superpowers')
+    ? 'obra/superpowers'
+    : spineSources[0];
+
+  const conflictingStages = [];
+  const autoAssignedStages = {};
+  const suggestedPrecedence = {};
+
+  for (const stage of SPINE_STAGES) {
+    const owners = [];
+    for (const pack of spinePacks) {
+      const source = pack.source.trim();
+      const curated = CURATED_SPINES[source];
+      if (!curated) {
+        owners.push(source);
+        continue;
+      }
+      const stageList = curated.stageSkills?.[stage] ?? [];
+      const activeList = Array.isArray(pack.selectedSkills)
+        ? stageList.filter((name) => pack.selectedSkills.includes(name))
+        : stageList;
+      if (activeList.length > 0) {
+        owners.push(source);
+      }
+    }
+
+    if (owners.length >= 2) {
+      conflictingStages.push(stage);
+      suggestedPrecedence[stage] = owners.includes('obra/superpowers')
+        ? 'obra/superpowers'
+        : owners[0];
+    } else if (owners.length === 1) {
+      autoAssignedStages[stage] = owners[0];
+      suggestedPrecedence[stage] = owners[0];
+    } else {
+      suggestedPrecedence[stage] = defaultFallback;
+    }
+  }
+
+  return {
+    conflictingStages,
+    autoAssignedStages,
+    suggestedPrecedence,
+  };
+}
+
+export function matchesCatalogCondition(condition, inspection) {
+  if (!condition) {
+    return false;
+  }
+  const safe = inspection ?? {};
+  const langs = Array.isArray(safe.languages) ? safe.languages : [];
+  switch (condition) {
+    case 'always':
+      return true;
+    case 'hasFrontendUi':
+      return Boolean(safe.hasFrontendUi);
+    case 'hasWebSurface':
+      return Boolean(safe.hasWebSurface);
+    case 'hasPlaywright':
+      return Boolean(safe.hasPlaywright);
+    case 'hasPlaywrightOrWeb':
+      return Boolean(safe.hasPlaywright || safe.hasWebSurface);
+    case 'hasReact':
+      return Boolean(safe.stackSignals?.hasReact ?? safe.hasReact);
+    case 'hasPostgres':
+      return Boolean(safe.stackSignals?.hasPostgres ?? safe.hasPostgres);
+    case 'hasReactNative':
+      return Boolean(safe.stackSignals?.hasReactNative ?? safe.hasReactNative);
+    case 'hasSwift':
+      return Boolean(safe.stackSignals?.hasSwift ?? safe.hasSwift);
+    case 'hasPython':
+      return langs.includes('python');
+    case 'hasGo':
+      return langs.includes('go');
+    case 'hasRust':
+      return langs.includes('rust');
+    default:
+      return Boolean(safe[condition]);
+  }
+}
