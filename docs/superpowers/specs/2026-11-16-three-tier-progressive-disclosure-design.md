@@ -45,7 +45,7 @@ Industry practice and context-engineering research converge on why monolithic ro
 ## 3. Constraints
 
 - **Runtime and dependencies:** Node.js 20+ native ESM (`"type": "module"`) and `git` CLI with zero external npm dependencies.
-- **Backward compatibility:** Preserve existing `inspectRepo` top-level JSON keys (`EXPECTED_TOP_KEYS`), `.agents/reporig.json` schema validity, and existing `cli.mjs` subcommand contracts.
+- **Backward compatibility:** Preserve existing `inspectRepo` top-level JSON keys (`EXPECTED_TOP_KEYS`, including `stackSignals` added in PR #10), `.agents/reporig.json` schema validity (including `selectedSkills` and `#subpack` sources), and existing `cli.mjs` subcommand contracts.
 - **Dry-run and rollback integrity:** Every file mutation during progressive disclosure adaptation (`AGENTS.md`, `CLAUDE.md`, `.agents/references/<name>.md`, `<subdir>/AGENTS.md`, legacy file removal) must accept scratch inputs outside target paths, preview cleanly under `cli.mjs apply --dry-run` with zero disk writes, and roll back cleanly if a later step (such as skill cloning) fails.
 - **Writing style and secret hygiene:** Plain, direct English with zero em dashes, zero spaced hyphens, and zero secret tokens across all code, skills, specs, plans, tests, and dogfooded artifacts.
 - **Protected paths:** Do not edit `skills/reporig/scripts/templates/`.
@@ -73,8 +73,9 @@ Industry practice and context-engineering research converge on why monolithic ro
 2. **Compressed managed `## Tooling & references` pointers (`buildToolingSection`):**
    1. **Linear CLI fallback:** Replace the 3-line numbered bootstrap block with a single pointer line that still names both managed files:
       `- **Linear CLI fallback:** Prefer the connected Linear MCP server; when unavailable in remote sessions, read and follow \`.agents/references/linear-cli-shim.md\` to bootstrap \`.agents/references/linear-cli.mjs\` (never hardcode keys).`
-   2. **Multi-spine stage precedence:** Replace the 5-line nested stage list with a concise 1-line summary pointer to `.agents/references/spine-precedence.md`:
+   2. **Multi-spine stage precedence:** Replace the 5-line nested stage list with a concise 1-line summary pointer to `.agents/references/spine-precedence.md` using PR #10's `selectedSkills`-filtered `formatSpineStageSummary(stage, owner, spinePacks)`:
       `- **Spine precedence:** Follow \`.agents/references/spine-precedence.md\` for multi-spine stage routing (${stageSummaries.join('; ')}).`
+   3. **Craft and verification pack list (post-PR #10 catalog expansion):** PR #10 expanded `CURATED_SKILLS` from 2 to 18 packs (pre-selecting 5 to 11 packs on full-stack repos, with `#subpack` keys), and every installed skill in `.agents/skills/` already injects its own Tier 1 YAML frontmatter description. Remove the legacy special-cased prose blurbs for `pbakaus/impeccable` and `timothyjordan/a14y` in `buildToolingSection` (retaining `computeReferenceFlags` keys for backward compatibility): when `1..5` non-spine packs are configured, render `- **Craft and domain packs:** Apply \`<source1>\`, \`<source2>\`, ... from \`.agents/skills/\`.`; when `> 5` non-spine packs are configured, list the first 5 backticked sources followed by `(and <N> more in \`.agents/reporig.json\`)` so Tier 1 `AGENTS.md` stays concise regardless of how many `#subpack` entries are enabled.
 3. **Tier 1 `## Context map` in scaffolded headers (`buildScaffoldedHumanHeader`):**
    1. Update the precedence callout at the top of scaffolded `AGENTS.md` to state the three-tier contract explicitly: closer subdirectory `AGENTS.md` files override root rules for their subtree, direct user chat instructions override file rules, and root `AGENTS.md` stays a concise Tier 1 map pointing to deeper docs in `.agents/references/` or `docs/`.
    2. Replace the loose `- Specs and plans:` bullet under `## This project` with a dedicated `## Context map` section between `## This project` and `## Repo boundaries`:
@@ -83,7 +84,7 @@ Industry practice and context-engineering research converge on why monolithic ro
 4. **Dogfooding on `timothyjordan/reporig`:**
    1. Extract the detailed module-by-module `Architecture layout` list from root `AGENTS.md` into `.agents/references/architecture.md`.
    2. Update root `AGENTS.md` to include `## Context map` pointing to `docs/superpowers/specs/`, `docs/superpowers/plans/`, `.agents/references/architecture.md`, and `.agents/references/linear-cli-shim.md`, bringing `reporig`'s own `AGENTS.md` well under 100 lines.
-   3. Sync `.agents/reporig.json` (`reporigVersion` and `evaluatedUpgrades`) and the `SKILL.md` reference JSON version stamp so `npm test` and `cli.mjs audit --cwd .` pass with zero warnings.
+   3. Preserve PR #10's `0.1.2` version stamp and `signal:curated-skill:*` entries in dogfooded `.agents/reporig.json` (`evaluatedUpgrades`) so `npm test`, `check-upgrades`, and `cli.mjs audit --cwd .` all pass with zero warnings.
 
 ### 5.2 Deterministic Audit Engine (`skills/reporig/scripts/audit.mjs` + `cli.mjs audit`)
 
@@ -103,7 +104,9 @@ Create `skills/reporig/scripts/audit.mjs` exporting `auditRepo(cwd, options = {}
     "ceilingBytes": 16000,
     "nonManagedSectionLineLimit": 25,
     "nestedAgentsLineLimit": 100,
-    "skillBodyLineLimit": 500
+    "skillBodyLineLimit": 500,
+    "skillCountAdvisoryLimit": 40,
+    "skillMetadataTokenLimit": 3000
   },
   "tier1": {
     "agentsMd": {
@@ -134,6 +137,7 @@ Create `skills/reporig/scripts/audit.mjs` exporting `auditRepo(cwd, options = {}
     "alwaysOnTotalLines": 114,
     "alwaysOnTotalBytes": 5470,
     "estimatedAlwaysOnTokens": 1368,
+    "combinedAlwaysOnTokens": 1988,
     "pointers": {
       "referencedPaths": [
         { "path": ".agents/references/architecture.md", "exists": true, "line": 17 }
@@ -151,6 +155,7 @@ Create `skills/reporig/scripts/audit.mjs` exporting `auditRepo(cwd, options = {}
     "skills": {
       "installedCount": 8,
       "estimatedMetadataTokens": 620,
+      "unfilteredMultiSkillPacks": [],
       "oversizedSkills": [],
       "separateClaudeSkills": []
     }
@@ -182,7 +187,7 @@ Create `skills/reporig/scripts/audit.mjs` exporting `auditRepo(cwd, options = {}
 3. **Pointer extraction and unindexed doc discovery (`tier1.pointers`):**
    1. Extracts repo-relative file/directory references in `AGENTS.md` (outside fenced code blocks) from Markdown links `[text](target)` (ignoring `http://`, `https://`, `mailto:`, `file://`, and `#` anchors, stripping `#fragment` suffixes) and backticked path literals matching repo-like relative paths (`docs/...`, `.agents/references/...`, `<dir>/AGENTS.md`, or paths ending in `.md`, `.json`, `.mjs`, `.yml`, `.yaml` containing `/`) while ignoring globs (`*`), placeholders (`<...>`), CLI commands (spaces), and home paths (`~/`).
    2. Resolves each extracted path within `cwd` (rejecting `..` outside `cwd`); missing targets populate `brokenPointers` (`{ path, line }`).
-   3. Discovers candidate Tier 2/3 docs on disk: non-managed `.agents/references/*.md`, nested `<subdir>/AGENTS.md` files (up to depth 4, skipping `IGNORED_SCAN_DIRS` plus `.worktrees` and `.superpowers`), and top-level/second-level Markdown guides under `docs/` (skipping individual files inside an already-referenced directory such as `docs/superpowers/specs/` or `docs/superpowers/plans/`). Any candidate not covered by a direct file pointer or an enclosing directory pointer in root `AGENTS.md` is reported in `unindexedDocs`.
+   3. Discovers candidate Tier 2/3 docs on disk: non-managed `.agents/references/*.md`, nested `<subdir>/AGENTS.md` files (up to depth 4, skipping `IGNORED_SCAN_DIRS` plus `.worktrees` and `.superpowers`), and top-level/second-level Markdown guides under `docs/` (skipping individual dated files inside an already-referenced directory such as `docs/superpowers/specs/`, `docs/superpowers/plans/`, or `docs/solutions/` from `EveryInc/compound-engineering-plugin`). Any candidate not covered by a direct file pointer or an enclosing directory pointer in root `AGENTS.md` is reported in `unindexedDocs`.
    4. `hasContextMap` is `true` if `AGENTS.md` has a heading matching `/^#{2,3}\s+(context\s+map|documentation(?:\s+map|\s+index)?|references|where\s+to\s+look)\b/i` or resolves at least one pointer to `.agents/references/` or `docs/` outside the managed block.
 4. **Findings and severity classification:**
    1. `missing-agents-md` (`high`, Tier 1): Root `AGENTS.md` is missing.
@@ -195,8 +200,9 @@ Create `skills/reporig/scripts/audit.mjs` exporting `auditRepo(cwd, options = {}
    8. `tier1-over-target` (`low`, Tier 1): `alwaysOnTotalLines > 100` and `<= 130` with no `tier1-over-ceiling`.
    9. `missing-context-map` (`low` or `medium` when `unindexedDocs.length > 0`, Tier 1): Repo has unindexed Tier 2/3 docs (`unindexedDocs`) not routed from root `AGENTS.md`.
    10. `nested-agents-md-bloated` (`medium`, Tier 2): Any nested `<subdir>/AGENTS.md` exceeds `100` lines.
-   11. `oversized-skill-bodies` (`low`, Tier 2): Any installed `SKILL.md` in `.agents/skills/` or `.claude/skills/` exceeds `500` lines.
-   12. `separate-claude-skills` (`low`, Tier 2): Unconsolidated skills exist in `.claude/skills/` separate from `.agents/skills/`.
+   11. `skill-metadata-bloat` (`medium` when `installedCount > 60` or `estimatedMetadataTokens > 4500`, `low` when `installedCount > 40` or `estimatedMetadataTokens > 3000`, Tier 1): Large numbers of installed `SKILL.md` frontmatters inflate always-on Tier 1 discovery tokens (`combinedAlwaysOnTokens`). Lists `unfilteredMultiSkillPacks` (configured packs in `.agents/reporig.json` with `installedDirs.length >= 6` and no `selectedSkills` filter, such as `samber/cc-skills-golang`, `EveryInc/compound-engineering-plugin`, `emilkowalski/skills`, or `trailofbits/skills#appsec`) and recommends narrowing active skills via PR #10's `selectedSkills` filter in `/reporig`.
+   12. `oversized-skill-bodies` (`low`, Tier 2): Any installed `SKILL.md` in `.agents/skills/` or `.claude/skills/` exceeds `500` lines.
+   13. `separate-claude-skills` (`low`, Tier 2): Unconsolidated skills exist in `.claude/skills/` separate from `.agents/skills/`.
 5. **Rollup flags:**
    1. `needsProgressiveDisclosureMigration` is `true` when `AGENTS.md` exists (or `otherAlwaysOnFiles.length > 0`) and any of `malformed-reporig-fence`, `tier1-over-ceiling`, `monolithic-wiki-sections`, `broken-context-pointers`, `fragmented-always-on-files`, or `agents-md-unfenced` is present.
    2. `status` is `"needs-migration"` when `needsProgressiveDisclosureMigration` or `missing-agents-md` is present, `"needs-recommendations"` when any other finding is present, and `"healthy"` when `findings.length === 0`.
@@ -219,6 +225,7 @@ Create `skills/reporig/scripts/audit.mjs` exporting `auditRepo(cwd, options = {}
          2. Linter/formatter minutiae or rules duplicating `reporig` managed workflow gates -> recommend removing from prose.
          3. Package-specific rules targeting one workspace subdirectory -> recommend moving to Tier 2 `<subdir>/AGENTS.md`.
          4. Deep architecture, API conventions, database/deployment runbooks, or schemas -> recommend extracting to Tier 3 `.agents/references/<slug>.md` (or linking an existing `docs/*` file in place) and replacing with a 1-line `## Context map` pointer in root `AGENTS.md`.
+         5. High Tier 1 skill frontmatter count (`skill-metadata-bloat`) -> inspect `unfilteredMultiSkillPacks` and recommend narrowing irrelevant framework or platform sub-skills using PR #10's per-pack `selectedSkills` filter in `/reporig`.
       4. Present a concise **Three-Tier Context Scorecard** (Tier 1 always-on budget + token estimate, Tier 2 scoped rules/skills, Tier 3 references, prioritized findings, and concrete file-by-file migration plan).
       5. Keep `/reporig-audit` strictly **read-only**: never create, edit, or delete repository files during an audit run; conclude by offering to apply the recommended changes via `/reporig`.
 2. **`/reporig audit` alias in `skills/reporig/SKILL.md`:**
