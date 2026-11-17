@@ -518,6 +518,7 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
     CLAUDE_MD_PATH,
     REPORIG_JSON_PATH,
     README_MD_PATH,
+    path.join(REPO_ROOT, '.agents', 'references', 'architecture.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli-shim.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
   ]) {
@@ -817,6 +818,7 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
     AGENTS_MD_PATH,
     CLAUDE_MD_PATH,
     REPORIG_JSON_PATH,
+    path.join(REPO_ROOT, '.agents', 'references', 'architecture.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli-shim.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'upgrades.mjs'),
