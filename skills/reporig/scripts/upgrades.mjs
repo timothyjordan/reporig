@@ -3,6 +3,7 @@ import path from 'node:path';
 import {
   REPORIG_VERSION,
   CURATED_SKILLS,
+  matchesCatalogCondition,
 } from './catalog.mjs';
 import { findCaseInsensitiveRootFile } from './inspect.mjs';
 import { validateConfig } from './schema.mjs';
@@ -442,14 +443,20 @@ function detectLiveSignals({ cwd, config, inspection }) {
   const packs = Array.isArray(config?.skills?.packs) ? config.skills.packs : [];
   const existingPackSources = new Set(packs.map((p) => p.source));
 
-  // 1. signal:curated-skill:<source>
+  // 1. signal:curated-skill:<source> and signal:postgres-craft
   for (const [source, skill] of Object.entries(CURATED_SKILLS)) {
-    if (Boolean(safeInspection[skill.defaultWhen]) && !existingPackSources.has(source)) {
+    if (skill.choiceGroup !== null || !skill.defaultWhen) {
+      continue;
+    }
+    if (
+      matchesCatalogCondition(skill.defaultWhen, safeInspection) &&
+      !existingPackSources.has(source)
+    ) {
       items.push({
         id: `signal:curated-skill:${source}`,
         kind: 'veto',
         category: 'signal',
-        introducedIn: '0.1.1',
+        introducedIn: '0.1.2',
         title: `Add curated skill ${source}`,
         rationale: `Repository matches conditions for ${skill.label} (${skill.defaultWhen}).`,
         recommendedAction: `Add ${source} to skills.packs`,
@@ -470,6 +477,65 @@ function detectLiveSignals({ cwd, config, inspection }) {
         },
       });
     }
+  }
+
+  const supabasePgSource = 'supabase/agent-skills#postgres-best-practices';
+  const microsoftPgSource = 'microsoft/postgres-skills#postgresql-best-practices';
+  if (
+    matchesCatalogCondition('hasPostgres', safeInspection) &&
+    !existingPackSources.has(supabasePgSource) &&
+    !existingPackSources.has(microsoftPgSource)
+  ) {
+    items.push({
+      id: 'signal:postgres-craft',
+      kind: 'questionnaire',
+      category: 'signal',
+      introducedIn: 'unreleased',
+      title: 'PostgreSQL craft skill pack',
+      question:
+        'PostgreSQL was detected in this repository. Which vendor-neutral PostgreSQL craft pack should be installed?',
+      rationale:
+        'Both Supabase and Microsoft publish Apache/MIT PostgreSQL craft skills covering query tuning, indexing, and schema design.',
+      trackInEvaluated: true,
+      options: [
+        {
+          id: 'supabase-postgres',
+          label:
+            'Supabase Postgres Best Practices (supabase/agent-skills#postgres-best-practices)',
+          recommended: true,
+        },
+        {
+          id: 'microsoft-postgres',
+          label:
+            'Microsoft PostgreSQL Best Practices (microsoft/postgres-skills#postgresql-best-practices)',
+          recommended: false,
+        },
+        {
+          id: 'none',
+          label: 'Do not install a PostgreSQL craft pack',
+          recommended: false,
+        },
+      ],
+      applyAnswer: (draft, answerId) => {
+        const chosenSource =
+          answerId === 'supabase-postgres'
+            ? supabasePgSource
+            : answerId === 'microsoft-postgres'
+              ? microsoftPgSource
+              : null;
+        if (chosenSource && CURATED_SKILLS[chosenSource]) {
+          const chosen = CURATED_SKILLS[chosenSource];
+          draft.skills.packs.push({
+            source: chosen.source,
+            url: chosen.url,
+            kind: chosen.kind,
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          });
+        }
+      },
+    });
   }
 
   // 2. signal:playwright-e2e
@@ -599,9 +665,16 @@ export function collectBaselineEvaluatedIds(
   const commands = safeInspection.commands ?? {};
 
   for (const [source, skill] of Object.entries(CURATED_SKILLS)) {
-    if (Boolean(safeInspection[skill.defaultWhen])) {
+    if (skill.choiceGroup !== null || !skill.defaultWhen) {
+      continue;
+    }
+    if (matchesCatalogCondition(skill.defaultWhen, safeInspection)) {
       ids.push(`signal:curated-skill:${source}`);
     }
+  }
+
+  if (matchesCatalogCondition('hasPostgres', safeInspection)) {
+    ids.push('signal:postgres-craft');
   }
 
   const hasPlaywright = safeInspection.hasPlaywright === true;
@@ -726,20 +799,41 @@ export function evaluateRepoUpgrades({
   for (const signal of liveSignals) {
     if (!alreadyEvaluated.has(signal.id)) {
       pendingEvaluatedIds.push(signal.id);
-      vetoItems.push({
-        id: signal.id,
-        kind: 'veto',
-        category: signal.category,
-        introducedIn: signal.introducedIn,
-        title: signal.title,
-        rationale: signal.rationale,
-        recommendedAction: signal.recommendedAction,
-        changesConfig: signal.changesConfig,
-        requiresApply: signal.requiresApply,
-        requiresSkillSync: signal.requiresSkillSync,
-        trackInEvaluated: signal.trackInEvaluated,
-        externalAction: signal.externalAction,
-      });
+      if (signal.kind === 'questionnaire') {
+        const rawOptions =
+          typeof signal.options === 'function'
+            ? signal.options(config, inspection, cwd)
+            : signal.options;
+        const resolvedQuestion =
+          typeof signal.question === 'function'
+            ? signal.question(config, inspection, cwd)
+            : signal.question;
+        questionnaireItems.push({
+          id: signal.id,
+          kind: 'questionnaire',
+          category: signal.category,
+          introducedIn: signal.introducedIn,
+          title: signal.title,
+          question: resolvedQuestion,
+          rationale: signal.rationale,
+          options: rawOptions,
+        });
+      } else {
+        vetoItems.push({
+          id: signal.id,
+          kind: 'veto',
+          category: signal.category,
+          introducedIn: signal.introducedIn,
+          title: signal.title,
+          rationale: signal.rationale,
+          recommendedAction: signal.recommendedAction,
+          changesConfig: signal.changesConfig,
+          requiresApply: signal.requiresApply,
+          requiresSkillSync: signal.requiresSkillSync,
+          trackInEvaluated: signal.trackInEvaluated,
+          externalAction: signal.externalAction,
+        });
+      }
     }
   }
 
@@ -961,6 +1055,11 @@ export function draftUpgradedConfig({
     const advisory = advisories.find((a) => a.id === qId);
     if (advisory && typeof advisory.applyAnswer === 'function') {
       advisory.applyAnswer(draft, selectedOption, { cwd, inspection, config });
+    } else {
+      const signal = liveSignalsMap.get(qId);
+      if (signal && typeof signal.applyAnswer === 'function') {
+        signal.applyAnswer(draft, selectedOption, { cwd, inspection, config });
+      }
     }
   }
 

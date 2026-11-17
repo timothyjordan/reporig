@@ -44,30 +44,65 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     'obra/superpowers',
     'mattpocock/skills',
     'addyosmani/agent-skills',
+    'EveryInc/compound-engineering-plugin',
+    'garrytan/gstack',
   ]);
   assert.equal(CURATED_SPINES['obra/superpowers'].recommended, true);
-  assert.deepEqual(
-    CURATED_SPINES['mattpocock/skills'].includePaths,
-    ['skills/engineering/**'],
+  assert.equal(CURATED_SPINES['obra/superpowers'].callout, null);
+  assert.deepEqual(CURATED_SPINES['mattpocock/skills'].includePaths, [
+    'skills/engineering/**',
+    'skills/productivity/grill-me/**',
+    'skills/productivity/grilling/**',
+    'skills/productivity/handoff/**',
+    'skills/productivity/to-questionnaire/**',
+    'skills/productivity/writing-for-agents/**',
+  ]);
+  assert.match(
+    CURATED_SPINES['garrytan/gstack'].callout ?? '',
+    /portable Markdown-only/i,
   );
+  assert.deepEqual(CURATED_SPINES['garrytan/gstack'].stageSkills.implementation, []);
 
   for (const [source, spine] of Object.entries(CURATED_SPINES)) {
     assert.equal(spine.source, source);
     assert.match(spine.url, /^https:\/\/github\.com\/.+\.git$/);
     assert.equal(typeof spine.label, 'string');
+    assert.ok(spine.callout === null || typeof spine.callout === 'string');
     assert.ok(Array.isArray(spine.includePaths));
     assert.ok(Array.isArray(spine.excludePaths));
     for (const stage of [...SPINE_STAGES, 'utility']) {
       assert.ok(
-        Array.isArray(spine.stageSkills[stage]) && spine.stageSkills[stage].length > 0,
-        `Expected ${source} stageSkills.${stage} to be a non-empty array`,
+        Array.isArray(spine.stageSkills[stage]),
+        `Expected ${source} stageSkills.${stage} to be an array`,
       );
+      if (source !== 'garrytan/gstack' || stage !== 'implementation') {
+        assert.ok(
+          spine.stageSkills[stage].length > 0,
+          `Expected ${source} stageSkills.${stage} to be non-empty`,
+        );
+      }
     }
   }
 
   assert.deepEqual(Object.keys(CURATED_SKILLS), [
+    'cloudflare/security-audit-skill',
+    'trailofbits/skills#appsec',
+    'blader/humanizer',
     'pbakaus/impeccable',
+    'emilkowalski/skills',
+    'anthropics/skills#frontend-design',
+    'addyosmani/web-quality-skills',
     'timothyjordan/a14y',
+    'currents-dev/playwright-best-practices-skill',
+    'vercel-labs/agent-skills#writing-guidelines',
+    'vercel-labs/agent-skills#react-web',
+    'supabase/agent-skills#postgres-best-practices',
+    'microsoft/postgres-skills#postgresql-best-practices',
+    'trailofbits/skills#modern-python',
+    'samber/cc-skills-golang',
+    'morganlinton/BeautifulRust',
+    'callstackincubator/agent-skills',
+    'AvdLee/SwiftUI-Agent-Skill',
   ]);
   assert.deepEqual(CURATED_SKILLS['pbakaus/impeccable'].includePaths, [
     '.agents/skills/impeccable/**',
@@ -75,13 +110,65 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     'skills/impeccable/**',
     'SKILL.md',
   ]);
+  assert.equal(CURATED_SKILLS['samber/cc-skills-golang'].skillNames.length, 39);
+  assert.equal(
+    CURATED_SKILLS['samber/cc-skills-golang'].skillNames.some((n) =>
+      n.startsWith('golang-samber-'),
+    ),
+    false,
+  );
+  assert.equal(
+    CURATED_SKILLS['supabase/agent-skills#postgres-best-practices'].choiceGroup,
+    'postgres',
+  );
+  assert.equal(
+    CURATED_SKILLS['microsoft/postgres-skills#postgresql-best-practices'].choiceGroup,
+    'postgres',
+  );
+
+  const forbiddenVendorTokens = [
+    'deploy-to-vercel',
+    'vercel-cli-with-tokens',
+    'vercel-optimize',
+    'docx',
+    'pdf',
+    'pptx',
+    'xlsx',
+  ];
   for (const [source, skill] of Object.entries(CURATED_SKILLS)) {
     assert.equal(skill.source, source);
     assert.match(skill.url, /^https:\/\/github\.com\/.+\.git$/);
     assert.ok(skill.label.length > 0);
-    assert.ok(skill.defaultWhen.length > 0);
+    assert.ok(skill.tier === 1 || skill.tier === 2);
+    assert.ok(typeof skill.suggestWhen === 'string' && skill.suggestWhen.length > 0);
+    assert.ok(
+      skill.defaultWhen === null ||
+        (typeof skill.defaultWhen === 'string' && skill.defaultWhen.length > 0),
+    );
+    assert.ok(skill.choiceGroup === null || skill.choiceGroup === 'postgres');
     assert.ok(Array.isArray(skill.includePaths));
     assert.ok(Array.isArray(skill.excludePaths));
+    assert.ok(
+      Array.isArray(skill.skillNames) && skill.skillNames.length > 0,
+      `Expected ${source} skillNames to be non-empty`,
+    );
+    for (const skillName of skill.skillNames) {
+      assert.match(skillName, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+      assert.equal(
+        forbiddenVendorTokens.includes(skillName),
+        false,
+        `Unexpected non-neutral or non-OSI skill ${skillName} in ${source}`,
+      );
+    }
+    for (const glob of skill.includePaths) {
+      for (const forbidden of forbiddenVendorTokens) {
+        assert.equal(
+          glob.includes(forbidden),
+          false,
+          `Unexpected forbidden glob token ${forbidden} in ${source}`,
+        );
+      }
+    }
   }
 
   assert.deepEqual(Object.keys(SDLC_PRESETS), [

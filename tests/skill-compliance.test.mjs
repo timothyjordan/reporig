@@ -179,6 +179,15 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
     );
   }
   assert.ok(content.includes('spinePrecedence'));
+  assert.ok(
+    content.includes('selectedSkills'),
+    'Expected SKILL.md to document per-pack selectedSkills line-item filtering',
+  );
+  assert.match(
+    content,
+    /garrytan\/gstack[\s\S]{0,160}Markdown-only/i,
+    'Expected SKILL.md to call out garrytan/gstack as a portable Markdown-only subset',
+  );
   for (const skill of Object.keys(CURATED_SKILLS)) {
     assert.ok(content.includes(skill), `Expected Stage 1 skill ${skill}`);
   }
@@ -825,6 +834,20 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
       'superpowers',
       'plans',
       '2026-11-13-reporig-update-improvements.md',
+    ),
+    path.join(
+      REPO_ROOT,
+      'docs',
+      'superpowers',
+      'specs',
+      '2026-11-16-comprehensive-spine-and-craft-skills-design.md',
+    ),
+    path.join(
+      REPO_ROOT,
+      'docs',
+      'superpowers',
+      'plans',
+      '2026-11-16-comprehensive-spine-and-craft-skills.md',
     ),
     SELF_TEST_PATH,
   ];

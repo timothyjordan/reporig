@@ -208,8 +208,16 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
     draft.skills.packs.map((p) => p.source),
     [
       'obra/superpowers',
+      'cloudflare/security-audit-skill',
+      'trailofbits/skills#appsec',
+      'blader/humanizer',
       'pbakaus/impeccable',
+      'emilkowalski/skills',
+      'addyosmani/web-quality-skills',
       'timothyjordan/a14y',
+      'currents-dev/playwright-best-practices-skill',
+      'vercel-labs/agent-skills#writing-guidelines',
+      'vercel-labs/agent-skills#react-web',
     ],
   );
 
@@ -560,7 +568,14 @@ test('preset smart defaults adapt to non-JS backend repos and Playwright script 
   assert.equal(pyPreset.json.providers.ci.id, 'local-only');
   assert.deepEqual(
     pyPreset.json.skills.packs.map((p) => p.source),
-    ['obra/superpowers'],
+    [
+      'obra/superpowers',
+      'cloudflare/security-audit-skill',
+      'trailofbits/skills#appsec',
+      'blader/humanizer',
+      'vercel-labs/agent-skills#writing-guidelines',
+      'trailofbits/skills#modern-python',
+    ],
   );
 
   // Apply with --skip-skills: CLAUDE.md is universally written, while neither .agents/skills nor .claude/skills dangling symlink is created
@@ -2169,9 +2184,43 @@ test('preset baseline populates evaluatedUpgrades, respecting setup-time decline
     'Expected signal:playwright-e2e in vetoItems',
   );
   assert.ok(
+    vetoIds.includes('signal:curated-skill:currents-dev/playwright-best-practices-skill'),
+    'Expected Playwright craft skill signal in vetoItems',
+  );
+  assert.ok(
     vetoIds.includes('signal:command:lint:npm run lint'),
     'Expected signal:command:lint:npm run lint in vetoItems',
   );
+
+  // Later still: user adds prisma/schema.prisma with postgresql provider and answers signal:postgres-craft via draft-upgrades
+  writeFiles(targetRepo, {
+    'prisma/schema.prisma':
+      'datasource db {\n  provider = "postgresql"\n  url = env("DATABASE_URL")\n}\n',
+  });
+  const checkResPg = runCli(['check-upgrades', '--cwd', targetRepo]);
+  assert.equal(checkResPg.status, 0);
+  assert.ok(
+    checkResPg.json?.questionnaireItems.some((q) => q.id === 'signal:postgres-craft'),
+    'Expected signal:postgres-craft questionnaire when PostgreSQL schema is added',
+  );
+  const pgDraftOut = path.join(scratchDir, 'pg-draft.json');
+  const draftPgRes = runCli([
+    'draft-upgrades',
+    '--cwd',
+    targetRepo,
+    '--answer',
+    'signal:postgres-craft=microsoft-postgres',
+    '--out',
+    pgDraftOut,
+  ]);
+  assert.equal(draftPgRes.status, 0, `draft-upgrades postgres failed: ${draftPgRes.stderr}`);
+  const pgDrafted = JSON.parse(fs.readFileSync(pgDraftOut, 'utf8'));
+  assert.ok(
+    pgDrafted.skills.packs.some(
+      (p) => p.source === 'microsoft/postgres-skills#postgresql-best-practices',
+    ),
+  );
+  assert.ok(pgDrafted.evaluatedUpgrades.includes('signal:postgres-craft'));
 });
 
 test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades detects advisories, draft-upgrades drafts changes, apply prunes deprecated skills', (t) => {
@@ -2291,18 +2340,31 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
   assert.ok(vetoItemIds.includes('2026-11-13-decouple-testbotpro'));
   assert.ok(vetoItemIds.includes('2026-11-13-neutral-no-em-dashes'));
   assert.ok(vetoItemIds.includes('drift:managed-files'));
+  assert.ok(vetoItemIds.includes('signal:curated-skill:cloudflare/security-audit-skill'));
+  assert.ok(vetoItemIds.includes('signal:curated-skill:trailofbits/skills#appsec'));
+  assert.ok(vetoItemIds.includes('signal:curated-skill:blader/humanizer'));
+  assert.ok(
+    vetoItemIds.includes('signal:curated-skill:vercel-labs/agent-skills#writing-guidelines'),
+  );
 
   const questionItemIds = checkRes.json?.questionnaireItems.map((i) => i.id);
   assert.ok(questionItemIds.includes('2026-11-13-universal-harnesses'));
 
   // 3. draft-upgrades with veto and answer flags writes scratch draft
+  const vetoList = [
+    '2026-11-13-neutral-no-em-dashes',
+    'signal:curated-skill:cloudflare/security-audit-skill',
+    'signal:curated-skill:trailofbits/skills#appsec',
+    'signal:curated-skill:blader/humanizer',
+    'signal:curated-skill:vercel-labs/agent-skills#writing-guidelines',
+  ];
   const draftOutFile = path.join(scratchDir, 'draft-upgrade.json');
   const draftRes = runCli([
     'draft-upgrades',
     '--cwd',
     targetRepo,
     '--veto',
-    '2026-11-13-neutral-no-em-dashes',
+    vetoList.join(','),
     '--answer',
     '2026-11-13-universal-harnesses=universal-layout',
     '--out',
@@ -2311,7 +2373,7 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
   assert.equal(draftRes.status, 0, `draft-upgrades failed: ${draftRes.stderr}`);
   assert.equal(draftRes.json?.ok, true);
   assert.equal(draftRes.json?.draftPath, draftOutFile);
-  assert.deepEqual(draftRes.json?.vetoedIds, ['2026-11-13-neutral-no-em-dashes']);
+  assert.deepEqual(draftRes.json?.vetoedIds.sort(), [...vetoList].sort());
   assert.ok(
     draftRes.json?.acceptedVetoIds.includes('2026-11-13-decouple-testbotpro'),
   );
