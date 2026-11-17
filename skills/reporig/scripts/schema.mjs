@@ -13,6 +13,8 @@ import {
 const SECRET_TOKEN_PATTERN =
   /(?<![A-Za-z0-9_])(?:lin_api_[A-Za-z0-9]+|ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]{10,}|glpat-[A-Za-z0-9_]{10,}|sk-(?:proj-|ant-[A-Za-z0-9]+-)?[A-Za-z0-9]{20,})/;
 
+const SAFE_SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 const DEFAULT_COMMANDS = {
   install: null,
   dev: null,
@@ -598,6 +600,25 @@ export function validateConfig(raw) {
           );
         }
 
+        let normalizedSelectedSkills = undefined;
+        if (pack.selectedSkills !== undefined) {
+          if (
+            !Array.isArray(pack.selectedSkills) ||
+            pack.selectedSkills.length === 0 ||
+            !pack.selectedSkills.every(
+              (s) => typeof s === 'string' && SAFE_SKILL_NAME_RE.test(s.trim()),
+            )
+          ) {
+            errors.push(
+              `skills.packs[${index}].selectedSkills must be a non-empty array of lowercase kebab-case skill names.`,
+            );
+          } else {
+            normalizedSelectedSkills = [
+              ...new Set(pack.selectedSkills.map((s) => s.trim())),
+            ].sort();
+          }
+        }
+
         normalizedPacks.push({
           source: isNonEmptyString(pack.source) ? pack.source.trim() : '',
           url: isNonEmptyString(pack.url) ? pack.url.trim() : '',
@@ -612,6 +633,9 @@ export function validateConfig(raw) {
           ...(Array.isArray(pack.excludePaths) &&
           pack.excludePaths.every(isNonEmptyString)
             ? { excludePaths: pack.excludePaths.map((p) => p.trim()) }
+            : {}),
+          ...(normalizedSelectedSkills !== undefined
+            ? { selectedSkills: normalizedSelectedSkills }
             : {}),
         });
       });

@@ -9,6 +9,7 @@ import {
   CURATED_SPINES,
   REPORIG_REPO_URL,
   REPORIG_VERSION,
+  matchesCatalogCondition,
 } from './catalog.mjs';
 import { findCaseInsensitiveRootFile, inspectRepo } from './inspect.mjs';
 import { applyAgentsMd, applyClaudeMd } from './render-agents-md.mjs';
@@ -224,26 +225,17 @@ async function handlePreset(restArgs) {
     },
   ];
 
-  if (inspection.hasFrontendUi) {
-    packs.push({
-      source: 'pbakaus/impeccable',
-      url: CURATED_SKILLS['pbakaus/impeccable'].url,
-      kind: CURATED_SKILLS['pbakaus/impeccable'].kind,
-      installedDirs: [],
-      commitSha: null,
-      installedAt: null,
-    });
-  }
-
-  if (inspection.hasWebSurface) {
-    packs.push({
-      source: 'timothyjordan/a14y',
-      url: CURATED_SKILLS['timothyjordan/a14y'].url,
-      kind: CURATED_SKILLS['timothyjordan/a14y'].kind,
-      installedDirs: [],
-      commitSha: null,
-      installedAt: null,
-    });
+  for (const skill of Object.values(CURATED_SKILLS)) {
+    if (matchesCatalogCondition(skill.defaultWhen, inspection)) {
+      packs.push({
+        source: skill.source,
+        url: skill.url,
+        kind: skill.kind,
+        installedDirs: [],
+        commitSha: null,
+        installedAt: null,
+      });
+    }
   }
 
   const sourceId = ['github', 'gitlab', 'bitbucket'].includes(

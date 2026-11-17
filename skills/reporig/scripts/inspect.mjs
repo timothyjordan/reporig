@@ -114,6 +114,33 @@ const OTHER_LANGUAGE_EXTENSIONS = new Set([
   '.sh',
 ]);
 
+const REACT_WEB_OR_BASE_DEPS = new Set([
+  'react',
+  'react-dom',
+  'next',
+  '@remix-run/react',
+  'react-router',
+]);
+
+const POSTGRES_JS_DEPS = new Set([
+  'pg',
+  'postgres',
+  '@neondatabase/serverless',
+  '@vercel/postgres',
+  'kysely',
+  'typeorm',
+  '@mikro-orm/postgresql',
+  'drizzle-orm',
+  '@supabase/supabase-js',
+]);
+
+const COMPOSE_CONFIG_FILES = [
+  'docker-compose.yml',
+  'docker-compose.yaml',
+  'compose.yml',
+  'compose.yaml',
+];
+
 function isFile(filePath) {
   try {
     return fs.statSync(filePath).isFile();
@@ -496,6 +523,100 @@ function detectPlaywright(signals, jsDeps, pkgJson, pyprojectText, commands) {
   return false;
 }
 
+function detectPostgresSignal({ rootDir, signals, jsDeps, pyprojectText, cargoText, goModText }) {
+  if (hasAnySetOverlap(jsDeps, POSTGRES_JS_DEPS)) {
+    return true;
+  }
+
+  const pyPostgresRe = /\b(?:psycopg2?|asyncpg|sqlmodel)\b/i;
+  if (typeof pyprojectText === 'string' && pyPostgresRe.test(pyprojectText)) {
+    return true;
+  }
+  for (const entry of signals.rootEntries) {
+    if (/^requirements.*\.txt$/i.test(entry)) {
+      const reqText = readTextIfExists(path.join(rootDir, entry));
+      if (typeof reqText === 'string' && pyPostgresRe.test(reqText)) {
+        return true;
+      }
+    }
+  }
+
+  if (typeof cargoText === 'string') {
+    if (
+      /\b(?:sqlx|tokio-postgres)\b/i.test(cargoText) ||
+      (/\bdiesel\b/i.test(cargoText) && /\bpostgres\b/i.test(cargoText))
+    ) {
+      return true;
+    }
+  }
+
+  if (typeof goModText === 'string' && /(?:jackc\/pgx|lib\/pq)/i.test(goModText)) {
+    return true;
+  }
+
+  const prismaText = readTextIfExists(path.join(rootDir, 'prisma', 'schema.prisma'));
+  if (typeof prismaText === 'string' && /provider\s*=\s*["']postgres(?:ql)?["']/i.test(prismaText)) {
+    return true;
+  }
+
+  if (isFile(path.join(rootDir, 'supabase', 'config.toml'))) {
+    return true;
+  }
+
+  for (const composeFile of COMPOSE_CONFIG_FILES) {
+    if (signals.rootEntries.has(composeFile)) {
+      const composeText = readTextIfExists(path.join(rootDir, composeFile));
+      if (typeof composeText === 'string' && /\bpostgres(?:ql)?\b/i.test(composeText)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function detectStackSignals({
+  rootDir,
+  signals,
+  jsDeps,
+  pyprojectText,
+  cargoText,
+  goModText,
+}) {
+  const { rootEntries, extensions } = signals;
+
+  const hasReactNative = jsDeps.has('react-native') || jsDeps.has('expo');
+  const hasReact =
+    hasAnySetOverlap(jsDeps, REACT_WEB_OR_BASE_DEPS) &&
+    (!hasReactNative || jsDeps.has('react-dom') || jsDeps.has('next'));
+
+  const hasPostgres = detectPostgresSignal({
+    rootDir,
+    signals,
+    jsDeps,
+    pyprojectText,
+    cargoText,
+    goModText,
+  });
+
+  let hasXcodeContainer = false;
+  for (const entry of rootEntries) {
+    if (entry.endsWith('.xcodeproj') || entry.endsWith('.xcworkspace')) {
+      hasXcodeContainer = true;
+      break;
+    }
+  }
+  const hasSwift =
+    rootEntries.has('Package.swift') || extensions.has('.swift') || hasXcodeContainer;
+
+  return {
+    hasReact,
+    hasReactNative,
+    hasPostgres,
+    hasSwift,
+  };
+}
+
 function detectPackageManager(rootEntries, pkgJson, pyprojectText) {
   if (rootEntries.has('pnpm-lock.yaml')) {
     return 'pnpm';
@@ -871,19 +992,52 @@ function detectCiProvider(rootDir) {
   return 'none';
 }
 
-const CURATED_SKILL_BY_SLUG = new Map(
-  Object.values(CURATED_SKILLS).map((pack) => [
-    pack.source.split('/').at(-1),
-    pack,
-  ]),
-);
+function getCuratedPackSkillNames(pack) {
+  if (Array.isArray(pack?.skillNames) && pack.skillNames.length > 0) {
+    return pack.skillNames;
+  }
+  const baseSource = String(pack?.source ?? '').split('#')[0];
+  const fallbackSlug = baseSource.split('/').at(-1);
+  return fallbackSlug ? [fallbackSlug] : [];
+}
 
-const SPINE_SKILL_SETS = new Map(
-  Object.entries(CURATED_SPINES).map(([source, spine]) => [
-    source,
-    new Set(Object.values(spine.stageSkills ?? {}).flat()),
-  ]),
-);
+function buildCatalogBrownfieldIndex() {
+  const spineSkillSets = new Map(
+    Object.entries(CURATED_SPINES).map(([source, spine]) => [
+      source,
+      new Set(Object.values(spine.stageSkills ?? {}).flat()),
+    ]),
+  );
+
+  const allSpineSkills = new Set();
+  for (const skillSet of spineSkillSets.values()) {
+    for (const skillName of skillSet) {
+      allSpineSkills.add(skillName);
+    }
+  }
+
+  const candidatePacksBySkill = new Map();
+  for (const pack of Object.values(CURATED_SKILLS)) {
+    for (const skillName of getCuratedPackSkillNames(pack)) {
+      if (allSpineSkills.has(skillName)) {
+        continue;
+      }
+      if (!candidatePacksBySkill.has(skillName)) {
+        candidatePacksBySkill.set(skillName, []);
+      }
+      candidatePacksBySkill.get(skillName).push(pack);
+    }
+  }
+
+  const curatedSkillByName = new Map();
+  for (const [skillName, packs] of candidatePacksBySkill.entries()) {
+    if (packs.length === 1) {
+      curatedSkillByName.set(skillName, packs[0]);
+    }
+  }
+
+  return { curatedSkillByName, spineSkillSets };
+}
 
 function lexCompare(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -1192,7 +1346,7 @@ function parseSkillsLock(rootDir) {
   return { exists: true, entries, rawEntries };
 }
 
-function resolvePackMetaFromLock(source, sourceType, sourceUrl) {
+function resolvePackMetaFromLock(source, sourceType, sourceUrl, skillName) {
   if (CURATED_SPINES[source]) {
     return {
       source,
@@ -1206,6 +1360,25 @@ function resolvePackMetaFromLock(source, sourceType, sourceUrl) {
       url: CURATED_SKILLS[source].url,
       kind: CURATED_SKILLS[source].kind,
     };
+  }
+
+  if (typeof skillName === 'string' && skillName.length > 0 && !source.includes('#')) {
+    const matchingSubpacks = Object.values(CURATED_SKILLS).filter((pack) => {
+      if (typeof pack?.source !== 'string' || !pack.source.includes('#')) {
+        return false;
+      }
+      if (pack.source.split('#')[0] !== source) {
+        return false;
+      }
+      return getCuratedPackSkillNames(pack).includes(skillName);
+    });
+    if (matchingSubpacks.length === 1) {
+      return {
+        source: matchingSubpacks[0].source,
+        url: matchingSubpacks[0].url,
+        kind: matchingSubpacks[0].kind,
+      };
+    }
   }
 
   let url = null;
@@ -1226,6 +1399,7 @@ function resolvePackMetaFromLock(source, sourceType, sourceUrl) {
 }
 
 function classifyBrownfieldSkills({ agentsSkills, claudeSkills, skillsLockParsed }) {
+  const { curatedSkillByName, spineSkillSets } = buildCatalogBrownfieldIndex();
   const skillLocations = new Map();
   for (const name of agentsSkills) {
     if (name === 'reporig') {
@@ -1276,6 +1450,7 @@ function classifyBrownfieldSkills({ agentsSkills, claudeSkills, skillsLockParsed
       entry.source,
       entry.sourceType,
       entry.sourceUrl,
+      entry.name,
     );
     recordPackMatch(meta, entry.name, 'skills-lock');
   }
@@ -1285,7 +1460,7 @@ function classifyBrownfieldSkills({ agentsSkills, claudeSkills, skillsLockParsed
   );
 
   for (const skillName of remainingAfterLock) {
-    const curatedSkill = CURATED_SKILL_BY_SLUG.get(skillName);
+    const curatedSkill = curatedSkillByName.get(skillName);
     if (curatedSkill) {
       recordPackMatch(
         {
@@ -1308,7 +1483,7 @@ function classifyBrownfieldSkills({ agentsSkills, claudeSkills, skillsLockParsed
   for (const skillName of remainingForSpines) {
     candidateSpinesBySkill.set(
       skillName,
-      spineSources.filter((src) => SPINE_SKILL_SETS.get(src).has(skillName)),
+      spineSources.filter((src) => spineSkillSets.get(src).has(skillName)),
     );
   }
 
@@ -1319,7 +1494,7 @@ function classifyBrownfieldSkills({ agentsSkills, claudeSkills, skillsLockParsed
       packMap.has(source) && packMap.get(source).via === 'skills-lock';
     const lockCount = hasLockMatch ? packMap.get(source).matchedSkills.size : 0;
     const potentialMatches = remainingForSpines.filter((name) =>
-      SPINE_SKILL_SETS.get(source).has(name),
+      spineSkillSets.get(source).has(name),
     );
     const unambiguousCount =
       lockCount +
@@ -1549,6 +1724,14 @@ export async function inspectRepo(cwd) {
     pyprojectText,
     commands,
   );
+  const stackSignals = detectStackSignals({
+    rootDir,
+    signals,
+    jsDeps,
+    pyprojectText,
+    cargoText,
+    goModText,
+  });
   const gitRemoteHost = detectGitRemoteHost(rootDir);
   const ciProvider = detectCiProvider(rootDir);
 
@@ -1584,6 +1767,7 @@ export async function inspectRepo(cwd) {
     hasFrontendUi,
     hasWebSurface,
     hasPlaywright,
+    stackSignals,
     packageManager,
     commands,
     gitRemoteHost,

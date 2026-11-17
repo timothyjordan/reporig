@@ -370,10 +370,15 @@ function buildAutonomySection(cfg) {
   return lines;
 }
 
-function formatSpineStageSummary(stage, owner) {
+function formatSpineStageSummary(stage, owner, packs = []) {
   const stageLabel = SPINE_STAGE_LABELS[stage] ?? stage;
   const curated = CURATED_SPINES[owner];
-  const sampleSkills = curated?.stageSkills?.[stage]?.slice(0, 2) ?? [];
+  const rawStageSkills = curated?.stageSkills?.[stage] ?? [];
+  const ownerPack = packs.find((p) => p.kind === 'spine' && p.source === owner);
+  const filteredStageSkills = Array.isArray(ownerPack?.selectedSkills)
+    ? rawStageSkills.filter((s) => ownerPack.selectedSkills.includes(s))
+    : rawStageSkills;
+  const sampleSkills = filteredStageSkills.slice(0, 2);
   if (sampleSkills.length > 0) {
     const skillList = sampleSkills.map((s) => `\`${s}\``).join(', ');
     return `${stageLabel}: \`${owner}\` (${skillList})`;
@@ -397,7 +402,7 @@ function buildToolingSection(cfg, flags) {
     );
     SPINE_STAGES.forEach((stage, index) => {
       const owner = skills.spinePrecedence[stage];
-      lines.push(`  ${index + 1}. ${formatSpineStageSummary(stage, owner)}`);
+      lines.push(`  ${index + 1}. ${formatSpineStageSummary(stage, owner, spinePacks)}`);
     });
   } else if (spinePacks.length === 1) {
     lines.push(

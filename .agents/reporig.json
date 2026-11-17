@@ -1,11 +1,15 @@
 {
   "schemaVersion": 1,
-  "reporigVersion": "0.1.1",
+  "reporigVersion": "0.1.2",
   "updatedAt": "2026-11-14T05:05:11.236Z",
   "evaluatedUpgrades": [
     "2026-11-13-decouple-testbotpro",
     "2026-11-13-neutral-no-em-dashes",
-    "2026-11-13-universal-harnesses"
+    "2026-11-13-universal-harnesses",
+    "signal:curated-skill:blader/humanizer",
+    "signal:curated-skill:cloudflare/security-audit-skill",
+    "signal:curated-skill:trailofbits/skills#appsec",
+    "signal:curated-skill:vercel-labs/agent-skills#writing-guidelines"
   ],
   "project": {
     "name": "reporig",

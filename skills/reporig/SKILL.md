@@ -67,26 +67,47 @@ node <skill-dir>/scripts/cli.mjs profiles list
       Note any repository `adaptations` (such as `sdlc.e2eTool`), ask the user to confirm, update, or clear `providers.issues.projectHint` whenever listed in `confirmationsNeeded`, set a concise 1 to 2 sentence `project.description`, write `<draft-json>` to a temporary scratch file outside `<repo>/.agents/reporig.json`, and jump directly to **Stage 4 Step 3** (`validate` -> optional Brownfield Reconciliation when `brownfield.hasFootprint` is `true` -> `apply --dry-run` -> `apply`).
 2. **Questionnaire Path (when `profiles` is empty or the user chooses the questionnaire):** Before Stage 1 in interactive runs, offer an **Optional Local Scan**: ask whether the user wants `/reporig` to scan third-party local agent configuration and rule files (`~/.claude/`, `~/.gemini/`, `~/.agents/`, `~/.codex/`, `~/.cursor/`, and local repository docs) to recommend custom `<owner>/<repo>` skill packs, SDLC providers, or workflow overrides. Aside from `reporig`'s own `profiles.json` managed via `cli.mjs profiles`, only read files outside `<repo>` when the user opts in; if they decline (or in headless runs without explicit permission), stay strictly inside `<repo>` and rely only on repository files and any global instructions already loaded in session context. Then walk through the 3-stage funnel.
 
-### Stage 1: Curated Skill Packs and Multi-Spine Precedence
+### Stage 1: Curated Skill Packs, Line-Item Filtering, and Multi-Spine Precedence
 
-Present two skill buckets using smart defaults from `inspect`:
+Present the curated spine and craft/verification catalog using smart defaults from `inspect` (`hasFrontendUi`, `hasWebSurface`, `hasPlaywright`, `languages`, and `stackSignals`):
 
 - **Brownfield skill guidance (when `brownfield.hasFootprint` is `true`):** Highlight any packs in `brownfield.skills.recognizedPacks` already installed in the repo (recommending keeping them in `skills.packs` for SHA-tracked updates if still wanted) and confirm that repo-specific `brownfield.skills.customSkills` will be preserved (and consolidated from `.claude/skills/` if desired).
-- **Bucket A: Lifecycle Spines (`kind: "spine"`, pick 0, 1, or multiple, plus custom `<owner>/<repo>` write-ins):**
+- **Per-pack line-item selection (`selectedSkills`):** Every spine and multi-skill craft/verification pack supports optional `selectedSkills: ["<skill-slug>", ...]` on its `skills.packs[]` entry. By default (when `selectedSkills` is omitted), all published skills passing the pack's `includePaths` and `excludePaths` install. Let the user uncheck individual skills inside any selected multi-skill pack (for example selecting `mattpocock/skills` with `selectedSkills: ["grill-me"]` alone) and record the checked subset in `selectedSkills`.
+- **Bucket A: Lifecycle Spines (`kind: "spine"`, pick 0, 1, or multiple, with optional per-spine `selectedSkills`, plus custom `<owner>/<repo>` write-ins):**
   1. `obra/superpowers` (**Recommended default**): Brainstorming, specs, implementation plans, TDD, systematic debugging, and pre-completion verification.
-  2. `mattpocock/skills`: Design grilling with docs, `/to-spec`, vertical-slice `/to-tickets`, TDD `/implement`, and `/code-review`.
+  2. `mattpocock/skills`: Design grilling (`grill-me`, `grill-with-docs`), `/to-spec`, vertical-slice `/to-tickets`, TDD `/implement`, and `/code-review`.
   3. `addyosmani/agent-skills`: Define, plan, incremental build, verification, security and performance review, and ship gates.
-  4. Custom GitHub `<owner>/<repo>` or git URL write-in (`kind: "spine"`).
-- **Multi-spine conflict resolution (REQUIRED whenever 2 or more `spine` packs are selected):** Ask the user which selected spine owns each of the 4 lifecycle stages (defaulting to `obra/superpowers` where selected) and record all 4 keys in `skills.spinePrecedence`:
+  4. `EveryInc/compound-engineering-plugin`: Brainstorm, plan, work, review, and institutional knowledge compounding in `docs/solutions/`.
+  5. `garrytan/gstack` (**Callout: filtered to the portable Markdown-only subset**; excludes Bun and compiled browser-binary skills `browse`, `qa`, `setup`, and `ship`): Founder scope review (`office-hours`, `plan-ceo-review`), `plan-eng-review`, `review`, `cso`, and `retro`.
+  6. Custom GitHub `<owner>/<repo>` or git URL write-in (`kind: "spine"`).
+- **Multi-spine conflict resolution (REQUIRED whenever 2 or more `spine` packs are selected):** Compute which lifecycle stages have 2 or more selected spines with active checked skills (honoring `selectedSkills` cherry-picks via `computeSpineStageConflicts`). Prompt the user to choose the stage owner for every conflicting stage (defaulting to `obra/superpowers` where present), auto-assign uncontested stages to the sole spine with checked skills in that stage, and record all 4 keys in `skills.spinePrecedence`:
   1. `discoverySpec`: Discovery and Spec Authoring
   2. `taskBreakdown`: Task and Ticket Breakdown
   3. `implementation`: Implementation and Testing Loop
   4. `codeReview`: Code Review and Pre-Ship Audit
   When 0 or 1 spine is selected, set `skills.spinePrecedence` to `null`.
-- **Bucket B: Verification and Craft Skills (multi-select, plus custom `<owner>/<repo>` write-ins):**
-  1. `pbakaus/impeccable` (`kind: "craft"`, default ON when `hasFrontendUi` is `true`): UI/UX layout, typography, accessibility, and design polish.
-  2. `timothyjordan/a14y` (`kind: "craft"`, default ON when `hasWebSurface` is `true`): Web agent-readability (`llms.txt`, semantic HTML, markdown mirrors).
-  3. Custom GitHub `<owner>/<repo>` or git URL write-in (`kind: "verification"`, `"craft"`, or `"custom"`).
+- **Bucket B: Tier 1 Core Craft and Verification Skills (vendor-neutral, multi-select with smart defaults):**
+  1. `cloudflare/security-audit-skill` (`kind: "verification"`, default ON): OWASP Top 10, auth, injection, secrets, and dependency security audits.
+  2. `trailofbits/skills#appsec` (`kind: "verification"`, default ON): Differential security review, API sharp-edge checks, property-based testing, spec compliance, and static analysis.
+  3. `blader/humanizer` (`kind: "craft"`, default ON): Strips formulaic AI phrasing and filler from documentation, comments, and copy.
+  4. `pbakaus/impeccable` (`kind: "craft"`, default ON when `hasFrontendUi` is `true`): UI/UX layout, typography, accessibility, and design polish.
+  5. `emilkowalski/skills` (`kind: "craft"`, default ON when `hasFrontendUi` is `true`): Interaction feel, spring physics, gesture responsiveness, and 60fps UI motion craft.
+  6. `anthropics/skills#frontend-design` (`kind: "craft"`, opt-in alternative when `hasFrontendUi` is `true`): Aesthetic direction and anti-boilerplate visual hierarchy for web UIs.
+  7. `addyosmani/web-quality-skills` (`kind: "verification"`, default ON when `hasWebSurface` is `true`): Core Web Vitals, WCAG accessibility, browser best practices, and SEO audits.
+  8. `timothyjordan/a14y` (`kind: "craft"`, default ON when `hasWebSurface` is `true`): Web agent-readability (`llms.txt`, semantic HTML, markdown mirrors).
+  9. `currents-dev/playwright-best-practices-skill` (`kind: "verification"`, suggested on web/Playwright repos, default ON when `hasPlaywright` is `true`): Resilient Playwright locators, fixture isolation, and zero-flake E2E patterns.
+- **Bucket C: Tier 2 Open-Technology Stack Skills (deployment/cloud skills stripped; surfaced when matching stack signals exist, plus custom `<owner>/<repo>` write-ins):**
+  1. `vercel-labs/agent-skills#writing-guidelines` (`kind: "craft"`, default ON): Active-voice technical docs, changelogs, and UI microcopy rules.
+  2. `vercel-labs/agent-skills#react-web` (`kind: "craft"`, default ON when `stackSignals.hasReact` is `true`): React 19 component composition, async waterfall elimination, view transitions, and web interface guidelines (excludes `deploy-to-vercel` and Vercel CLI skills).
+  3. **PostgreSQL choice (when `stackSignals.hasPostgres` is `true`, offer the choice between both packs or `none`):**
+     1. `supabase/agent-skills#postgres-best-practices` (`kind: "craft"`, **Recommended default** when `stackSignals.hasPostgres` is `true`): Pure PostgreSQL indexing, query tuning, connection pooling, locking, and schema design (excludes Supabase BaaS SDK skill).
+     2. `microsoft/postgres-skills#postgresql-best-practices` (`kind: "craft"`, opt-in alternative when `stackSignals.hasPostgres` is `true`): Deep 33-reference PostgreSQL DDL, partitioning, JSONB, RLS, pgvector, and vacuuming guide.
+  4. `trailofbits/skills#modern-python` (`kind: "craft"`, default ON when `languages` includes `"python"`): `uv`, `ruff`, strict typing, `pytest`, and `pyproject.toml` craft.
+  5. `samber/cc-skills-golang` (`kind: "craft"`, default ON when `languages` includes `"go"`): Idiomatic Go concurrency, context propagation, error handling, benchmarks, and testing.
+  6. `morganlinton/BeautifulRust` (`kind: "craft"`, default ON when `languages` includes `"rust"`): Idiomatic Rust ownership, error modeling, unsafe invariants, and review checklists.
+  7. `callstackincubator/agent-skills` (`kind: "craft"`, default ON when `stackSignals.hasReactNative` is `true`): React Native New Architecture rendering, list performance, and navigation patterns.
+  8. `AvdLee/SwiftUI-Agent-Skill` (`kind: "craft"`, default ON when `stackSignals.hasSwift` is `true`): SwiftUI Observation state flow, view identity, and Swift 6 concurrency safety.
+  9. Custom GitHub `<owner>/<repo>` or git URL write-in (`kind: "verification"`, `"craft"`, or `"custom"`), including any cloud-provider or platform-specific packs wanted by the team.
 
 ### Stage 2: SDLC Profile Preset and Mandatory PR Gate
 
@@ -228,7 +249,7 @@ Start from `node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo
 ```json
 {
   "schemaVersion": 1,
-  "reporigVersion": "0.1.1",
+  "reporigVersion": "0.1.2",
   "evaluatedUpgrades": [],
   "project": {
     "name": "orbital-api",
@@ -279,14 +300,18 @@ Start from `node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo
 }
 ```
 
-When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecedence` is required and must assign every stage to one selected spine `source`:
+When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecedence` is required and must assign every stage to one selected spine `source` (and any pack may optionally set `selectedSkills` to cherry-pick a non-empty subset of skill directory slugs):
 
 ```json
+"packs": [
+  { "source": "obra/superpowers", "url": "https://github.com/obra/superpowers.git", "kind": "spine", "installedDirs": [], "commitSha": null, "installedAt": null },
+  { "source": "mattpocock/skills", "url": "https://github.com/mattpocock/skills.git", "kind": "spine", "selectedSkills": ["grill-me"], "installedDirs": [], "commitSha": null, "installedAt": null }
+],
 "spinePrecedence": {
-  "discoverySpec": "obra/superpowers",
-  "taskBreakdown": "mattpocock/skills",
+  "discoverySpec": "mattpocock/skills",
+  "taskBreakdown": "obra/superpowers",
   "implementation": "obra/superpowers",
-  "codeReview": "addyosmani/agent-skills"
+  "codeReview": "obra/superpowers"
 }
 ```
 

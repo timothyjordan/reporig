@@ -873,6 +873,45 @@ test('trims trailing periods on custom commitCadence and mergeGate prose across 
   }
 });
 
+test('filters spine stage sample skills in AGENTS.md by winningPack.selectedSkills when set', () => {
+  const config = buildConfigFromPreset('spec-driven', {
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: CURATED_SPINES['obra/superpowers'].url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+        {
+          source: 'mattpocock/skills',
+          url: CURATED_SPINES['mattpocock/skills'].url,
+          kind: 'spine',
+          selectedSkills: ['grill-me'],
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: {
+        discoverySpec: 'mattpocock/skills',
+        taskBreakdown: 'obra/superpowers',
+        implementation: 'obra/superpowers',
+        codeReview: 'obra/superpowers',
+      },
+    },
+  });
+
+  const { markdown } = renderManagedBlock(config);
+  assert.match(
+    markdown,
+    /Discovery and Spec Authoring: `mattpocock\/skills` \(`grill-me`\)/,
+  );
+  assert.equal(markdown.includes('grill-with-docs'), false);
+});
+
 test('render-agents-md.mjs and render-agents-md.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'render-agents-md.mjs'),

@@ -1912,6 +1912,238 @@ test('syncClaudeSkillsBridge manages relative symlink, non-dangling empty state,
   );
 });
 
+test('TJ-1962: discoverSkillsInClone supports plugins/, plugin/, and top-level child skill layouts while skipping test fixtures and vendored dirs', (t) => {
+  // 1. plugins/ layout (trailofbits/skills style)
+  const tobDir = createTempDir(t, 'reporig-tob-layout-');
+  writeFiles(tobDir, {
+    'plugins/differential-review/skills/differential-review/SKILL.md':
+      '---\nname: differential-review\n---\n# Diff Review\n',
+    'plugins/modern-python/skills/modern-python/SKILL.md':
+      '---\nname: modern-python\n---\n# Modern Python\n',
+    'plugins/code-improver/tests/fixtures/sample/skills/fake-fixture/SKILL.md':
+      '---\nname: fake-fixture\n---\n# Fixture\n',
+    'plugins/vendored/.agents/skills/vendored-helper/SKILL.md':
+      '---\nname: vendored-helper\n---\n# Vendored\n',
+  });
+  assert.deepEqual(
+    discoverSkillsInClone(tobDir).map((s) => s.name),
+    ['differential-review', 'modern-python'],
+  );
+  assert.deepEqual(
+    discoverSkillsInClone(tobDir, {
+      includePaths: ['plugins/differential-review/skills/**'],
+    }).map((s) => s.name),
+    ['differential-review'],
+  );
+
+  // 2. plugin/ singular layout (microsoft/postgres-skills style)
+  const msPgDir = createTempDir(t, 'reporig-mspg-layout-');
+  writeFiles(msPgDir, {
+    '.github/skills/update-plugin-release/SKILL.md':
+      '---\nname: update-plugin-release\n---\n# Internal\n',
+    'plugin/skills/postgresql-best-practices/SKILL.md':
+      '---\nname: postgresql-best-practices\n---\n# Postgres\n',
+    'plugin/skills/migrate-oracle-app/SKILL.md':
+      '---\nname: migrate-oracle-app\n---\n# Oracle\n',
+  });
+  assert.deepEqual(
+    discoverSkillsInClone(msPgDir, {
+      includePaths: ['plugin/skills/postgresql-best-practices/**'],
+    }).map((s) => s.name),
+    ['postgresql-best-practices'],
+  );
+
+  // 3. 1-level child skill dir without root SKILL.md (currents-dev/playwright-best-practices-skill style)
+  const pwDir = createTempDir(t, 'reporig-pw-layout-');
+  writeFiles(pwDir, {
+    'README.md': '# Playwright Best Practices\n',
+    'playwright-best-practices/SKILL.md':
+      '---\nname: playwright-best-practices\n---\n# PW\n',
+    'template/SKILL.md': '---\nname: template\n---\n# Template\n',
+  });
+  assert.deepEqual(
+    discoverSkillsInClone(pwDir).map((s) => s.name),
+    ['playwright-best-practices'],
+  );
+
+  // 4. gstack-shaped repo (both root SKILL.md and top-level child dirs + test/fixtures)
+  const gstackDir = createTempDir(t, 'reporig-gstack-layout-');
+  writeFiles(gstackDir, {
+    'SKILL.md': '---\nname: gstack\n---\n# Root gstack\n',
+    'browse/SKILL.md': '---\nname: browse\n---\n# Binary browse\n',
+    'office-hours/SKILL.md': '---\nname: office-hours\n---\n# Office Hours\n',
+    'plan-ceo-review/SKILL.md':
+      '---\nname: plan-ceo-review\n---\n# CEO Review\n',
+    'test/fixtures/context-bill/alpha/SKILL.md':
+      '---\nname: alpha\n---\n# Fixture\n',
+  });
+  assert.deepEqual(
+    discoverSkillsInClone(gstackDir, {
+      includePaths: ['office-hours/**', 'plan-ceo-review/**'],
+    }).map((s) => s.name),
+    ['office-hours', 'plan-ceo-review'],
+  );
+});
+
+test('TJ-1962: syncSkillPacks, updateInstalledPacks, checkPackUpdates support selectedSkills, safe #subpack prefixing, and URL clone/ls-remote deduplication', async (t) => {
+  // 1. Shared git repo for #subpack clone + ls-remote deduplication
+  const sharedTobRepo = createGitFixtureRepo(t, 'tob-shared', {
+    'plugins/differential-review/skills/differential-review/SKILL.md':
+      '---\nname: differential-review\n---\n# Diff v1\n',
+    'plugins/sharp-edges/skills/sharp-edges/SKILL.md':
+      '---\nname: sharp-edges\n---\n# Sharp v1\n',
+    'plugins/modern-python/skills/modern-python/SKILL.md':
+      '---\nname: modern-python\n---\n# Python v1\n',
+  });
+
+  // Wrap git on PATH to count clone and ls-remote calls against sharedTobRepo.url
+  const wrapperDir = createTempDir(t, 'reporig-git-spy-');
+  const logFile = path.join(wrapperDir, 'git-calls.log');
+  const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
+  const gitWrapperPath = path.join(wrapperDir, 'git');
+  fs.writeFileSync(
+    gitWrapperPath,
+    `#!/bin/sh\necho "$*" >> "${logFile}"\nexec "${realGit}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  const origPath = process.env.PATH;
+  process.env.PATH = `${wrapperDir}${path.delimiter}${origPath}`;
+  t.after(() => {
+    process.env.PATH = origPath;
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-subpack-target-');
+  // Pre-seed unmanaged writing-guidelines to test safe #subpack collision prefixing
+  writeFiles(targetRepo, {
+    '.agents/skills/writing-guidelines/SKILL.md':
+      '---\nname: writing-guidelines\n---\n# Unmanaged Custom Writing\n',
+  });
+
+  const vercelRepo = createGitFixtureRepo(t, 'vercel-shared', {
+    'skills/writing-guidelines/SKILL.md':
+      '---\nname: writing-guidelines\n---\n# Vercel Writing\n',
+    'skills/deploy-to-vercel/SKILL.md':
+      '---\nname: deploy-to-vercel\n---\n# Deploy\n',
+  });
+
+  const cfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'trailofbits/skills#appsec',
+            url: sharedTobRepo.url,
+            kind: 'verification',
+            includePaths: [
+              'plugins/differential-review/skills/**',
+              'plugins/sharp-edges/skills/**',
+            ],
+            selectedSkills: ['sharp-edges'],
+            installedDirs: [],
+          },
+          {
+            source: 'trailofbits/skills#modern-python',
+            url: sharedTobRepo.url,
+            kind: 'craft',
+            includePaths: ['plugins/modern-python/skills/**'],
+            installedDirs: [],
+          },
+          {
+            source: 'vercel-labs/agent-skills#writing-guidelines',
+            url: vercelRepo.url,
+            kind: 'craft',
+            includePaths: ['skills/writing-guidelines/**'],
+            installedDirs: [],
+          },
+        ],
+      },
+    }),
+  ).value;
+
+  fs.writeFileSync(logFile, '', 'utf8');
+  const synced = await syncSkillPacks({ cwd: targetRepo, config: cfg });
+
+  // selectedSkills filtered differential-review out, leaving only sharp-edges, and persisted selectedSkills
+  assert.deepEqual(synced.packs[0].installedDirs, ['sharp-edges']);
+  assert.deepEqual(synced.packs[0].selectedSkills, ['sharp-edges']);
+  assert.deepEqual(synced.packs[1].installedDirs, ['modern-python']);
+
+  // #subpack collision prefix contains zero '#' characters and obeys SAFE_SKILL_NAME_RE
+  assert.equal(synced.packs[2].installedDirs.length, 1);
+  const prefixedName = synced.packs[2].installedDirs[0];
+  assert.notEqual(prefixedName, 'writing-guidelines');
+  assert.match(prefixedName, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+  assert.equal(prefixedName.includes('#'), false);
+
+  // Verify sharedTobRepo.url was cloned exactly ONCE during syncSkillPacks
+  const syncGitLines = fs
+    .readFileSync(logFile, 'utf8')
+    .split('\n')
+    .filter((line) => line.includes('clone') && line.includes(sharedTobRepo.url));
+  assert.equal(
+    syncGitLines.length,
+    1,
+    `Expected shared URL cloned once, got ${syncGitLines.length}: ${syncGitLines.join('; ')}`,
+  );
+
+  // Verify checkPackUpdates runs git ls-remote exactly ONCE for sharedTobRepo.url
+  fs.writeFileSync(logFile, '', 'utf8');
+  const cfgAfterSync = { ...cfg, skills: { ...cfg.skills, packs: synced.packs } };
+  const checked = await checkPackUpdates({
+    cwd: targetRepo,
+    config: cfgAfterSync,
+    selfRepoUrl: null,
+  });
+  assert.equal(checked.updates.length, 3);
+  const lsRemoteLines = fs
+    .readFileSync(logFile, 'utf8')
+    .split('\n')
+    .filter((line) => line.includes('ls-remote') && line.includes(sharedTobRepo.url));
+  assert.equal(
+    lsRemoteLines.length,
+    1,
+    `Expected shared URL ls-remote queried once, got ${lsRemoteLines.length}`,
+  );
+
+  // Verify updateInstalledPacks preserves selectedSkills and deduplicates clones
+  fs.writeFileSync(logFile, '', 'utf8');
+  const updated = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: cfgAfterSync,
+    selfRepoUrl: null,
+  });
+  assert.deepEqual(updated.packs[0].installedDirs, ['sharp-edges']);
+  assert.deepEqual(updated.packs[0].selectedSkills, ['sharp-edges']);
+  const updateCloneLines = fs
+    .readFileSync(logFile, 'utf8')
+    .split('\n')
+    .filter((line) => line.includes('clone') && line.includes(sharedTobRepo.url));
+  assert.equal(updateCloneLines.length, 1);
+
+  // Deselecting #modern-python prunes modern-python while keeping sharp-edges intact
+  const cfgWithoutPy = {
+    ...cfgAfterSync,
+    skills: {
+      ...cfgAfterSync.skills,
+      packs: [updated.packs[0], updated.packs[2]],
+    },
+  };
+  const resynced = await syncSkillPacks({
+    cwd: targetRepo,
+    config: cfgWithoutPy,
+    previousPacks: updated.packs,
+  });
+  assert.ok(resynced.removedDirs.includes('modern-python'));
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'modern-python')),
+    false,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'sharp-edges', 'SKILL.md')),
+    true,
+  );
+});
+
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'skills-manager.mjs'),

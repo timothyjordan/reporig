@@ -59,7 +59,11 @@ function renderSpinePrecedenceMd(cfg) {
     const stageLabel = SPINE_STAGE_LABELS[stage] ?? stage;
     const owner = precedence[stage] ?? '';
     const curatedOwner = CURATED_SPINES[owner];
-    const stageSkills = curatedOwner?.stageSkills?.[stage] ?? [];
+    const ownerPack = spinePacks.find((p) => p.source === owner);
+    const rawStageSkills = curatedOwner?.stageSkills?.[stage] ?? [];
+    const stageSkills = Array.isArray(ownerPack?.selectedSkills)
+      ? rawStageSkills.filter((skill) => ownerPack.selectedSkills.includes(skill))
+      : rawStageSkills;
     const formattedSkills =
       stageSkills.length > 0
         ? stageSkills.map((skill) => `\`${skill}\``).join(', ')

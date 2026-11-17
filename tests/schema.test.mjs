@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as catalogMod from '../skills/reporig/scripts/catalog.mjs';
 import {
   REPORIG_VERSION,
   REPORIG_REPO_URL,
@@ -43,30 +44,65 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     'obra/superpowers',
     'mattpocock/skills',
     'addyosmani/agent-skills',
+    'EveryInc/compound-engineering-plugin',
+    'garrytan/gstack',
   ]);
   assert.equal(CURATED_SPINES['obra/superpowers'].recommended, true);
-  assert.deepEqual(
-    CURATED_SPINES['mattpocock/skills'].includePaths,
-    ['skills/engineering/**'],
+  assert.equal(CURATED_SPINES['obra/superpowers'].callout, null);
+  assert.deepEqual(CURATED_SPINES['mattpocock/skills'].includePaths, [
+    'skills/engineering/**',
+    'skills/productivity/grill-me/**',
+    'skills/productivity/grilling/**',
+    'skills/productivity/handoff/**',
+    'skills/productivity/to-questionnaire/**',
+    'skills/productivity/writing-for-agents/**',
+  ]);
+  assert.match(
+    CURATED_SPINES['garrytan/gstack'].callout ?? '',
+    /portable Markdown-only/i,
   );
+  assert.deepEqual(CURATED_SPINES['garrytan/gstack'].stageSkills.implementation, []);
 
   for (const [source, spine] of Object.entries(CURATED_SPINES)) {
     assert.equal(spine.source, source);
     assert.match(spine.url, /^https:\/\/github\.com\/.+\.git$/);
     assert.equal(typeof spine.label, 'string');
+    assert.ok(spine.callout === null || typeof spine.callout === 'string');
     assert.ok(Array.isArray(spine.includePaths));
     assert.ok(Array.isArray(spine.excludePaths));
     for (const stage of [...SPINE_STAGES, 'utility']) {
       assert.ok(
-        Array.isArray(spine.stageSkills[stage]) && spine.stageSkills[stage].length > 0,
-        `Expected ${source} stageSkills.${stage} to be a non-empty array`,
+        Array.isArray(spine.stageSkills[stage]),
+        `Expected ${source} stageSkills.${stage} to be an array`,
       );
+      if (source !== 'garrytan/gstack' || stage !== 'implementation') {
+        assert.ok(
+          spine.stageSkills[stage].length > 0,
+          `Expected ${source} stageSkills.${stage} to be non-empty`,
+        );
+      }
     }
   }
 
   assert.deepEqual(Object.keys(CURATED_SKILLS), [
+    'cloudflare/security-audit-skill',
+    'trailofbits/skills#appsec',
+    'blader/humanizer',
     'pbakaus/impeccable',
+    'emilkowalski/skills',
+    'anthropics/skills#frontend-design',
+    'addyosmani/web-quality-skills',
     'timothyjordan/a14y',
+    'currents-dev/playwright-best-practices-skill',
+    'vercel-labs/agent-skills#writing-guidelines',
+    'vercel-labs/agent-skills#react-web',
+    'supabase/agent-skills#postgres-best-practices',
+    'microsoft/postgres-skills#postgresql-best-practices',
+    'trailofbits/skills#modern-python',
+    'samber/cc-skills-golang',
+    'morganlinton/BeautifulRust',
+    'callstackincubator/agent-skills',
+    'AvdLee/SwiftUI-Agent-Skill',
   ]);
   assert.deepEqual(CURATED_SKILLS['pbakaus/impeccable'].includePaths, [
     '.agents/skills/impeccable/**',
@@ -74,13 +110,65 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     'skills/impeccable/**',
     'SKILL.md',
   ]);
+  assert.equal(CURATED_SKILLS['samber/cc-skills-golang'].skillNames.length, 39);
+  assert.equal(
+    CURATED_SKILLS['samber/cc-skills-golang'].skillNames.some((n) =>
+      n.startsWith('golang-samber-'),
+    ),
+    false,
+  );
+  assert.equal(
+    CURATED_SKILLS['supabase/agent-skills#postgres-best-practices'].choiceGroup,
+    'postgres',
+  );
+  assert.equal(
+    CURATED_SKILLS['microsoft/postgres-skills#postgresql-best-practices'].choiceGroup,
+    'postgres',
+  );
+
+  const forbiddenVendorTokens = [
+    'deploy-to-vercel',
+    'vercel-cli-with-tokens',
+    'vercel-optimize',
+    'docx',
+    'pdf',
+    'pptx',
+    'xlsx',
+  ];
   for (const [source, skill] of Object.entries(CURATED_SKILLS)) {
     assert.equal(skill.source, source);
     assert.match(skill.url, /^https:\/\/github\.com\/.+\.git$/);
     assert.ok(skill.label.length > 0);
-    assert.ok(skill.defaultWhen.length > 0);
+    assert.ok(skill.tier === 1 || skill.tier === 2);
+    assert.ok(typeof skill.suggestWhen === 'string' && skill.suggestWhen.length > 0);
+    assert.ok(
+      skill.defaultWhen === null ||
+        (typeof skill.defaultWhen === 'string' && skill.defaultWhen.length > 0),
+    );
+    assert.ok(skill.choiceGroup === null || skill.choiceGroup === 'postgres');
     assert.ok(Array.isArray(skill.includePaths));
     assert.ok(Array.isArray(skill.excludePaths));
+    assert.ok(
+      Array.isArray(skill.skillNames) && skill.skillNames.length > 0,
+      `Expected ${source} skillNames to be non-empty`,
+    );
+    for (const skillName of skill.skillNames) {
+      assert.match(skillName, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+      assert.equal(
+        forbiddenVendorTokens.includes(skillName),
+        false,
+        `Unexpected non-neutral or non-OSI skill ${skillName} in ${source}`,
+      );
+    }
+    for (const glob of skill.includePaths) {
+      for (const forbidden of forbiddenVendorTokens) {
+        assert.equal(
+          glob.includes(forbidden),
+          false,
+          `Unexpected forbidden glob token ${forbidden} in ${source}`,
+        );
+      }
+    }
   }
 
   assert.deepEqual(Object.keys(SDLC_PRESETS), [
@@ -713,4 +801,123 @@ test('validateConfig and buildConfigFromPreset handle evaluatedUpgrades normaliz
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('validateConfig normalizes and validates optional pack.selectedSkills', () => {
+  const base = buildConfigFromPreset('spec-driven', {
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: CURATED_SPINES['obra/superpowers'].url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+
+  const resOmitted = validateConfig(base);
+  assert.equal(resOmitted.valid, true);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(resOmitted.value.skills.packs[0], 'selectedSkills'),
+    false,
+  );
+
+  const withSelected = structuredClone(base);
+  withSelected.skills.packs[0].selectedSkills = ['tdd', ' grill-me ', 'tdd'];
+  const resValid = validateConfig(withSelected);
+  assert.equal(resValid.valid, true);
+  assert.deepEqual(resValid.value.skills.packs[0].selectedSkills, ['grill-me', 'tdd']);
+
+  for (const invalidSelected of [[], 'grill-me', ['../bad'], ['UpperCase'], ['']]) {
+    const invalidCfg = structuredClone(base);
+    invalidCfg.skills.packs[0].selectedSkills = invalidSelected;
+    const resInvalid = validateConfig(invalidCfg);
+    assert.equal(resInvalid.valid, false);
+    assert.ok(
+      resInvalid.errors.includes(
+        'skills.packs[0].selectedSkills must be a non-empty array of lowercase kebab-case skill names.',
+      ),
+      `Expected selectedSkills error for ${JSON.stringify(invalidSelected)}, got ${JSON.stringify(resInvalid.errors)}`,
+    );
+  }
+});
+
+test('getSpineSelectableSkills, computeSpineStageConflicts, and matchesCatalogCondition work deterministically', () => {
+  assert.equal(typeof catalogMod.getSpineSelectableSkills, 'function');
+  assert.equal(typeof catalogMod.computeSpineStageConflicts, 'function');
+  assert.equal(typeof catalogMod.matchesCatalogCondition, 'function');
+
+  const superpowersSelectable = catalogMod.getSpineSelectableSkills('obra/superpowers');
+  assert.ok(superpowersSelectable.some((s) => s.name === 'brainstorming' && s.stage === 'discoverySpec'));
+  assert.ok(superpowersSelectable.some((s) => s.name === 'systematic-debugging' && s.stage === 'utility'));
+  assert.deepEqual(catalogMod.getSpineSelectableSkills('unknown/spine'), []);
+
+  const singleSpine = catalogMod.computeSpineStageConflicts([
+    { source: 'obra/superpowers', kind: 'spine' },
+  ]);
+  assert.deepEqual(singleSpine, {
+    conflictingStages: [],
+    autoAssignedStages: {},
+    suggestedPrecedence: null,
+  });
+
+  const cherryPickedConflict = catalogMod.computeSpineStageConflicts([
+    { source: 'obra/superpowers', kind: 'spine' },
+    { source: 'mattpocock/skills', kind: 'spine', selectedSkills: ['grill-me'] },
+  ]);
+  assert.deepEqual(cherryPickedConflict.conflictingStages, ['discoverySpec']);
+  assert.deepEqual(cherryPickedConflict.autoAssignedStages, {
+    taskBreakdown: 'obra/superpowers',
+    implementation: 'obra/superpowers',
+    codeReview: 'obra/superpowers',
+  });
+  assert.deepEqual(cherryPickedConflict.suggestedPrecedence, {
+    discoverySpec: 'obra/superpowers',
+    taskBreakdown: 'obra/superpowers',
+    implementation: 'obra/superpowers',
+    codeReview: 'obra/superpowers',
+  });
+
+  const customWriteInConflict = catalogMod.computeSpineStageConflicts([
+    { source: 'mattpocock/skills', kind: 'spine', selectedSkills: ['grill-me'] },
+    { source: 'acme/custom-spine', kind: 'spine' },
+  ]);
+  assert.deepEqual(customWriteInConflict.conflictingStages, ['discoverySpec']);
+  assert.deepEqual(customWriteInConflict.autoAssignedStages, {
+    taskBreakdown: 'acme/custom-spine',
+    implementation: 'acme/custom-spine',
+    codeReview: 'acme/custom-spine',
+  });
+
+  const sampleInspection = {
+    languages: ['python', 'rust'],
+    hasFrontendUi: true,
+    hasWebSurface: false,
+    hasPlaywright: false,
+    stackSignals: {
+      hasReact: true,
+      hasReactNative: false,
+      hasPostgres: true,
+      hasSwift: false,
+    },
+  };
+  assert.equal(catalogMod.matchesCatalogCondition('always', sampleInspection), true);
+  assert.equal(catalogMod.matchesCatalogCondition(null, sampleInspection), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasFrontendUi', sampleInspection), true);
+  assert.equal(catalogMod.matchesCatalogCondition('hasWebSurface', sampleInspection), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasPlaywright', sampleInspection), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasPlaywrightOrWeb', { hasWebSurface: true }), true);
+  assert.equal(catalogMod.matchesCatalogCondition('hasReact', sampleInspection), true);
+  assert.equal(catalogMod.matchesCatalogCondition('hasPostgres', sampleInspection), true);
+  assert.equal(catalogMod.matchesCatalogCondition('hasReactNative', sampleInspection), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasSwift', sampleInspection), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasPython', sampleInspection), true);
+  assert.equal(catalogMod.matchesCatalogCondition('hasGo', sampleInspection), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasRust', sampleInspection), true);
+});
+
 

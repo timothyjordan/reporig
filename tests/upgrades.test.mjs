@@ -469,13 +469,17 @@ test('draftUpgradedConfig applies accepted veto items, records evaluated upgrade
     assert.ok(draftAll.config.evaluatedUpgrades.includes('2026-11-13-neutral-no-em-dashes'));
     assert.ok(draftAll.config.evaluatedUpgrades.includes('2026-11-13-universal-harnesses'));
 
+    const alwaysSkillSignalIds = Object.values(CURATED_SKILLS)
+      .filter((s) => s.choiceGroup === null && s.defaultWhen === 'always')
+      .map((s) => `signal:curated-skill:${s.source}`);
+
     const draftVetoTestbot = draftUpgradedConfig({
       cwd: tmp,
       rawConfigObject: rawLegacy,
       config,
       inspection,
       accept: 'all',
-      veto: ['2026-11-13-decouple-testbotpro'],
+      veto: ['2026-11-13-decouple-testbotpro', ...alwaysSkillSignalIds],
       answers: {
         '2026-11-13-universal-harnesses': 'keep-current',
       },
@@ -586,6 +590,167 @@ test('draftUpgradedConfig applies accepted veto items, records evaluated upgrade
         });
       },
       (err) => err.errors && err.errors.some((e) => e.includes('Unknown upgrade ID')),
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('TJ-1962: matchesCatalogCondition drives curated-skill signals and signal:postgres-craft questionnaire', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-upgrades-tj1962-'));
+  try {
+    const baseCfg = buildConfigFromPreset('spec-driven', {
+      project: { name: 'pg-go-app', description: 'API service', packageManager: 'go' },
+      evaluatedUpgrades: [
+        '2026-11-13-decouple-testbotpro',
+        '2026-11-13-neutral-no-em-dashes',
+        '2026-11-13-universal-harnesses',
+      ],
+      skills: {
+        packs: [
+          {
+            source: 'obra/superpowers',
+            url: 'https://github.com/obra/superpowers.git',
+            kind: 'spine',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+        ],
+      },
+    });
+    const config = validateConfig(baseCfg).value;
+    const pgGoInspection = {
+      languages: ['go'],
+      hasFrontendUi: false,
+      hasWebSurface: false,
+      hasPlaywright: false,
+      stackSignals: {
+        hasReact: true,
+        hasReactNative: false,
+        hasPostgres: true,
+        hasSwift: false,
+      },
+      commands: {},
+      ciProvider: 'none',
+    };
+
+    const evaluated = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: baseCfg,
+      config,
+      inspection: pgGoInspection,
+    });
+
+    const vetoIds = evaluated.vetoItems.map((item) => item.id);
+    assert.ok(vetoIds.includes('signal:curated-skill:cloudflare/security-audit-skill'));
+    assert.ok(vetoIds.includes('signal:curated-skill:trailofbits/skills#appsec'));
+    assert.ok(vetoIds.includes('signal:curated-skill:blader/humanizer'));
+    assert.ok(vetoIds.includes('signal:curated-skill:vercel-labs/agent-skills#writing-guidelines'));
+    assert.ok(vetoIds.includes('signal:curated-skill:vercel-labs/agent-skills#react-web'));
+    assert.ok(vetoIds.includes('signal:curated-skill:samber/cc-skills-golang'));
+    assert.equal(
+      vetoIds.includes('signal:curated-skill:supabase/agent-skills#postgres-best-practices'),
+      false,
+      'Postgres choiceGroup must surface via signal:postgres-craft questionnaire instead of single veto',
+    );
+
+    const pgQuestion = evaluated.questionnaireItems.find(
+      (item) => item.id === 'signal:postgres-craft',
+    );
+    assert.ok(pgQuestion, 'Expected signal:postgres-craft questionnaire item');
+    assert.deepEqual(
+      pgQuestion.options.map((o) => ({ id: o.id, recommended: o.recommended })),
+      [
+        { id: 'supabase-postgres', recommended: true },
+        { id: 'microsoft-postgres', recommended: false },
+        { id: 'none', recommended: false },
+      ],
+    );
+
+    // Answer 1: supabase-postgres
+    const draftSupabase = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: baseCfg,
+      config,
+      inspection: pgGoInspection,
+      accept: ['drift:managed-files'],
+      answers: { 'signal:postgres-craft': 'supabase-postgres' },
+    });
+    assert.ok(
+      draftSupabase.config.skills.packs.some(
+        (p) => p.source === 'supabase/agent-skills#postgres-best-practices',
+      ),
+    );
+    assert.equal(draftSupabase.requiresApply, true);
+    assert.equal(draftSupabase.requiresSkillSync, true);
+    assert.ok(draftSupabase.config.evaluatedUpgrades.includes('signal:postgres-craft'));
+
+    // Answer 2: microsoft-postgres
+    const draftMicrosoft = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: baseCfg,
+      config,
+      inspection: pgGoInspection,
+      accept: ['drift:managed-files'],
+      answers: { 'signal:postgres-craft': 'microsoft-postgres' },
+    });
+    assert.ok(
+      draftMicrosoft.config.skills.packs.some(
+        (p) => p.source === 'microsoft/postgres-skills#postgresql-best-practices',
+      ),
+    );
+    assert.equal(draftMicrosoft.requiresApply, true);
+    assert.equal(draftMicrosoft.requiresSkillSync, true);
+    assert.ok(draftMicrosoft.config.evaluatedUpgrades.includes('signal:postgres-craft'));
+
+    // Answer 3: none records signal:postgres-craft without adding a Postgres pack
+    const draftPgNone = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: baseCfg,
+      config,
+      inspection: pgGoInspection,
+      accept: ['drift:managed-files'],
+      answers: { 'signal:postgres-craft': 'none' },
+    });
+    assert.equal(
+      draftPgNone.config.skills.packs.some((p) => p.source.includes('postgres')),
+      false,
+    );
+    assert.ok(draftPgNone.config.evaluatedUpgrades.includes('signal:postgres-craft'));
+
+    // Review Focus #5: having either Postgres pack installed suppresses signal:postgres-craft even with empty evaluatedUpgrades
+    const cfgWithMicrosoft = structuredClone(config);
+    cfgWithMicrosoft.evaluatedUpgrades = [];
+    cfgWithMicrosoft.skills.packs.push({
+      source: 'microsoft/postgres-skills#postgresql-best-practices',
+      url: 'https://github.com/microsoft/postgres-skills.git',
+      kind: 'craft',
+      installedDirs: ['postgresql-best-practices'],
+      commitSha: '1234567',
+      installedAt: new Date().toISOString(),
+    });
+    const evalWithMs = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: cfgWithMicrosoft,
+      config: cfgWithMicrosoft,
+      inspection: pgGoInspection,
+    });
+    assert.equal(
+      evalWithMs.questionnaireItems.some((item) => item.id === 'signal:postgres-craft'),
+      false,
+      'Expected signal:postgres-craft suppressed when microsoft Postgres pack is already installed',
+    );
+
+    // collectBaselineEvaluatedIds records signal:postgres-craft when hasPostgres is true
+    const baselinePgIds = collectBaselineEvaluatedIds(tmp, pgGoInspection);
+    assert.ok(baselinePgIds.includes('signal:postgres-craft'));
+    assert.ok(baselinePgIds.includes('signal:curated-skill:samber/cc-skills-golang'));
+    assert.equal(
+      baselinePgIds.includes(
+        'signal:curated-skill:supabase/agent-skills#postgres-best-practices',
+      ),
+      false,
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

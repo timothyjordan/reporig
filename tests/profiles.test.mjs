@@ -671,6 +671,65 @@ test('store lifecycle: list, save, overwrite, match, delete, permissions, and co
   assert.throws(() => loadProfilesStore(profilesPath), (err) => err instanceof ProfileError);
 });
 
+test('profiles preserve pack.selectedSkills across save, match, and draft', (t) => {
+  const dir = createTempDir(t);
+  const profilesPath = path.join(dir, 'profiles.json');
+  const cherryConfig = buildConfigFromPreset('spec-driven', {
+    project: { name: 'app-one', packageManager: 'pnpm' },
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: 'https://github.com/obra/superpowers.git',
+          kind: 'spine',
+          installedDirs: ['brainstorming'],
+          commitSha: '1234567',
+          installedAt: '2026-11-16T00:00:00.000Z',
+        },
+        {
+          source: 'mattpocock/skills',
+          url: 'https://github.com/mattpocock/skills.git',
+          kind: 'spine',
+          selectedSkills: ['grill-me'],
+          installedDirs: ['grill-me'],
+          commitSha: '7654321',
+          installedAt: '2026-11-16T00:00:00.000Z',
+        },
+      ],
+      spinePrecedence: {
+        discoverySpec: 'mattpocock/skills',
+        taskBreakdown: 'obra/superpowers',
+        implementation: 'obra/superpowers',
+        codeReview: 'obra/superpowers',
+      },
+    },
+  });
+
+  saveNamedProfile({ name: 'grill-combo', config: cherryConfig, profilesPath });
+
+  const sameMatch = matchSavedProfiles({ config: cherryConfig, profilesPath });
+  assert.equal(sameMatch.matched, true);
+  assert.equal(sameMatch.matchedProfile, 'grill-combo');
+
+  const diffSelectedConfig = structuredClone(cherryConfig);
+  diffSelectedConfig.skills.packs[1].selectedSkills = ['grill-me', 'tdd'];
+  const diffMatch = matchSavedProfiles({ config: diffSelectedConfig, profilesPath });
+  assert.equal(diffMatch.matched, false);
+
+  const drafted = draftNamedProfile({
+    name: 'grill-combo',
+    inspection: {
+      projectName: 'app-two',
+      packageManager: 'pnpm',
+      commands: {},
+      hasFrontendUi: false,
+      hasPlaywright: false,
+    },
+    profilesPath,
+  });
+  assert.deepEqual(drafted.config.skills.packs[1].selectedSkills, ['grill-me']);
+});
+
 test('profiles.mjs and profiles.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   for (const filePath of [PROFILES_MJS_PATH, SELF_PATH]) {
     const text = fs.readFileSync(filePath, 'utf8');
