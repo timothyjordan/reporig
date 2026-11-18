@@ -1,6 +1,6 @@
 # AGENTS.md
 
-> Precedence: instructions in a closer subdirectory `AGENTS.md` override root rules for that subtree, and direct user instructions in chat override any conflicting file rule. Content outside `<!-- reporig:start -->` and `<!-- reporig:end -->` is owned by maintainers.
+> Precedence: closer subdirectory `AGENTS.md` files override root rules for their subtree, and direct user instructions in chat override file rules. Keep this root file as a concise Tier 1 map; place deep domain docs and runbooks in `.agents/references/` or `docs/`. Content outside `<!-- reporig:start -->` and `<!-- reporig:end -->` is owned by maintainers.
 
 ## This project
 
@@ -11,13 +11,11 @@
 | Install | `npm install` |
 | Unit tests | `npm test` |
 
-- Specs and plans: `docs/superpowers/specs/` and `docs/superpowers/plans/`
-- Runtime and stack: Node.js 20+ native ESM (`type: "module"`) and `git` CLI with zero external npm dependencies.
-- Architecture layout:
-  1. `skills/reporig/SKILL.md`: Unified `/reporig` operational playbook for Setup Mode and Update Mode.
-  2. `skills/reporig/scripts/`: Deterministic CLI engine (`cli.mjs`, `catalog.mjs`, `schema.mjs`, `inspect.mjs`, `render-agents-md.mjs`, `render-references.mjs`, `skills-manager.mjs`, and `templates/linear-cli.mjs`).
-  3. `tests/`: Node built-in test suites (`node --test tests/*.test.mjs`) covering schema validation, repo inspection, fenced rendering, reference generation, Linear CLI GraphQL flows, skill pack vendoring, CLI end-to-end flows, and skill compliance.
-  4. `plugin.json` and `.claude-plugin/plugin.json`: Antigravity and Claude Code plugin manifests.
+## Context map
+
+- **Specs and plans:** Read and write approved specs and implementation plans in `docs/superpowers/specs/` and `docs/superpowers/plans/`.
+- **Architecture and module layout:** Read `.agents/references/architecture.md` before modifying `skills/reporig/`, `tests/`, or plugin manifests.
+- **Release pipeline:** Read `RELEASING.md` before modifying release configuration or publishing workflows.
 
 ## Repo boundaries
 
@@ -65,9 +63,7 @@
 - **SDLC providers:** Source: GitHub (`gh` CLI or GitHub MCP). Issues: Linear (project: `reporig`). CI: GitHub Actions.
 - **Vendored skills:** Load repository skills from `.agents/skills/` (linked at `.claude/skills/`; run `/reporig` to reconfigure workflows or update vendored packs).
 - **Workflow spine:** Follow `obra/superpowers` skills in `.agents/skills/` across discovery, planning, implementation, and review.
-- **Linear CLI fallback:** Prefer the connected Linear MCP server when available in the current session.
-  1. When no Linear MCP server is connected (such as in a remote agent workspace), immediately read and follow `.agents/references/linear-cli-shim.md`.
-  2. Bootstrap `<APP_DATA_DIR>/bin/linear` from `.agents/references/linear-cli.mjs` and ask the user in chat if no `LINEAR_API_KEY` or `linear-token` exists; never hardcode keys.
+- **Linear CLI fallback:** Prefer the connected Linear MCP server; when unavailable in remote sessions, read and follow `.agents/references/linear-cli-shim.md` to bootstrap `.agents/references/linear-cli.mjs` (never hardcode keys).
 
 ## Writing style
 

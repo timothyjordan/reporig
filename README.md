@@ -10,12 +10,12 @@ Rig any software repository with a portable, zero-trust workflow, curated vendor
 
 Coding agents move fast, rationalize shortcuts under pressure, and load instructions differently across harnesses. Freehand `AGENTS.md` edits rot quickly, clobber maintainer notes, or lock a team into one vendor's config directory.
 
-`reporig` pairs a single `/reporig` slash command (`skills/reporig/SKILL.md`) with a zero-dependency Node.js engine (`skills/reporig/scripts/cli.mjs`):
+`reporig` pairs `/reporig` (`skills/reporig/SKILL.md`) and `/reporig-audit` (`skills/reporig-audit/SKILL.md`) with a zero-dependency Node.js engine (`skills/reporig/scripts/cli.mjs`):
 
 1. **Zero trust in models:** Specs and plans precede non-trivial code, tests verify written specifications instead of mirroring implementation bugs, 3-tier autonomy gates (`Always`, `Ask first`, `Never`) guard risky actions, and deterministic scripts own file rendering and upstream commit SHA checks.
-2. **Non-clobbering fenced `AGENTS.md`:** Managed workflow rules render strictly inside `<!-- reporig:start -->` and `<!-- reporig:end -->` within a tight line budget (`<= 110` managed lines). Maintainer notes outside the fence stay untouched byte-for-byte.
+2. **Three-Tier Progressive Disclosure `AGENTS.md`:** Root `AGENTS.md` stays a concise Tier 1 routing map (`<= 100` target lines, `130` line ceiling, `<= 85` managed lines inside `<!-- reporig:start -->` and `<!-- reporig:end -->`) with a `## Context map` of pointers to Tier 2 (`<subdir>/AGENTS.md` and `SKILL.md` bodies) and Tier 3 (`.agents/references/*` and `docs/*`) instead of a monolithic inline wiki. Maintainer notes outside the fence stay untouched byte-for-byte unless explicitly reconciled.
 3. **Zero vendor lock-in:** Canonical state lives in `.agents/reporig.json`, published upstream skills live in `.agents/skills/` with a relative `.claude/skills -> ../.agents/skills` link (or copy fallback), `CLAUDE.md` (`@AGENTS.md`) bridges to `AGENTS.md`, and deeper tool runbooks live in `.agents/references/`. Every rigged repository works out of the box across Claude Code, Antigravity, Codex, Cursor, and GitHub Copilot without asking developers to pick one coding harness, with an optional zero-dependency Linear GraphQL CLI fallback (`.agents/references/linear-cli-shim.md` and `linear-cli.mjs`) for remote agents without MCP.
-4. **Built-in collaborator portability:** Applying `/reporig` vendors a standalone copy of `skills/reporig/` into `<target-repo>/.agents/skills/reporig/`, so every developer or agent cloning the repository has `/reporig` immediately.
+4. **Built-in collaborator portability:** Applying `/reporig` vendors standalone copies of `skills/reporig/` and `skills/reporig-audit/` into `<target-repo>/.agents/skills/`, so every developer or agent cloning the repository has `/reporig` and `/reporig-audit` immediately.
 
 ## Installation
 
@@ -67,7 +67,11 @@ Run `/reporig` inside any greenfield or existing repository. Step 0 runs `cli.mj
   1. Every rigged repository is configured universally across coding harnesses (`AGENTS.md`, `CLAUDE.md`, `.agents/skills/`, and `.claude/skills`) without asking developers to pick active harnesses.
   2. Confirm **Source/PRs** (`github`, `gitlab`, `bitbucket`, `git-only`, `custom`), **Issues** (`linear`, `github-issues`, `jira`, `local-markdown`, `none`, `custom`; when `linear` is selected, asks whether to include the bundled zero-dependency Linear CLI fallback for remote agents without MCP), **CI** (`github-actions`, `gitlab-ci`, `circleci`, `local-only`, `none`, `custom`), and **Specs/Plans** (`in-repo`, `linear-docs`, `notion`, `confluence`, `none`, `custom`).
 
-In brownfield repositories, `/reporig` presents what changes are needed based on your choices and offers reconciliation options: deduplicate overlapping rules and consolidate your repo-specific superset into a scratch header (`--non-managed-header`, `--replace-claude-md`, and user-confirmed `--remove-legacy-files`), preserve existing prose verbatim, or customize section by section, while adopting overlapping pack skills cleanly in place (`--adopt-skills`), consolidating `.claude/skills/` (`--migrate-claude-skills`), and optionally pruning deselected pack skills (`--prune-skills`). Before mutating any files, `/reporig` validates the draft JSON, runs `apply --dry-run` to preview `AGENTS.md` changes, skill operations, line budgets, and ESLint ignore hygiene, and then runs `apply`. After setup completes, if none of your saved profiles in `~/.config/reporig/profiles.json` already match identically, `/reporig` offers to save the portable preferences as a named profile for future repositories.
+In brownfield repositories, `/reporig` runs `cli.mjs audit`, presents what changes are needed based on your choices, and offers Three-Tier Progressive Disclosure reconciliation options: deduplicate overlapping rules, update stale commands, extract inline wiki sections into Tier 2/3 files (`--write-reference`, `--write-scoped-agents`), and consolidate your concise Tier 1 superset + `## Context map` into a scratch header (`--non-managed-header`, `--replace-claude-md`, and user-confirmed `--remove-legacy-files`), preserve existing prose verbatim, or customize section by section, while adopting overlapping pack skills cleanly in place (`--adopt-skills`), consolidating `.claude/skills/` (`--migrate-claude-skills`), and optionally pruning deselected pack skills (`--prune-skills`). Before mutating any files, `/reporig` validates the draft JSON, runs `apply --dry-run` to preview `AGENTS.md` changes, custom reference/scoped `AGENTS.md` writes, skill operations, pointer checks, line budgets, and ESLint ignore hygiene, and then runs `apply`. After setup completes, if none of your saved profiles in `~/.config/reporig/profiles.json` already match identically, `/reporig` offers to save the portable preferences as a named profile for future repositories.
+
+### Context Evaluation (`/reporig-audit` or `/reporig audit`)
+
+Run `/reporig-audit` (or `/reporig audit`) on any rigged or unrigged repository to evaluate Tier 1 (`AGENTS.md` line/byte/token budgets, inline wiki bloat, broken pointers, fragmented always-on files, and skill frontmatter metadata count), Tier 2 (`<subdir>/AGENTS.md`, glob-scoped rules, oversized `SKILL.md` bodies), and Tier 3 (`.agents/references/*` and `docs/*` coverage) read-only and get concrete migration recommendations.
 
 ### Update Mode (when `.agents/reporig.json` is present)
 
@@ -83,9 +87,10 @@ Always invoke `cli.mjs` through `node` (never as a bare script path):
 | Subcommand | Example invocation | Purpose |
 |---|---|---|
 | `inspect` | `node skills/reporig/scripts/cli.mjs inspect --cwd <repo>` | Scan stack, commands, git remote, CI, brownfield instruction/skill footprint, and route `"setup"`, `"update"`, or `"invalid-config"`. |
+| `audit` | `node skills/reporig/scripts/cli.mjs audit --cwd <repo>` | Evaluate Tier 1, Tier 2, and Tier 3 progressive disclosure budgets, inline wiki sections, broken pointers, unindexed docs, and skill metadata footprint read-only. |
 | `preset` | `node skills/reporig/scripts/cli.mjs preset --id adversarial-zero-trust --cwd <repo>` | Emit a valid starter `reporig.json` populated from detected repo signals and smart skill defaults. |
 | `validate` | `node skills/reporig/scripts/cli.mjs validate --config <path>` | Validate schema rules, multi-spine stage ownership, and secret-token exclusion (`exit 0` or `1`). |
-| `apply` | `node skills/reporig/scripts/cli.mjs apply --cwd <repo> [--config <path>] [--dry-run] [--skip-skills] [--non-managed-header <path>] [--replace-claude-md] [--adopt-skills <all\|csv>] [--migrate-claude-skills <all\|csv>] [--prune-skills <csv>] [--remove-legacy-files <csv>]` | Vendor/adopt/migrate/prune published skills + `reporig`, maintain `.claude/skills`, splice or reconcile fenced `AGENTS.md`, and sync `CLAUDE.md`, `.agents/references/*`, `.gitignore`, legacy file cleanup, and `.agents/reporig.json`. |
+| `apply` | `node skills/reporig/scripts/cli.mjs apply --cwd <repo> [--config <path>] [--dry-run] [--skip-skills] [--non-managed-header <path>] [--write-reference <name.md=path>] [--write-scoped-agents <dir=path>] [--replace-claude-md] [--adopt-skills <all\|csv>] [--migrate-claude-skills <all\|csv>] [--prune-skills <csv>] [--remove-legacy-files <csv>]` | Vendor/adopt/migrate/prune published skills + `reporig` + `reporig-audit`, maintain `.claude/skills`, splice or reconcile fenced `AGENTS.md`, and sync `CLAUDE.md`, `.agents/references/*`, `<subdir>/AGENTS.md`, `.gitignore`, legacy file cleanup, and `.agents/reporig.json`. |
 | `check-upgrades` | `node skills/reporig/scripts/cli.mjs check-upgrades --cwd <repo>` | Evaluate pending upgrade advisories, line-item vetoes, and questionnaire items against current version. |
 | `draft-upgrades` | `node skills/reporig/scripts/cli.mjs draft-upgrades --cwd <repo> --out <draft> [--veto <ids>] [--answer <k=v>]` | Apply accepted upgrades and questionnaire answers to a scratch draft JSON outside `.agents/reporig.json`. |
 | `ack-upgrades` | `node skills/reporig/scripts/cli.mjs ack-upgrades --cwd <repo>` | Acknowledge evaluated upgrade IDs in `.agents/reporig.json` without modifying `AGENTS.md` or references. |
@@ -107,9 +112,12 @@ reporig/
 ├── .agents/
 │   ├── reporig.json                   # Dogfooded canonical manifest
 │   └── references/                    # Generated Linear fallback runbooks
-├── skills/reporig/
-│   ├── SKILL.md                       # Unified /reporig operational playbook
-│   └── scripts/                       # Deterministic CLI, catalog, schema, renderer, skill manager
+├── skills/
+│   ├── reporig/
+│   │   ├── SKILL.md                   # Unified /reporig operational playbook
+│   │   └── scripts/                   # Deterministic CLI, audit, catalog, schema, renderer, skill manager
+│   └── reporig-audit/
+│       └── SKILL.md                   # Read-only /reporig-audit context evaluation playbook
 └── tests/                             # Unit, integration, E2E, and skill compliance suites
 ```
 
@@ -126,6 +134,7 @@ reporig/
     ├── references/                    # Created on demand (spine-precedence, playwright, linear-cli-shim)
     └── skills/
         ├── reporig/                   # Self-vendored /reporig skill + scripts
+        ├── reporig-audit/             # Self-vendored /reporig-audit skill
         └── <skill-name>/              # Published upstream skill directories
 ```
 

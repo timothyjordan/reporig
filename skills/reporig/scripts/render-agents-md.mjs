@@ -9,9 +9,10 @@ import { validateConfig } from './schema.mjs';
 export const FENCE_START = '<!-- reporig:start -->';
 export const FENCE_END = '<!-- reporig:end -->';
 
-const MANAGED_LINE_BUDGET = 110;
-const TOTAL_LINE_BUDGET = 160;
-const TOTAL_BYTE_BUDGET = 20_000;
+export const TARGET_TOTAL_LINE_BUDGET = 100;
+export const MANAGED_LINE_BUDGET = 85;
+export const TOTAL_LINE_BUDGET = 130;
+export const TOTAL_BYTE_BUDGET = 16_000;
 
 const COMMAND_TABLE_ROWS = [
   ['install', 'Install'],
@@ -397,13 +398,12 @@ function buildToolingSection(cfg, flags) {
 
   const spinePacks = skills.packs.filter((p) => p.kind === 'spine');
   if (flags.hasMultipleSpines && skills.spinePrecedence) {
-    lines.push(
-      '- **Spine precedence:** Multiple lifecycle spines are installed; follow `.agents/references/spine-precedence.md` for stage routing:',
+    const stageSummaries = SPINE_STAGES.map((stage) =>
+      formatSpineStageSummary(stage, skills.spinePrecedence[stage], spinePacks),
     );
-    SPINE_STAGES.forEach((stage, index) => {
-      const owner = skills.spinePrecedence[stage];
-      lines.push(`  ${index + 1}. ${formatSpineStageSummary(stage, owner, spinePacks)}`);
-    });
+    lines.push(
+      `- **Spine precedence:** Follow \`.agents/references/spine-precedence.md\` for multi-spine stage routing (${stageSummaries.join('; ')}).`,
+    );
   } else if (spinePacks.length === 1) {
     lines.push(
       `- **Workflow spine:** Follow \`${spinePacks[0].source}\` skills in \`.agents/skills/\` across discovery, planning, implementation, and review.`,
@@ -416,33 +416,25 @@ function buildToolingSection(cfg, flags) {
     );
   }
 
-  const craftNotes = [];
-  if (flags.hasImpeccable) {
-    craftNotes.push('`pbakaus/impeccable` for UI/UX layout, typography, and polish');
-  }
-  if (flags.hasA14y) {
-    craftNotes.push(
-      '`timothyjordan/a14y` for web agent-readability (`llms.txt`, semantic HTML, markdown mirrors)',
+  const nonSpinePacks = skills.packs.filter((pack) => pack.kind !== 'spine');
+  if (nonSpinePacks.length > 0) {
+    const firstFive = nonSpinePacks
+      .slice(0, 5)
+      .map((pack) => `\`${pack.source}\``)
+      .join(', ');
+    const overflowCount = nonSpinePacks.slice(5).length;
+    const overflowSuffix =
+      overflowCount > 0
+        ? ` (and ${overflowCount} more in \`.agents/reporig.json\`)`
+        : '';
+    lines.push(
+      `- **Craft and domain packs:** Apply ${firstFive}${overflowSuffix} from \`.agents/skills/\`.`,
     );
-  }
-  const otherPacks = skills.packs.filter(
-    (pack) =>
-      pack.kind !== 'spine' &&
-      pack.source !== 'pbakaus/impeccable' &&
-      pack.source !== 'timothyjordan/a14y',
-  );
-  for (const extra of otherPacks) {
-    craftNotes.push(`\`${extra.source}\``);
-  }
-  if (craftNotes.length > 0) {
-    lines.push(`- **Craft and domain packs:** Apply ${craftNotes.join('; ')}.`);
   }
 
   if (flags.hasLinearCliFallback) {
     lines.push(
-      '- **Linear CLI fallback:** Prefer the connected Linear MCP server when available in the current session.',
-      '  1. When no Linear MCP server is connected (such as in a remote agent workspace), immediately read and follow `.agents/references/linear-cli-shim.md`.',
-      '  2. Bootstrap `<APP_DATA_DIR>/bin/linear` from `.agents/references/linear-cli.mjs` and ask the user in chat if no `LINEAR_API_KEY` or `linear-token` exists; never hardcode keys.',
+      '- **Linear CLI fallback:** Prefer the connected Linear MCP server; when unavailable in remote sessions, read and follow `.agents/references/linear-cli-shim.md` to bootstrap `.agents/references/linear-cli.mjs` (never hardcode keys).',
     );
   }
 
@@ -552,7 +544,7 @@ export function renderManagedBlock(config) {
   };
 }
 
-function buildScaffoldedHumanHeader(cfg) {
+function buildScaffoldedHumanHeader(cfg, contextPointers = []) {
   const { project, providers, sdlc } = cfg;
   const summaryText =
     project.description.trim().length > 0
@@ -562,7 +554,7 @@ function buildScaffoldedHumanHeader(cfg) {
   const lines = [
     '# AGENTS.md',
     '',
-    '> Precedence: instructions in a closer subdirectory `AGENTS.md` override root rules for that subtree, and direct user instructions in chat override any conflicting file rule. Content outside `<!-- reporig:start -->` and `<!-- reporig:end -->` is owned by maintainers.',
+    '> Precedence: closer subdirectory `AGENTS.md` files override root rules for their subtree, and direct user instructions in chat override file rules. Keep this root file as a concise Tier 1 map; place deep domain docs and runbooks in `.agents/references/` or `docs/`. Content outside `<!-- reporig:start -->` and `<!-- reporig:end -->` is owned by maintainers.',
     '',
     '## This project',
     '',
@@ -587,13 +579,32 @@ function buildScaffoldedHumanHeader(cfg) {
     lines.push('| Unit tests | _not configured_ |');
   }
 
-  lines.push('');
-  if (providers.specs.id === 'in-repo') {
+  lines.push('', '## Context map', '');
+  if (providers.specs.id !== 'none') {
     lines.push(
-      `- Specs and plans: \`${providers.specs.specsDir}/\` and \`${providers.specs.plansDir}/\``,
+      `- **Specs and plans:** Read and write approved specs and implementation plans in ${describeSpecsHome(providers.specs)}.`,
     );
-  } else if (providers.specs.id !== 'none') {
-    lines.push(`- Specs and plans: ${describeSpecsHome(providers.specs)}`);
+  }
+
+  const validPointers = Array.isArray(contextPointers)
+    ? contextPointers.filter(
+        (entry) =>
+          entry &&
+          typeof entry.label === 'string' &&
+          entry.label.trim().length > 0 &&
+          typeof entry.path === 'string' &&
+          entry.path.trim().length > 0,
+      )
+    : [];
+
+  if (validPointers.length > 0) {
+    for (const pointer of validPointers) {
+      lines.push(`- **${pointer.label.trim()}:** \`${pointer.path.trim()}\``);
+    }
+  } else {
+    lines.push(
+      '- **Deep references:** Add topic pointers here (`.agents/references/<topic>.md` or `docs/<topic>.md`) instead of inlining long guides.',
+    );
   }
 
   lines.push('', '## Repo boundaries', '');
@@ -667,6 +678,7 @@ export function applyAgentsMd({
   existingContent = null,
   nonManagedHeader = null,
   config,
+  contextPointers = [],
 }) {
   if (
     existingContent !== null &&
@@ -709,7 +721,10 @@ export function applyAgentsMd({
     reconciledNonManagedHeader = true;
     appendedToUnfencedFile = false;
   } else if (existingContent === null || existingContent === undefined) {
-    const humanHeader = buildScaffoldedHumanHeader(validation.value);
+    const humanHeader = buildScaffoldedHumanHeader(
+      validation.value,
+      contextPointers,
+    );
     content = `${humanHeader}\n\n${managed.markdown}\n`;
   } else {
     const { startMatches, endMatches } = scanFenceMarkers(existingContent);

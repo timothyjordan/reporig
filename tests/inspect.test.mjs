@@ -1173,6 +1173,38 @@ test('TJ-1962: attributes brownfield #subpack skills via skills-lock.json and un
   }
 });
 
+test('TJ-1960: excludes both reporig and reporig-audit from brownfield customSkills and hasFootprint', async () => {
+  await withTempDir('reporig-inspect-self-skills-', async (dir) => {
+    writeFiles(dir, {
+      '.agents/skills/reporig/SKILL.md': '---\nname: reporig\n---\n',
+      '.agents/skills/reporig-audit/SKILL.md': '---\nname: reporig-audit\n---\n',
+      'skills-lock.json': JSON.stringify(
+        {
+          skills: {
+            reporig: { source: 'timothyjordan/reporig', sourceType: 'github' },
+            'reporig-audit': {
+              source: 'timothyjordan/reporig',
+              sourceType: 'github',
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    });
+
+    const withLock = await inspectRepo(dir);
+    assert.deepEqual(withLock.brownfield.skills.recognizedPacks, []);
+    assert.deepEqual(withLock.brownfield.skills.customSkills, []);
+
+    fs.rmSync(path.join(dir, 'skills-lock.json'));
+    const withoutLock = await inspectRepo(dir);
+    assert.equal(withoutLock.brownfield.hasFootprint, false);
+    assert.deepEqual(withoutLock.brownfield.skills.customSkills, []);
+    assert.deepEqual(withoutLock.installedSkills, ['reporig', 'reporig-audit']);
+  });
+});
+
 test('inspect.mjs and inspect.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'inspect.mjs'),

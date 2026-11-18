@@ -14,6 +14,10 @@ import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
 import {
   FENCE_START,
   FENCE_END,
+  TARGET_TOTAL_LINE_BUDGET,
+  MANAGED_LINE_BUDGET,
+  TOTAL_LINE_BUDGET,
+  TOTAL_BYTE_BUDGET,
   scanFenceMarkers,
   hasValidReporigFence,
   computeReferenceFlags,
@@ -167,12 +171,16 @@ function assertCleanStyle(text, label) {
   );
 }
 
-test('exports exact fence constants', () => {
+test('exports exact fence and tier-1 budget constants', () => {
   assert.equal(FENCE_START, '<!-- reporig:start -->');
   assert.equal(FENCE_END, '<!-- reporig:end -->');
+  assert.equal(TARGET_TOTAL_LINE_BUDGET, 100);
+  assert.equal(MANAGED_LINE_BUDGET, 85);
+  assert.equal(TOTAL_LINE_BUDGET, 130);
+  assert.equal(TOTAL_BYTE_BUDGET, 16_000);
 });
 
-test('scaffolds fresh AGENTS.md when existingContent is null and stays idempotent', () => {
+test('scaffolds fresh AGENTS.md with Context map when existingContent is null and stays idempotent', () => {
   const config = buildConfigFromPreset('spec-driven', {
     project: {
       name: 'billing-service',
@@ -202,30 +210,55 @@ test('scaffolds fresh AGENTS.md when existingContent is null and stays idempoten
   assert.match(first.content, /^## This project$/m);
   assert.match(first.content, /\| Action \| Command \|/);
   assert.match(first.content, /`pnpm test`/);
+  assert.match(first.content, /^## Context map$/m);
+  assert.match(
+    first.content,
+    /^- \*\*Specs and plans:\*\* .*`docs\/specs\/`.*`docs\/plans\/`/m,
+  );
+  assert.match(first.content, /^- \*\*Deep references:\*\*/m);
   assert.match(first.content, /^## Repo boundaries$/m);
   assert.match(first.content, /`db\/migrations\/\*\*`/);
   assert.match(first.content, /^<!-- reporig:start -->$/m);
   assert.match(first.content, /^<!-- reporig:end -->$/m);
-  assert.ok(first.managedLineCount <= 110);
-  assert.ok(first.totalLineCount <= 160);
+  assert.ok(first.managedLineCount <= 85);
+  assert.ok(first.totalLineCount <= 100);
   assertCleanStyle(first.content, 'fresh scaffolded AGENTS.md');
 
   const second = applyAgentsMd({ existingContent: first.content, config });
   assert.equal(second.content, first.content);
   assert.equal(second.appendedToUnfencedFile, false);
+
+  const withPointers = applyAgentsMd({
+    existingContent: null,
+    config,
+    contextPointers: [
+      { label: 'Architecture', path: '.agents/references/architecture.md' },
+      { label: 'API subtree rules', path: 'packages/api/AGENTS.md' },
+    ],
+  });
+  assert.match(
+    withPointers.content,
+    /^- \*\*Architecture:\*\* `\.agents\/references\/architecture\.md`$/m,
+  );
+  assert.match(
+    withPointers.content,
+    /^- \*\*API subtree rules:\*\* `packages\/api\/AGENTS\.md`$/m,
+  );
+  assert.doesNotMatch(withPointers.content, /^- \*\*Deep references:\*\*/m);
+  assertCleanStyle(withPointers.content, 'scaffolded AGENTS.md with contextPointers');
 });
 
-test('renders worst-case maximal config within <= 110 managed lines with required pointers and clean style', () => {
+test('renders worst-case maximal config within <= 85 managed lines with 1-line pointers and clean style', () => {
   const config = buildMaximalConfig();
   const managed = renderManagedBlock(config);
 
   assert.ok(
-    managed.lineCount <= 110,
-    `Expected managed lineCount <= 110, received ${managed.lineCount}`,
+    managed.lineCount <= 85,
+    `Expected managed lineCount <= 85, received ${managed.lineCount}`,
   );
   assert.ok(
-    managed.lineCount >= 55 && managed.lineCount <= 95,
-    `Expected maximal managed lineCount in target 55..95 range, received ${managed.lineCount}`,
+    managed.lineCount >= 45 && managed.lineCount <= 85,
+    `Expected maximal managed lineCount in target 45..85 range, received ${managed.lineCount}`,
   );
   assert.deepEqual(managed.warnings, []);
   assert.ok(managed.markdown.startsWith(`${FENCE_START}\n`));
@@ -276,7 +309,7 @@ test('renders worst-case maximal config within <= 110 managed lines with require
 
   const full = applyAgentsMd({ existingContent: null, config });
   assert.equal(full.managedLineCount, managed.lineCount);
-  assert.ok(full.totalLineCount <= 160);
+  assert.ok(full.totalLineCount <= 130);
   assert.deepEqual(full.warnings, []);
   assertCleanStyle(full.content, 'maximal full AGENTS.md');
 });
@@ -413,7 +446,7 @@ test('validates nonManagedHeader type, rejects fence markers, and preserves budg
   );
 
   const oversizedHeader = Array.from(
-    { length: 130 },
+    { length: 100 },
     (_, idx) => `Reconciled project note line ${idx + 1}`,
   ).join('\n');
   const budgetResult = applyAgentsMd({
@@ -422,21 +455,21 @@ test('validates nonManagedHeader type, rejects fence markers, and preserves budg
     config,
   });
   assert.equal(budgetResult.reconciledNonManagedHeader, true);
-  assert.ok(budgetResult.totalLineCount > 160);
+  assert.ok(budgetResult.totalLineCount > 130);
   assert.ok(
-    budgetResult.warnings.some((w) => /160 lines/.test(w)),
-    `Expected > 160 lines warning for nonManagedHeader, got: ${JSON.stringify(budgetResult.warnings)}`,
+    budgetResult.warnings.some((w) => /130 lines/.test(w)),
+    `Expected > 130 lines warning for nonManagedHeader, got: ${JSON.stringify(budgetResult.warnings)}`,
   );
 
   const byteOversizedResult = applyAgentsMd({
     existingContent: null,
-    nonManagedHeader: `# Huge Reconciled Header\n\n${'x'.repeat(21_000)}\n`,
+    nonManagedHeader: `# Huge Reconciled Header\n\n${'x'.repeat(17_000)}\n`,
     config,
   });
   assert.equal(byteOversizedResult.reconciledNonManagedHeader, true);
   assert.ok(
-    byteOversizedResult.warnings.some((w) => /20000 bytes/.test(w)),
-    `Expected > 20000 bytes warning for nonManagedHeader, got: ${JSON.stringify(byteOversizedResult.warnings)}`,
+    byteOversizedResult.warnings.some((w) => /16000 bytes/.test(w)),
+    `Expected > 16000 bytes warning for nonManagedHeader, got: ${JSON.stringify(byteOversizedResult.warnings)}`,
   );
 });
 
@@ -477,10 +510,10 @@ test('rejects malformed fences with descriptive Malformed reporig fence error', 
   }
 });
 
-test('emits budget warnings when total length > 160 lines, > 20000 bytes, or managed block > 110 lines', () => {
+test('emits budget warnings when total length > 130 lines, > 16000 bytes, or managed block > 85 lines', () => {
   const config = buildConfigFromPreset('spec-driven');
   const longHumanSection = Array.from(
-    { length: 130 },
+    { length: 100 },
     (_, idx) => `Human project note line ${idx + 1}`,
   ).join('\n');
 
@@ -489,37 +522,37 @@ test('emits budget warnings when total length > 160 lines, > 20000 bytes, or man
     config,
   });
 
-  assert.ok(lineBudgetResult.totalLineCount > 160);
+  assert.ok(lineBudgetResult.totalLineCount > 130);
   assert.ok(
-    lineBudgetResult.warnings.some((w) => /160 lines/.test(w)),
-    `Expected > 160 lines warning, got: ${JSON.stringify(lineBudgetResult.warnings)}`,
+    lineBudgetResult.warnings.some((w) => /130 lines/.test(w)),
+    `Expected > 130 lines warning, got: ${JSON.stringify(lineBudgetResult.warnings)}`,
   );
 
-  const hugeSingleLineSection = `# Huge Byte File\n\n${'x'.repeat(21_000)}\n`;
+  const hugeSingleLineSection = `# Huge Byte File\n\n${'x'.repeat(17_000)}\n`;
   const byteBudgetResult = applyAgentsMd({
     existingContent: hugeSingleLineSection,
     config,
   });
   assert.ok(
-    byteBudgetResult.warnings.some((w) => /20000 bytes/.test(w)),
-    `Expected > 20000 bytes warning, got: ${JSON.stringify(byteBudgetResult.warnings)}`,
+    byteBudgetResult.warnings.some((w) => /16000 bytes/.test(w)),
+    `Expected > 16000 bytes warning, got: ${JSON.stringify(byteBudgetResult.warnings)}`,
   );
 
   const oversizedManagedConfig = buildConfigFromPreset('adversarial-zero-trust', {
     sdlc: {
       autonomy: {
         askFirst: Array.from(
-          { length: 85 },
+          { length: 60 },
           (_, idx) => `custom human approval gate number ${idx + 1}`,
         ),
       },
     },
   });
   const oversizedManaged = renderManagedBlock(oversizedManagedConfig);
-  assert.ok(oversizedManaged.lineCount > 110);
+  assert.ok(oversizedManaged.lineCount > 85);
   assert.ok(
-    oversizedManaged.warnings.some((w) => /110 lines/.test(w)),
-    `Expected > 110 managed lines warning, got: ${JSON.stringify(oversizedManaged.warnings)}`,
+    oversizedManaged.warnings.some((w) => /85 lines/.test(w)),
+    `Expected > 85 managed lines warning, got: ${JSON.stringify(oversizedManaged.warnings)}`,
   );
 });
 
@@ -537,8 +570,8 @@ test('renders all 4 SDLC presets, all PR gates, and optional writingStyle toggle
       });
       const managed = renderManagedBlock(config);
       assert.ok(
-        managed.lineCount <= 110,
-        `${presetId} + ${prGate} exceeded 110 lines (${managed.lineCount})`,
+        managed.lineCount <= 85,
+        `${presetId} + ${prGate} exceeded 85 lines (${managed.lineCount})`,
       );
       assert.doesNotMatch(
         managed.markdown,
@@ -907,9 +940,70 @@ test('filters spine stage sample skills in AGENTS.md by winningPack.selectedSkil
   const { markdown } = renderManagedBlock(config);
   assert.match(
     markdown,
-    /Discovery and Spec Authoring: `mattpocock\/skills` \(`grill-me`\)/,
+    /^- \*\*Spine precedence:\*\* Follow `\.agents\/references\/spine-precedence\.md` for multi-spine stage routing \(.*Discovery and Spec Authoring: `mattpocock\/skills` \(`grill-me`\).*\)\.$/m,
   );
   assert.equal(markdown.includes('grill-with-docs'), false);
+});
+
+test('caps inline craft and verification pack listing at 5 sources and summarizes overflow in .agents/reporig.json', () => {
+  const craftSources = Object.keys(CURATED_SKILLS).slice(0, 8);
+  const config = buildConfigFromPreset('spec-driven', {
+    providers: {
+      issues: {
+        id: 'linear',
+        projectHint: 'Core',
+        includeCliFallback: true,
+        customName: null,
+        notes: null,
+      },
+    },
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: CURATED_SPINES['obra/superpowers'].url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+        ...craftSources.map((source) => ({
+          source,
+          url: CURATED_SKILLS[source].url,
+          kind: CURATED_SKILLS[source].kind,
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        })),
+      ],
+      spinePrecedence: null,
+    },
+  });
+
+  const managed = renderManagedBlock(config);
+  assert.ok(managed.lineCount <= 85);
+  assert.match(
+    managed.markdown,
+    /^- \*\*Craft and domain packs:\*\* Apply `[^`]+`, `[^`]+`, `[^`]+`, `[^`]+`, `[^`]+` \(and 3 more in `\.agents\/reporig\.json`\) from `\.agents\/skills\/`\.$/m,
+  );
+  for (const firstFive of craftSources.slice(0, 5)) {
+    assert.ok(managed.markdown.includes(`\`${firstFive}\``));
+  }
+  for (const overflow of craftSources.slice(5)) {
+    assert.equal(managed.markdown.includes(`\`${overflow}\``), false);
+  }
+  assert.match(
+    managed.markdown,
+    /^- \*\*Linear CLI fallback:\*\* .*`\.agents\/references\/linear-cli-shim\.md`.*`\.agents\/references\/linear-cli\.mjs`/m,
+  );
+  assert.equal(
+    managed.markdown
+      .split('\n')
+      .filter((line) => line.includes('linear-cli')).length,
+    1,
+    'Expected Linear CLI fallback to render as a single Tier 1 pointer line',
+  );
+  assertCleanStyle(managed.markdown, '8-pack craft cap managed block');
 });
 
 test('render-agents-md.mjs and render-agents-md.test.mjs contain zero em dashes and zero spaced hyphens', () => {

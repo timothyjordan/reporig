@@ -2562,6 +2562,355 @@ test('CLI error handling for draft-upgrades scratch path and check-upgrades malf
   assert.equal(unclosedFenceRes.json?.ok, false);
 });
 
+test('TJ-1960: E2E three-tier progressive disclosure migration, dry-run preview, validation guards, pointer warnings, and rollback', (t) => {
+  const targetRepo = createTempDir(t, 'reporig-e2e-pd-target-');
+  const scratchDir = createTempDir(t, 'reporig-e2e-pd-scratch-');
+
+  const packRepo = createGitFixtureRepo(t, 'pd-spine-pack', {
+    'skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\ndescription: Use when brainstorming.\n---\n# Brainstorming\n',
+  });
+
+  const bloatedWiki = [
+    '# AGENTS.md',
+    '',
+    '## Company Engineering Wiki',
+    '',
+    ...Array.from({ length: 145 }, (_, idx) => `Legacy inline wiki line ${idx + 1}.`),
+    '',
+  ].join('\n');
+
+  writeFiles(targetRepo, {
+    'package.json': JSON.stringify(
+      { name: 'pd-monorepo', scripts: { test: 'node --test' } },
+      null,
+      2,
+    ),
+    'packages/api/index.mjs': 'export const ok = true;\n',
+    'docs/architecture.md': '# Architecture Overview\n',
+    'AGENTS.md': bloatedWiki,
+    '.gitignore': 'node_modules/\n',
+  });
+
+  const initialAudit = runCli(['audit', '--cwd', targetRepo]);
+  assert.equal(initialAudit.status, 0);
+  assert.equal(initialAudit.json?.status, 'needs-migration');
+  assert.equal(initialAudit.json?.needsProgressiveDisclosureMigration, true);
+
+  const cfg = buildConfigFromPreset('spec-driven', {
+    project: {
+      name: 'pd-monorepo',
+      description: 'Monorepo service.',
+      packageManager: 'npm',
+      commands: {
+        install: 'npm install',
+        testUnit: 'npm test',
+      },
+    },
+    sdlc: { e2eTool: 'none' },
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: packRepo.url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+
+  const draftPath = path.join(scratchDir, 'draft.json');
+  const headerPath = path.join(scratchDir, 'header.md');
+  const refScratchPath = path.join(scratchDir, 'db-runbook.md');
+  const scopedScratchPath = path.join(scratchDir, 'api-agents.md');
+
+  fs.writeFileSync(draftPath, JSON.stringify(cfg, null, 2), 'utf8');
+  fs.writeFileSync(
+    refScratchPath,
+    '# Database Runbook\n\nRun migrations inside transactions.\n',
+    'utf8',
+  );
+  fs.writeFileSync(
+    scopedScratchPath,
+    '# API Package Rules\n\nValidate request schemas at route boundaries.\n',
+    'utf8',
+  );
+  fs.writeFileSync(
+    headerPath,
+    [
+      '# AGENTS.md',
+      '',
+      '## This project',
+      '',
+      '**pd-monorepo**: Monorepo service. (Package manager: `npm`)',
+      '',
+      '| Action | Command |',
+      '|---|---|',
+      '| Install | `npm install` |',
+      '| Unit tests | `npm test` |',
+      '',
+      '## Context map',
+      '',
+      '- **Specs and plans:** `docs/specs/` and `docs/plans/`',
+      '- **Architecture:** `docs/architecture.md`',
+      '- **Database runbook:** `.agents/references/database-runbook.md`',
+      '- **API package rules:** `packages/api/AGENTS.md`',
+      '',
+      '## Repo boundaries',
+      '',
+      '- Protected or generated paths: none listed yet.',
+    ].join('\n'),
+    'utf8',
+  );
+
+  // Validation guards: managed name, in-place scratch path, escaping symlink, and fenced scoped AGENTS.md
+  const badManagedName = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--write-reference',
+    `linear-cli-shim.md=${refScratchPath}`,
+  ]);
+  assert.equal(badManagedName.status, 1);
+
+  fs.mkdirSync(path.join(targetRepo, '.agents', 'references'), { recursive: true });
+  const inPlaceRefPath = path.join(
+    targetRepo,
+    '.agents',
+    'references',
+    'in-place.md',
+  );
+  fs.writeFileSync(inPlaceRefPath, '# Existing\n', 'utf8');
+  const badInPlace = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--write-reference',
+    `in-place.md=${inPlaceRefPath}`,
+  ]);
+  assert.equal(badInPlace.status, 1);
+  fs.rmSync(path.join(targetRepo, '.agents'), { recursive: true, force: true });
+
+  const outsideDir = createTempDir(t, 'reporig-e2e-outside-');
+  fs.symlinkSync(outsideDir, path.join(targetRepo, 'packages', 'escaped-link'), 'dir');
+  const badEscapingLink = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--write-scoped-agents',
+    `packages/escaped-link=${scopedScratchPath}`,
+  ]);
+  assert.equal(badEscapingLink.status, 1);
+  fs.unlinkSync(path.join(targetRepo, 'packages', 'escaped-link'));
+
+  const fencedScopedPath = path.join(scratchDir, 'fenced-scoped.md');
+  fs.writeFileSync(
+    fencedScopedPath,
+    '# Bad\n<!-- reporig:start -->\n<!-- reporig:end -->\n',
+    'utf8',
+  );
+  const badFencedScoped = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--write-scoped-agents',
+    `packages/api=${fencedScopedPath}`,
+  ]);
+  assert.equal(badFencedScoped.status, 1);
+
+  // Broken pointer warning surfaced during dry-run when header references missing file
+  const brokenHeaderPath = path.join(scratchDir, 'broken-header.md');
+  fs.writeFileSync(
+    brokenHeaderPath,
+    '# AGENTS.md\n\nSee `.agents/references/does-not-exist.md`.\n',
+    'utf8',
+  );
+  const brokenDryRun = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--non-managed-header',
+    brokenHeaderPath,
+    '--dry-run',
+  ]);
+  assert.equal(brokenDryRun.status, 0);
+  assert.ok(
+    brokenDryRun.json?.warnings?.some((w) => w.includes('does-not-exist.md')),
+  );
+
+  // Clean dry-run previews custom references and scoped AGENTS.md with zero disk writes
+  const dryRunRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--non-managed-header',
+    headerPath,
+    '--write-reference',
+    `database-runbook.md=${refScratchPath}`,
+    '--write-scoped-agents',
+    `packages/api=${scopedScratchPath}`,
+    '--dry-run',
+  ]);
+  assert.equal(dryRunRes.status, 0);
+  assert.deepEqual(dryRunRes.json?.referencesWouldWriteCustom, [
+    'database-runbook.md',
+  ]);
+  assert.deepEqual(dryRunRes.json?.scopedAgentsWouldWrite, [
+    'packages/api/AGENTS.md',
+  ]);
+  assert.deepEqual(dryRunRes.json?.warnings, []);
+  assert.equal(
+    fs.existsSync(
+      path.join(targetRepo, '.agents', 'references', 'database-runbook.md'),
+    ),
+    false,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, 'packages', 'api', 'AGENTS.md')),
+    false,
+  );
+
+  // Rollback check: failing pack URL restores AGENTS.md and removes newly written custom ref and scoped AGENTS.md
+  const badCfg = structuredClone(cfg);
+  badCfg.skills.packs[0].url = pathToFileURL(
+    path.join(scratchDir, 'missing-git-repo'),
+  ).href;
+  const badDraftPath = path.join(scratchDir, 'bad-draft.json');
+  fs.writeFileSync(badDraftPath, JSON.stringify(badCfg, null, 2), 'utf8');
+
+  const failedApply = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    badDraftPath,
+    '--non-managed-header',
+    headerPath,
+    '--write-reference',
+    `database-runbook.md=${refScratchPath}`,
+    '--write-scoped-agents',
+    `packages/api=${scopedScratchPath}`,
+  ]);
+  assert.equal(failedApply.status, 1);
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, 'AGENTS.md'), 'utf8'),
+    bloatedWiki,
+  );
+  assert.equal(
+    fs.existsSync(
+      path.join(targetRepo, '.agents', 'references', 'database-runbook.md'),
+    ),
+    false,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, 'packages', 'api', 'AGENTS.md')),
+    false,
+  );
+
+  // Real apply writes Tier 1 header, custom reference, scoped AGENTS.md, and vendors both reporig and reporig-audit
+  const realApply = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--non-managed-header',
+    headerPath,
+    '--write-reference',
+    `database-runbook.md=${refScratchPath}`,
+    '--write-scoped-agents',
+    `packages/api=${scopedScratchPath}`,
+  ]);
+  assert.equal(realApply.status, 0);
+  assert.deepEqual(realApply.json?.referencesWrittenCustom, [
+    'database-runbook.md',
+  ]);
+  assert.deepEqual(realApply.json?.scopedAgentsWritten, [
+    'packages/api/AGENTS.md',
+  ]);
+  assert.equal(
+    fs.existsSync(
+      path.join(targetRepo, '.agents', 'skills', 'reporig-audit', 'SKILL.md'),
+    ),
+    true,
+  );
+
+  const postAudit = runCli(['audit', '--cwd', targetRepo]);
+  assert.equal(postAudit.status, 0);
+  assert.equal(
+    postAudit.json?.status,
+    'healthy',
+    `Expected healthy post-migration audit, got: ${JSON.stringify(postAudit.json?.findings)}`,
+  );
+  assert.equal(postAudit.json?.needsProgressiveDisclosureMigration, false);
+
+  // Regression guards: case-insensitive reserved dirs, duplicate physical dirs via symlink, and lowercase agents.md symlink
+  const badCaseReserved = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--write-scoped-agents',
+    `.Agents=${scopedScratchPath}`,
+    '--dry-run',
+  ]);
+  assert.equal(badCaseReserved.status, 1);
+
+  fs.symlinkSync(
+    path.join(targetRepo, 'packages', 'api'),
+    path.join(targetRepo, 'packages', 'api-alias'),
+  );
+  const badDuplicatePhysicalDir = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--write-scoped-agents',
+    `packages/api=${scopedScratchPath}`,
+    '--write-scoped-agents',
+    `packages/api-alias=${scopedScratchPath}`,
+    '--dry-run',
+  ]);
+  assert.equal(badDuplicatePhysicalDir.status, 1);
+
+  const webPkgDir = path.join(targetRepo, 'packages', 'web');
+  fs.mkdirSync(webPkgDir, { recursive: true });
+  const outsideSecretFile = path.join(scratchDir, 'outside-secret.md');
+  fs.writeFileSync(outsideSecretFile, 'DO NOT OVERWRITE\n', 'utf8');
+  fs.symlinkSync(outsideSecretFile, path.join(webPkgDir, 'agents.md'));
+
+  const badCaseSymlinkFile = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--write-scoped-agents',
+    `packages/web=${scopedScratchPath}`,
+    '--skip-skills',
+  ]);
+  assert.equal(badCaseSymlinkFile.status, 1);
+  assert.equal(fs.readFileSync(outsideSecretFile, 'utf8'), 'DO NOT OVERWRITE\n');
+});
+
 test('cli.mjs and cli-e2e.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     CLI_PATH,

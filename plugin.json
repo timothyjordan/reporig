@@ -7,7 +7,7 @@
   "repository": "https://github.com/timothyjordan/reporig",
   "suggestedPrompts": [
     "Run /reporig to set up this repository for AI coding agents",
-    "Update our reporig workflow settings and check installed skills for upstream updates",
-    "Configure zero-trust testing and Linear issue tracking with /reporig"
+    "Run /reporig-audit to evaluate AGENTS.md and skills for three-tier progressive disclosure",
+    "Update our reporig workflow settings and check installed skills for upstream updates"
   ]
 }
