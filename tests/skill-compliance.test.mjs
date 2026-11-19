@@ -650,7 +650,13 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   assert.equal(cfg.providers.specs.plansDir, 'docs/superpowers/plans');
   assert.deepEqual(
     cfg.skills.packs.map((p) => p.source),
-    ['obra/superpowers'],
+    [
+      'obra/superpowers',
+      'cloudflare/security-audit-skill',
+      'trailofbits/skills#appsec',
+      'blader/humanizer',
+      'vercel-labs/agent-skills#writing-guidelines',
+    ],
   );
 
   const agentsMd = fs.readFileSync(AGENTS_MD_PATH, 'utf8');

@@ -479,6 +479,69 @@ test('regression: scaffolded unindexed refs, local-markdown lazy docs/issues, fe
   });
 });
 
+test('ignores oversized SKILL.md bodies for upstream vendored pack skills while still flagging custom skills', () => {
+  withTempDir('reporig-audit-vendored-oversized-', (dir) => {
+    const config = buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'blader/humanizer',
+            url: 'https://github.com/blader/humanizer.git',
+            kind: 'craft',
+            installedDirs: ['humanizer'],
+            commitSha: 'a32f244',
+            installedAt: '2026-11-19T00:00:00.000Z',
+          },
+        ],
+        spinePrecedence: null,
+      },
+    });
+    const scaffolded = applyAgentsMd({
+      existingContent: null,
+      config,
+    });
+    const longBody = [
+      '---',
+      'name: humanizer',
+      'description: Strip AI phrasing from prose.',
+      '---',
+      ...Array.from({ length: 505 }, (_, idx) => `Rule line ${idx + 1}`),
+    ].join('\n');
+
+    writeFiles(dir, {
+      '.agents/reporig.json': JSON.stringify(config, null, 2),
+      'AGENTS.md': scaffolded.content,
+      'CLAUDE.md': '@AGENTS.md\n',
+      '.agents/skills/humanizer/SKILL.md': longBody,
+    });
+
+    const vendoredOnlyReport = auditRepo(dir);
+    assert.equal(vendoredOnlyReport.status, 'healthy');
+    assert.deepEqual(vendoredOnlyReport.tier2.skills.oversizedSkills, []);
+    assert.deepEqual(vendoredOnlyReport.findings, []);
+
+    writeFiles(dir, {
+      '.agents/skills/custom-local-skill/SKILL.md': longBody.replace(
+        'name: humanizer',
+        'name: custom-local-skill',
+      ),
+    });
+
+    const withCustomReport = auditRepo(dir);
+    assert.equal(withCustomReport.status, 'needs-recommendations');
+    assert.deepEqual(withCustomReport.tier2.skills.oversizedSkills, [
+      {
+        name: 'custom-local-skill',
+        path: '.agents/skills/custom-local-skill/SKILL.md',
+        lineCount: 509,
+      },
+    ]);
+    assert.ok(
+      withCustomReport.findings.some((f) => f.id === 'oversized-skill-bodies'),
+    );
+  });
+});
+
 test('cli.mjs audit succeeds with healthy status on reporig repository itself and obeys prose style rules', () => {
   const stdout = execFileSync(
     process.execPath,
