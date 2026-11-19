@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "reporigVersion": "0.1.2",
-  "updatedAt": "2026-11-14T05:05:11.236Z",
+  "updatedAt": "2026-11-19T21:37:44.431Z",
   "evaluatedUpgrades": [
     "2026-11-13-decouple-testbotpro",
     "2026-11-13-neutral-no-em-dashes",
@@ -92,9 +92,73 @@
         "source": "obra/superpowers",
         "url": "https://github.com/obra/superpowers.git",
         "kind": "spine",
-        "installedDirs": [],
-        "commitSha": null,
-        "installedAt": null
+        "installedDirs": [
+          "brainstorming",
+          "diagnosing-superpowers",
+          "dispatching-parallel-agents",
+          "executing-plans",
+          "finishing-a-development-branch",
+          "receiving-code-review",
+          "requesting-code-review",
+          "subagent-driven-development",
+          "systematic-debugging",
+          "test-driven-development",
+          "using-git-worktrees",
+          "using-superpowers",
+          "verification-before-completion",
+          "writing-plans",
+          "writing-skills"
+        ],
+        "commitSha": "22f0b463e7a5e579904dd6211a520321035526f7",
+        "installedAt": "2026-11-19T21:37:44.232Z"
+      },
+      {
+        "source": "cloudflare/security-audit-skill",
+        "url": "https://github.com/cloudflare/security-audit-skill.git",
+        "kind": "verification",
+        "installedDirs": [
+          "security-audit"
+        ],
+        "commitSha": "c1c8a8c1471069fb0e188eeaff69b8e8db6564a8",
+        "installedAt": "2026-11-19T21:37:44.232Z"
+      },
+      {
+        "source": "trailofbits/skills#appsec",
+        "url": "https://github.com/trailofbits/skills.git",
+        "kind": "verification",
+        "installedDirs": [
+          "codeql",
+          "differential-review",
+          "fp-check",
+          "property-based-testing",
+          "sarif-parsing",
+          "semgrep",
+          "sharp-edges",
+          "spec-to-code-compliance",
+          "supply-chain-risk-auditor"
+        ],
+        "commitSha": "149d7b21f4067765b82e67029730b42d228ef4b4",
+        "installedAt": "2026-11-19T21:37:44.232Z"
+      },
+      {
+        "source": "blader/humanizer",
+        "url": "https://github.com/blader/humanizer.git",
+        "kind": "craft",
+        "installedDirs": [
+          "humanizer"
+        ],
+        "commitSha": "a32f24407364c74c812b43c15926d638bee1e072",
+        "installedAt": "2026-11-19T21:37:44.232Z"
+      },
+      {
+        "source": "vercel-labs/agent-skills#writing-guidelines",
+        "url": "https://github.com/vercel-labs/agent-skills.git",
+        "kind": "craft",
+        "installedDirs": [
+          "writing-guidelines"
+        ],
+        "commitSha": "1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62",
+        "installedAt": "2026-11-19T21:37:44.232Z"
       }
     ],
     "spinePrecedence": null
