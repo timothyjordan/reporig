@@ -170,3 +170,28 @@ test('record-demo.sh passes bash syntax check, documents flags, fails fast on mi
   assert.ok(tape.includes('#0E1D2F'), 'Expected demo.tape to use hull-navy #0E1D2F background');
   assert.ok(tape.includes('demo.webm') || tape.includes('demo.mp4'), 'Expected demo.tape to output demo media');
 });
+
+test('Tier 3 landing-page-demo runbook, AGENTS.md pointer, and CI site job are wired cleanly', () => {
+  const runbookPath = path.join(REPO_ROOT, '.agents', 'references', 'landing-page-demo.md');
+  assert.equal(fs.existsSync(runbookPath), true, 'Missing .agents/references/landing-page-demo.md');
+  const runbook = fs.readFileSync(runbookPath, 'utf8');
+  assert.ok(runbook.includes('site/scripts/record-demo.sh'), 'Runbook must reference record-demo.sh');
+  assert.ok(runbook.includes('site/public/media/'), 'Runbook must reference site/public/media/');
+  assert.match(runbook, /re-record|regenerate/i);
+  assert.equal(runbook.includes('\u2014'), false, 'Found em dash in landing-page-demo.md');
+  assert.equal(/\x20-\x20/.test(runbook), false, 'Found spaced hyphen in landing-page-demo.md');
+
+  const agentsMd = fs.readFileSync(path.join(REPO_ROOT, 'AGENTS.md'), 'utf8');
+  const fenceStart = agentsMd.indexOf('\n<!-- reporig:start -->');
+  assert.ok(fenceStart > 0);
+  const topSection = agentsMd.slice(0, fenceStart);
+  assert.ok(
+    topSection.includes('.agents/references/landing-page-demo.md'),
+    'Expected AGENTS.md Context map above fence to point to .agents/references/landing-page-demo.md',
+  );
+
+  const ciYaml = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
+  assert.match(ciYaml, /working-directory:\s*site/);
+  assert.match(ciYaml, /npm ci/);
+  assert.match(ciYaml, /npm run build/);
+});

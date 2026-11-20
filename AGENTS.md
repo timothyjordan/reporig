@@ -16,6 +16,7 @@
 - **Specs and plans:** Read and write approved specs and implementation plans in `docs/superpowers/specs/` and `docs/superpowers/plans/`.
 - **Architecture and module layout:** Read `.agents/references/architecture.md` before modifying `skills/reporig/`, `tests/`, or plugin manifests.
 - **Release pipeline:** Read `RELEASING.md` before modifying release configuration or publishing workflows.
+- **Landing page and demo video:** Read `.agents/references/landing-page-demo.md` when modifying `site/` or changing `/reporig` onboarding or CLI output that affects the recorded demo video.
 
 ## Repo boundaries
 
