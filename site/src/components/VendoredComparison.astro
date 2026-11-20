@@ -1,0 +1,186 @@
+---
+const dockPoints = [
+  'Workflow prompts live in personal ~/.claude or ~/.cursor folders that teammates never see.',
+  'Each developer researches AGENTS.md patterns separately and drifts onto conflicting habits.',
+  'Remote and CI coding agents clone a blank slate with no project rules or skill packs.',
+  'Switching coding harnesses forces a rewrite of proprietary config directories.',
+];
+
+const repoPoints = [
+  'Canonical config, rules, and vendored skills live in .agents/ and travel with every git clone.',
+  'Every developer and every coding agent follows the exact same workflow gates automatically.',
+  'Self-vendored /reporig and /reporig-audit ship inside the repo so anyone can update or audit it.',
+  'Maintainer notes outside <!-- reporig:start --> stay untouched byte-for-byte on every update.',
+];
+---
+<section id="why-vendor" class="section">
+  <div class="container">
+    <h2 class="section-heading">Onboard in the repo, not left at the dock</h2>
+    <p class="section-lead">
+      You do not rig a ship only inside the captain's cabin. Vendoring rules and skills into the repository
+      turns personal agent experiments into shared, repeatable team infrastructure.
+    </p>
+
+    <div class="vendor-layout">
+      <div class="comparison-stack">
+        <article class="compare-panel compare-dock">
+          <h3>Machine-local dotfiles</h3>
+          <ul>
+            {dockPoints.map((point) => (
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+                <span>{point}</span>
+              </li>
+            ))}
+          </ul>
+        </article>
+
+        <article class="compare-panel compare-repo">
+          <h3>Vendored repo rig</h3>
+          <ul>
+            {repoPoints.map((point) => (
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="20 6 9 17 4 12" />
+                </svg>
+                <span>{point}</span>
+              </li>
+            ))}
+          </ul>
+        </article>
+      </div>
+
+      <aside class="manifest-tree" aria-label="Files produced by /reporig">
+        <div class="tree-header mono">
+          <span>target-repo/</span>
+          <span>committed once</span>
+        </div>
+        <pre class="mono tree-body"><code><span class="t-file">AGENTS.md</span>            <span class="t-note"># Tier 1 map + managed fence</span>
+<span class="t-file">CLAUDE.md</span>            <span class="t-note"># @AGENTS.md bridge</span>
+<span class="t-dir">.claude/</span>
+  <span class="t-link">skills</span>             <span class="t-note"># -&gt; ../.agents/skills</span>
+<span class="t-dir">.agents/</span>
+  <span class="t-file">reporig.json</span>       <span class="t-note"># canonical manifest + SHAs</span>
+  <span class="t-dir">references/</span>        <span class="t-note"># Tier 3 runbooks on demand</span>
+  <span class="t-dir">skills/</span>
+    <span class="t-file">reporig/</span>         <span class="t-note"># self-vendored engine</span>
+    <span class="t-file">reporig-audit/</span>   <span class="t-note"># read-only context audit</span>
+    <span class="t-file">&lt;pack-skills&gt;/</span>   <span class="t-note"># pinned upstream packs</span></code></pre>
+      </aside>
+    </div>
+  </div>
+</section>
+
+<style>
+  .vendor-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+    gap: 2rem;
+    align-items: start;
+  }
+
+  .comparison-stack {
+    display: grid;
+    gap: 1.25rem;
+  }
+
+  .compare-panel {
+    border-radius: var(--radius-md);
+    padding: 1.5rem 1.65rem;
+    border: 1px solid var(--border-chart);
+  }
+
+  .compare-dock {
+    background-color: var(--bg-chart-alt);
+  }
+
+  .compare-repo {
+    background-color: var(--bg-chart-card);
+    border-color: var(--border-chart-strong);
+  }
+
+  .compare-panel h3 {
+    font-size: var(--text-xl);
+    margin-bottom: 1rem;
+  }
+
+  .compare-panel ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.72rem;
+  }
+
+  .compare-panel li {
+    display: grid;
+    grid-template-columns: 18px 1fr;
+    gap: 0.65rem;
+    align-items: start;
+    font-size: var(--text-sm);
+    color: var(--ink-secondary);
+  }
+
+  .compare-dock svg {
+    color: var(--accent-danger);
+    margin-top: 3px;
+  }
+
+  .compare-repo svg {
+    color: var(--accent-seafoam);
+    margin-top: 3px;
+  }
+
+  .manifest-tree {
+    background-color: var(--bg-hull);
+    color: var(--ink-inverse);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    box-shadow: var(--shadow-instrument);
+  }
+
+  .tree-header {
+    display: flex;
+    justify-content: space-between;
+    padding: 0.75rem 1.1rem;
+    background-color: var(--bg-hull-deep);
+    border-bottom: 1px solid var(--border-hull);
+    font-size: var(--text-xs);
+    color: var(--ink-inverse-muted);
+  }
+
+  .tree-body {
+    margin: 0;
+    padding: 1.25rem 1.2rem;
+    font-size: 0.84rem;
+    line-height: 1.72;
+    overflow-x: auto;
+  }
+
+  .t-file {
+    color: #f4f1e8;
+    font-weight: 500;
+  }
+
+  .t-dir {
+    color: #d49b35;
+    font-weight: 600;
+  }
+
+  .t-link {
+    color: #5fc3a7;
+  }
+
+  .t-note {
+    color: #8ea7c2;
+  }
+
+  @media (max-width: 920px) {
+    .vendor-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

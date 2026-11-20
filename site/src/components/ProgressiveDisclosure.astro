@@ -1,0 +1,265 @@
+---
+import { TIERS } from '../data/reporig-meta.mjs';
+---
+<section id="how-it-works" class="section section-hull hull-grid">
+  <div class="container">
+    <h2 class="section-heading">Charts at three zoom scales</h2>
+    <p class="section-lead">
+      Monolithic 800-line instruction files burn context tokens on every turn and make agents miss critical rules.
+      <code>reporig</code> structures your repository with Three-Tier Progressive Disclosure and verifies it with
+      <code>/reporig-audit</code>.
+    </p>
+
+    <div class="tier-workspace" data-tier-explorer>
+      <div class="tier-tabs" role="tablist" aria-label="Progressive disclosure tiers">
+        {TIERS.map((tier, idx) => (
+          <button
+            type="button"
+            role="tab"
+            id={`tab-${tier.id}`}
+            aria-controls={`panel-${tier.id}`}
+            aria-selected={idx === 0 ? 'true' : 'false'}
+            class={`tier-tab ${idx === 0 ? 'is-active' : ''}`}
+            data-tier-tab={tier.id}
+          >
+            <span class="tier-tab-badge mono">{tier.badge}</span>
+            <span class="tier-tab-title">{tier.title}</span>
+          </button>
+        ))}
+      </div>
+
+      <div class="tier-stage">
+        {TIERS.map((tier, idx) => (
+          <div
+            role="tabpanel"
+            id={`panel-${tier.id}`}
+            aria-labelledby={`tab-${tier.id}`}
+            class={`tier-panel ${idx === 0 ? 'is-active' : ''}`}
+            hidden={idx !== 0}
+            data-tier-panel={tier.id}
+          >
+            <div class="tier-meta mono">{tier.budget}</div>
+            <h3>{tier.title}</h3>
+            <p>{tier.summary}</p>
+            <div class="tier-paths">
+              {tier.paths.map((filePath) => (
+                <code class="path-chip mono">{filePath}</code>
+              ))}
+            </div>
+          </div>
+        ))}
+
+        <div class="budget-gauge" aria-label="Tier 1 AGENTS.md line budget gauge">
+          <div class="gauge-top">
+            <span class="mono gauge-label">Tier 1 AGENTS.md Budget</span>
+            <span class="mono tabular gauge-stat">73 / 100 target lines (130 ceiling)</span>
+          </div>
+          <div class="gauge-track" aria-hidden="true">
+            <div class="gauge-fill" style="width: 56%;"></div>
+            <div class="gauge-marker" style="left: 77%;" title="100-line target"></div>
+          </div>
+          <div class="gauge-legend mono tabular">
+            <span>0</span>
+            <span>85 managed max</span>
+            <span>100 target</span>
+            <span>130 ceiling</span>
+          </div>
+          <p class="gauge-note">
+            Run <code>/reporig-audit</code> on any rigged or unrigged repository for a read-only check of
+            Tier 1 line budgets, broken pointers, and oversized skill bodies.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  const explorer = document.querySelector('[data-tier-explorer]');
+  if (explorer) {
+    const tabs = explorer.querySelectorAll('[data-tier-tab]');
+    const panels = explorer.querySelectorAll('[data-tier-panel]');
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const target = tab.getAttribute('data-tier-tab');
+        tabs.forEach((t) => {
+          const active = t.getAttribute('data-tier-tab') === target;
+          t.classList.toggle('is-active', active);
+          t.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        panels.forEach((p) => {
+          const active = p.getAttribute('data-tier-panel') === target;
+          p.classList.toggle('is-active', active);
+          if (active) {
+            p.removeAttribute('hidden');
+          } else {
+            p.setAttribute('hidden', 'true');
+          }
+        });
+      });
+    });
+  }
+</script>
+
+<style>
+  .section-hull code {
+    font-size: 0.9em;
+    padding: 0.1rem 0.35rem;
+    background-color: rgba(244, 241, 232, 0.1);
+    border-radius: 4px;
+    color: var(--ink-inverse);
+  }
+
+  .tier-workspace {
+    display: grid;
+    grid-template-columns: minmax(250px, 0.78fr) minmax(0, 1.22fr);
+    gap: 1.75rem;
+    align-items: start;
+  }
+
+  .tier-tabs {
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .tier-tab {
+    text-align: left;
+    background-color: rgba(244, 241, 232, 0.04);
+    border: 1px solid var(--border-hull);
+    border-radius: var(--radius-md);
+    padding: 1.05rem 1.15rem;
+    color: var(--ink-inverse);
+    cursor: pointer;
+    display: grid;
+    gap: 0.3rem;
+    transition: background-color 160ms var(--ease-out-expo), border-color 160ms var(--ease-out-expo);
+  }
+
+  .tier-tab:hover {
+    background-color: rgba(244, 241, 232, 0.09);
+  }
+
+  .tier-tab.is-active {
+    background-color: var(--bg-hull-elevated);
+    border-color: var(--accent-brass);
+  }
+
+  .tier-tab-badge {
+    font-size: 0.72rem;
+    color: var(--accent-brass);
+    letter-spacing: 0.04em;
+  }
+
+  .tier-tab-title {
+    font-family: var(--font-display);
+    font-size: 1.05rem;
+    font-weight: 600;
+  }
+
+  .tier-stage {
+    background-color: var(--bg-hull-elevated);
+    border: 1px solid var(--border-hull);
+    border-radius: var(--radius-md);
+    padding: 1.75rem;
+    display: grid;
+    gap: 1.75rem;
+  }
+
+  .tier-meta {
+    font-size: var(--text-xs);
+    color: #5fc3a7;
+    margin-bottom: 0.5rem;
+  }
+
+  .tier-panel h3 {
+    font-size: var(--text-xl);
+    margin-bottom: 0.7rem;
+  }
+
+  .tier-panel p {
+    color: var(--ink-inverse-muted);
+    margin-bottom: 1.15rem;
+  }
+
+  .tier-paths {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+  }
+
+  .path-chip {
+    font-size: 0.8rem;
+    padding: 0.32rem 0.65rem;
+    border: 1px solid var(--border-hull-strong);
+    background-color: var(--bg-hull-deep);
+    border-radius: 5px;
+    color: var(--ink-inverse);
+  }
+
+  .budget-gauge {
+    border-top: 1px solid var(--border-hull);
+    padding-top: 1.35rem;
+  }
+
+  .gauge-top {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.65rem;
+  }
+
+  .gauge-label {
+    font-size: var(--text-xs);
+    color: var(--ink-inverse);
+    font-weight: 600;
+  }
+
+  .gauge-stat {
+    font-size: var(--text-xs);
+    color: #5fc3a7;
+  }
+
+  .gauge-track {
+    position: relative;
+    height: 12px;
+    background-color: var(--bg-hull-deep);
+    border: 1px solid var(--border-hull);
+    border-radius: var(--radius-pill);
+    overflow: hidden;
+  }
+
+  .gauge-fill {
+    height: 100%;
+    background-color: var(--accent-seafoam);
+    border-radius: var(--radius-pill);
+  }
+
+  .gauge-marker {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background-color: var(--accent-brass);
+  }
+
+  .gauge-legend {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.72rem;
+    color: var(--ink-inverse-muted);
+    margin-top: 0.45rem;
+  }
+
+  .gauge-note {
+    font-size: var(--text-sm);
+    color: var(--ink-inverse-muted);
+    margin: 1rem 0 0;
+  }
+
+  @media (max-width: 860px) {
+    .tier-workspace {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

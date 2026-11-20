@@ -94,3 +94,43 @@ test('hero renders live version, copyable install commands, looping video bezel,
   assert.match(posterSvg, /^<svg\b/i);
   assert.ok(posterSvg.includes('/reporig'), 'Expected demo-poster.svg to preview /reporig');
 });
+
+test('landing page renders all core sections, accurate product facts, and obeys prose hygiene', () => {
+  const html = fs.readFileSync(path.join(SITE_DIR, 'dist', 'index.html'), 'utf8');
+
+  for (const id of ['why-vendor', 'how-it-works', 'harnesses', 'packs', 'quickstart']) {
+    assert.ok(html.includes(`id="${id}"`), `Missing section id="${id}"`);
+  }
+  assert.match(html, /<footer\b/);
+
+  for (const harness of ['Claude Code', 'Antigravity', 'Codex', 'Cursor', 'GitHub Copilot']) {
+    assert.ok(html.includes(harness), `Missing harness: ${harness}`);
+  }
+  for (const artifact of ['.agents/reporig.json', '.agents/skills/', 'AGENTS.md', 'CLAUDE.md', '.claude/skills']) {
+    assert.ok(html.includes(artifact), `Missing repo artifact: ${artifact}`);
+  }
+
+  assert.match(html, /100/);
+  assert.match(html, /130/);
+  assert.ok(html.includes('/reporig-audit'), 'Missing /reporig-audit callout');
+  for (const tier of ['Always', 'Ask First', 'Never']) {
+    assert.ok(html.toLowerCase().includes(tier.toLowerCase()), `Missing autonomy tier: ${tier}`);
+  }
+  for (const spine of [
+    'obra/superpowers',
+    'mattpocock/skills',
+    'addyosmani/agent-skills',
+    'EveryInc/compound-engineering-plugin',
+    'garrytan/gstack',
+  ]) {
+    assert.ok(html.includes(spine), `Missing curated spine: ${spine}`);
+  }
+
+  const visibleText = html
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ');
+  assert.equal(visibleText.includes('\u2014'), false, 'Found forbidden em dash in visible landing copy');
+  assert.equal(/\x20-\x20/.test(visibleText), false, 'Found forbidden spaced hyphen in visible landing copy');
+});

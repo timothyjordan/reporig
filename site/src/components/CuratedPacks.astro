@@ -1,0 +1,202 @@
+---
+import { SPINES, CRAFT_PACKS } from '../data/reporig-meta.mjs';
+---
+<section id="packs" class="section">
+  <div class="container">
+    <h2 class="section-heading">Curated spines and craft packs, wired without collisions</h2>
+    <p class="section-lead">
+      Instead of hunting through GitHub for trustworthy skills and debugging overlapping triggers,
+      pick lifecycle spines and let <code>reporig</code> auto-select verification and stack packs from your repo signals.
+    </p>
+
+    <div class="packs-layout">
+      <div class="spines-column">
+        <div class="column-head">
+          <h3>Lifecycle spines</h3>
+          <p>
+            Select zero, one, or multiple spines. When two spines overlap on a stage, <code>reporig</code> assigns
+            explicit stage ownership so competing <code>SKILL.md</code> triggers never collide.
+          </p>
+        </div>
+
+        <ul class="spine-list">
+          {SPINES.map((spine) => (
+            <li class={`spine-item ${spine.recommended ? 'is-recommended' : ''}`}>
+              <div class="spine-top">
+                <span class="spine-label">{spine.label}</span>
+                {spine.recommended && <span class="rec-tag mono">Recommended default</span>}
+              </div>
+              <code class="spine-source mono">{spine.source}</code>
+              <p>{spine.summary}</p>
+            </li>
+          ))}
+        </ul>
+      </div>
+
+      <div class="craft-column">
+        <div class="column-head">
+          <h3>Two-tier verification and craft packs</h3>
+          <p>
+            Every vendored pack records its upstream <code>commitSha</code> in <code>.agents/reporig.json</code>.
+            Run <code>/reporig</code> later to check upstream updates, preview diffs with <code>--dry-run</code>,
+            and refresh cleanly.
+          </p>
+        </div>
+
+        <div class="craft-groups">
+          {CRAFT_PACKS.map((group) => (
+            <div class="craft-group">
+              <div class="craft-group-head">
+                <span class="craft-tier mono">{group.tier}</span>
+                <h4>{group.category}</h4>
+              </div>
+              <div class="pack-pills">
+                {group.packs.map((pack) => (
+                  <code class="pack-pill mono">{pack}</code>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .packs-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    gap: 2.25rem;
+    align-items: start;
+  }
+
+  .column-head h3 {
+    font-size: var(--text-xl);
+    margin-bottom: 0.55rem;
+  }
+
+  .column-head p {
+    font-size: var(--text-sm);
+    color: var(--ink-secondary);
+    margin-bottom: 1.25rem;
+  }
+
+  .column-head code {
+    font-size: 0.88em;
+    padding: 0.08rem 0.3rem;
+    background-color: var(--bg-chart-alt);
+    border-radius: 4px;
+  }
+
+  .spine-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.85rem;
+  }
+
+  .spine-item {
+    background-color: var(--bg-chart-card);
+    border: 1px solid var(--border-chart);
+    border-radius: var(--radius-md);
+    padding: 1.1rem 1.25rem;
+  }
+
+  .spine-item.is-recommended {
+    border-color: var(--accent-brass);
+    background-color: #fdfaf2;
+  }
+
+  .spine-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.2rem;
+  }
+
+  .spine-label {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 1.02rem;
+  }
+
+  .rec-tag {
+    font-size: 0.72rem;
+    padding: 0.18rem 0.5rem;
+    background-color: var(--accent-brass-soft);
+    color: #6a4a0c;
+    border-radius: var(--radius-pill);
+    font-weight: 600;
+  }
+
+  .spine-source {
+    display: inline-block;
+    font-size: 0.8rem;
+    color: var(--accent-seafoam);
+    margin-bottom: 0.45rem;
+  }
+
+  .spine-item p {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--ink-secondary);
+  }
+
+  .craft-groups {
+    display: grid;
+    gap: 1rem;
+  }
+
+  .craft-group {
+    background-color: var(--bg-chart-alt);
+    border: 1px solid var(--border-chart);
+    border-radius: var(--radius-md);
+    padding: 1.15rem 1.25rem;
+  }
+
+  .craft-group-head {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .craft-tier {
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.16rem 0.45rem;
+    background-color: var(--bg-hull);
+    color: var(--ink-inverse);
+    border-radius: 4px;
+  }
+
+  .craft-group-head h4 {
+    margin: 0;
+    font-size: 1rem;
+  }
+
+  .pack-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+
+  .pack-pill {
+    font-size: 0.78rem;
+    padding: 0.28rem 0.55rem;
+    background-color: var(--bg-chart-card);
+    border: 1px solid var(--border-chart-strong);
+    border-radius: 5px;
+    color: var(--ink-primary);
+  }
+
+  @media (max-width: 920px) {
+    .packs-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

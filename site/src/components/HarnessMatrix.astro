@@ -1,0 +1,86 @@
+---
+import { HARNESSES } from '../data/reporig-meta.mjs';
+---
+<section id="harnesses" class="section section-alt">
+  <div class="container">
+    <h2 class="section-heading">One rig, any crew</h2>
+    <p class="section-lead">
+      Teams rarely standardize on a single coding harness. <code>reporig</code> writes one canonical
+      <code>.agents/</code> layout and universal bridges so every developer can keep the agent they prefer.
+    </p>
+
+    <div class="harness-table" role="region" aria-label="Supported coding harnesses">
+      <div class="harness-row harness-head mono">
+        <span>Harness</span>
+        <span>Native bridge</span>
+        <span>How it loads</span>
+      </div>
+      {HARNESSES.map((harness) => (
+        <div class="harness-row">
+          <div class="harness-name">{harness.name}</div>
+          <div class="harness-files mono">{harness.files}</div>
+          <div class="harness-note">{harness.note}</div>
+        </div>
+      ))}
+    </div>
+  </div>
+</section>
+
+<style>
+  .harness-table {
+    background-color: var(--bg-chart-card);
+    border: 1px solid var(--border-chart-strong);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+  }
+
+  .harness-row {
+    display: grid;
+    grid-template-columns: minmax(150px, 0.65fr) minmax(240px, 1.15fr) minmax(240px, 1.2fr);
+    gap: 1.25rem;
+    padding: 1.1rem 1.4rem;
+    align-items: center;
+    border-bottom: 1px solid var(--border-chart);
+  }
+
+  .harness-row:last-child {
+    border-bottom: 0;
+  }
+
+  .harness-head {
+    background-color: var(--bg-hull);
+    color: var(--ink-inverse-muted);
+    font-size: var(--text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding-block: 0.8rem;
+  }
+
+  .harness-name {
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 1.05rem;
+    color: var(--ink-primary);
+  }
+
+  .harness-files {
+    font-size: 0.82rem;
+    color: var(--ink-primary);
+  }
+
+  .harness-note {
+    font-size: var(--text-sm);
+    color: var(--ink-secondary);
+  }
+
+  @media (max-width: 820px) {
+    .harness-head {
+      display: none;
+    }
+
+    .harness-row {
+      grid-template-columns: 1fr;
+      gap: 0.35rem;
+    }
+  }
+</style>
