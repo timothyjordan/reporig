@@ -21,10 +21,9 @@ import { SPINES, CRAFT_PACKS } from '../data/reporig-meta.mjs';
 
         <ul class="spine-list">
           {SPINES.map((spine) => (
-            <li class={`spine-item ${spine.recommended ? 'is-recommended' : ''}`}>
+            <li class="spine-item">
               <div class="spine-top">
                 <span class="spine-label">{spine.label}</span>
-                {spine.recommended && <span class="rec-tag mono">Recommended default</span>}
               </div>
               <code class="spine-source mono">{spine.source}</code>
               <p>{spine.summary}</p>
@@ -104,11 +103,6 @@ import { SPINES, CRAFT_PACKS } from '../data/reporig-meta.mjs';
     padding: 1.1rem 1.25rem;
   }
 
-  .spine-item.is-recommended {
-    border-color: var(--border-buff);
-    background-color: var(--bg-buff);
-  }
-
   .spine-top {
     display: flex;
     flex-wrap: wrap;
@@ -122,16 +116,6 @@ import { SPINES, CRAFT_PACKS } from '../data/reporig-meta.mjs';
     font-family: var(--font-display);
     font-weight: 700;
     font-size: 1.02rem;
-  }
-
-  .rec-tag {
-    font-size: 0.72rem;
-    padding: 0.18rem 0.55rem;
-    background-color: var(--accent-magenta-soft);
-    color: var(--accent-magenta);
-    border: 1px solid var(--border-magenta);
-    border-radius: var(--radius-pill);
-    font-weight: 600;
   }
 
   .spine-source {

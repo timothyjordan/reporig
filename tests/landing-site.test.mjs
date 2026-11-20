@@ -211,6 +211,7 @@ test('landing page unifies How it works and renders Compatibility and Curated sk
   ]) {
     assert.ok(html.includes(spine), `Missing curated spine: ${spine}`);
   }
+  assert.equal(html.includes('Recommended default'), false, 'Expected superpowers spine tile not to be highlighted as Recommended default');
 
   const visibleText = html
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')

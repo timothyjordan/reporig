@@ -141,7 +141,6 @@ export const SPINES = [
     source: 'obra/superpowers',
     label: 'Superpowers',
     summary: 'Brainstorming, specs, implementation plans, TDD, systematic debugging, and verification before completion.',
-    recommended: true,
   },
   {
     source: 'mattpocock/skills',
