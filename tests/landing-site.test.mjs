@@ -333,4 +333,17 @@ test('dark mode ECDIS palette, FOUC-free head initializer, and theme toggle butt
 
   assert.match(html, /data-theme-toggle/);
   assert.match(html, /aria-label="Toggle color theme"|aria-label="Switch to dark mode"/);
+
+  const footerMatch = html.match(/<footer\b[\s\S]*?<\/footer>/i);
+  assert.ok(footerMatch, 'Expected <footer> block');
+  const footerHtml = footerMatch[0];
+  assert.ok(footerHtml.includes('https://github.com/timothyjordan/reporig'), 'Expected GitHub link in footer');
+  assert.equal(footerHtml.includes('blob/main/README.md'), false, 'Expected README link removed from footer');
+  assert.equal(footerHtml.includes('blob/main/LICENSE'), false, 'Expected License link removed from footer');
+  assert.equal(footerHtml.includes('>reporig.dev<'), false, 'Expected reporig.dev link removed from footer');
+
+  const readme = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
+  assert.ok(readme.includes('npx reporig inspect\n'), 'Expected README.md to document npx reporig inspect without --cwd .');
+  assert.equal(readme.includes('npx reporig inspect --cwd .'), false, 'Expected README.md to omit --cwd . from npx reporig inspect');
+  assert.equal(readme.includes('`obra/superpowers` (recommended default)'), false, 'Expected README.md not to highlight obra/superpowers as recommended default');
 });
