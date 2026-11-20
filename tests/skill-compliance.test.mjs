@@ -656,6 +656,7 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
       'trailofbits/skills#appsec',
       'blader/humanizer',
       'vercel-labs/agent-skills#writing-guidelines',
+      'pbakaus/impeccable',
     ],
   );
 

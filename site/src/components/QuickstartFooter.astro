@@ -1,0 +1,68 @@
+---
+import NauticalMark from './NauticalMark.astro';
+import { getReporigVersion, REPO_URL } from '../data/reporig-meta.mjs';
+
+const version = getReporigVersion();
+---
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <div class="footer-brand">
+      <NauticalMark size={22} />
+      <span class="footer-name">reporig</span>
+      <span class="mono footer-meta tabular">v{version} · Apache-2.0</span>
+    </div>
+    <div class="footer-links">
+      <a href={REPO_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
+    </div>
+  </div>
+</footer>
+
+<style>
+  .site-footer {
+    background-color: var(--bg-hull-deep);
+    color: var(--ink-inverse-muted);
+    border-top: 1px solid var(--border-hull);
+    padding-block: 1.65rem;
+  }
+
+  .footer-inner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  .footer-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    color: var(--ink-inverse);
+  }
+
+  .footer-name {
+    font-family: var(--font-display);
+    font-weight: 700;
+  }
+
+  .footer-meta {
+    font-size: var(--text-xs);
+    color: var(--ink-inverse-muted);
+  }
+
+  .footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+    font-size: var(--text-sm);
+  }
+
+  .footer-links a {
+    color: var(--ink-inverse-muted);
+    text-decoration: none;
+  }
+
+  .footer-links a:hover {
+    color: var(--ink-inverse);
+  }
+</style>

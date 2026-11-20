@@ -16,6 +16,7 @@
 - **Specs and plans:** Read and write approved specs and implementation plans in `docs/superpowers/specs/` and `docs/superpowers/plans/`.
 - **Architecture and module layout:** Read `.agents/references/architecture.md` before modifying `skills/reporig/`, `tests/`, or plugin manifests.
 - **Release pipeline:** Read `RELEASING.md` before modifying release configuration or publishing workflows.
+- **Landing page and demo video:** Read `.agents/references/landing-page-demo.md` when modifying `site/` or changing `/reporig` onboarding or CLI output that affects the recorded demo video.
 
 ## Repo boundaries
 
@@ -63,7 +64,7 @@
 - **SDLC providers:** Source: GitHub (`gh` CLI or GitHub MCP). Issues: Linear (project: `reporig`). CI: GitHub Actions.
 - **Vendored skills:** Load repository skills from `.agents/skills/` (linked at `.claude/skills/`; run `/reporig` to reconfigure workflows or update vendored packs).
 - **Workflow spine:** Follow `obra/superpowers` skills in `.agents/skills/` across discovery, planning, implementation, and review.
-- **Craft and domain packs:** Apply `cloudflare/security-audit-skill`, `trailofbits/skills#appsec`, `blader/humanizer`, `vercel-labs/agent-skills#writing-guidelines` from `.agents/skills/`.
+- **Craft and domain packs:** Apply `cloudflare/security-audit-skill`, `trailofbits/skills#appsec`, `blader/humanizer`, `vercel-labs/agent-skills#writing-guidelines`, `pbakaus/impeccable` from `.agents/skills/`.
 - **Linear CLI fallback:** Prefer the connected Linear MCP server; when unavailable in remote sessions, read and follow `.agents/references/linear-cli-shim.md` to bootstrap `.agents/references/linear-cli.mjs` (never hardcode keys).
 
 ## Writing style

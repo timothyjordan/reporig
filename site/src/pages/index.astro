@@ -1,0 +1,73 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Hero from '../components/Hero.astro';
+import VendoredComparison from '../components/VendoredComparison.astro';
+import ProgressiveDisclosure from '../components/ProgressiveDisclosure.astro';
+import AutonomyGates from '../components/AutonomyGates.astro';
+import HarnessMatrix from '../components/HarnessMatrix.astro';
+import CuratedPacks from '../components/CuratedPacks.astro';
+import QuickstartFooter from '../components/QuickstartFooter.astro';
+---
+<BaseLayout>
+  <Hero />
+
+  <section id="how-it-works" class="section how-it-works chart-grid">
+    <div class="container">
+      <h2 class="section-heading">How it works</h2>
+      <p class="section-lead">
+        <code>reporig</code> checks a complete workflow into your repository, keeps context lean as your
+        codebase grows, and enforces clear guardrails across every task.
+      </p>
+
+      <div class="how-chapters">
+        <VendoredComparison />
+        <ProgressiveDisclosure />
+        <AutonomyGates />
+      </div>
+    </div>
+  </section>
+
+  <HarnessMatrix />
+  <CuratedPacks />
+  <div class="neatline-rail" aria-hidden="true"></div>
+  <QuickstartFooter />
+</BaseLayout>
+
+<style is:global>
+  .how-it-works .how-chapters {
+    display: grid;
+    gap: clamp(3rem, 5.5vw, 4.5rem);
+  }
+
+  .how-it-works .how-chapter {
+    position: relative;
+  }
+
+  .how-it-works .how-chapter + .how-chapter {
+    padding-top: clamp(2.75rem, 5vw, 4rem);
+    border-top: 1px dashed var(--border-course);
+  }
+
+  .how-it-works .chapter-heading {
+    font-size: clamp(1.5rem, 2.4vw, 2rem);
+    margin-bottom: 0.75rem;
+    max-width: 28ch;
+  }
+
+  .how-it-works .chapter-lead {
+    font-size: var(--text-base);
+    color: var(--ink-secondary);
+    margin-bottom: 1.75rem;
+    max-width: 64ch;
+  }
+
+  .how-it-works .chapter-lead code,
+  .how-it-works .section-lead code {
+    font-size: 0.88em;
+    padding: 0.1rem 0.34rem;
+    background-color: var(--bg-shoal);
+    border: 1px solid var(--border-shoal);
+    border-radius: 4px;
+    color: var(--ink-primary);
+  }
+</style>

@@ -5,3 +5,6 @@ node_modules/
 *.token
 .superpowers/
 .worktrees/
+site/node_modules/
+site/dist/
+site/.astro/

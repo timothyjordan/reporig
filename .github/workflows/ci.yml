@@ -22,3 +22,28 @@ jobs:
 
       - name: Run unit and integration tests
         run: npm test
+
+  site:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: site/package-lock.json
+
+      - name: Install site dependencies
+        run: npm ci
+
+      - name: Build landing page
+        run: npm run build
+
+      - name: Verify built landing page
+        run: REQUIRE_SITE_DIST=1 node --test ../tests/landing-site.test.mjs

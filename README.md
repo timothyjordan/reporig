@@ -1,6 +1,6 @@
 # reporig
 
-Rig any software repository with a portable, zero-trust workflow, curated vendored skills, and deterministic `AGENTS.md` rules across AI coding harnesses.
+Rig your repository once and every contributor gets the same setup: zero-trust workflow rules, curated skills included directly in the repository, and tiered `AGENTS.md` context across AI coding harnesses.
 
 - Website: https://reporig.dev
 - Repository: https://github.com/timothyjordan/reporig
@@ -8,18 +8,20 @@ Rig any software repository with a portable, zero-trust workflow, curated vendor
 
 ## Why reporig
 
-Coding agents move fast, rationalize shortcuts under pressure, and load instructions differently across harnesses. Freehand `AGENTS.md` edits rot quickly, clobber maintainer notes, or lock a team into one vendor's config directory.
+Coding agents move fast, rationalize shortcuts under pressure, and load instructions differently across harnesses. Personal dotfiles only help one machine, while freehand `AGENTS.md` edits rot quickly, clobber maintainer notes, or lock a team into one tool's config directory.
 
 `reporig` pairs `/reporig` (`skills/reporig/SKILL.md`) and `/reporig-audit` (`skills/reporig-audit/SKILL.md`) with a zero-dependency Node.js engine (`skills/reporig/scripts/cli.mjs`):
 
-1. **Zero trust in models:** Specs and plans precede non-trivial code, tests verify written specifications instead of mirroring implementation bugs, 3-tier autonomy gates (`Always`, `Ask first`, `Never`) guard risky actions, and deterministic scripts own file rendering and upstream commit SHA checks.
-2. **Three-Tier Progressive Disclosure `AGENTS.md`:** Root `AGENTS.md` stays a concise Tier 1 routing map (`<= 100` target lines, `130` line ceiling, `<= 85` managed lines inside `<!-- reporig:start -->` and `<!-- reporig:end -->`) with a `## Context map` of pointers to Tier 2 (`<subdir>/AGENTS.md` and `SKILL.md` bodies) and Tier 3 (`.agents/references/*` and `docs/*`) instead of a monolithic inline wiki. Maintainer notes outside the fence stay untouched byte-for-byte unless explicitly reconciled.
-3. **Zero vendor lock-in:** Canonical state lives in `.agents/reporig.json`, published upstream skills live in `.agents/skills/` with a relative `.claude/skills -> ../.agents/skills` link (or copy fallback), `CLAUDE.md` (`@AGENTS.md`) bridges to `AGENTS.md`, and deeper tool runbooks live in `.agents/references/`. Every rigged repository works out of the box across Claude Code, Antigravity, Codex, Cursor, and GitHub Copilot without asking developers to pick one coding harness, with an optional zero-dependency Linear GraphQL CLI fallback (`.agents/references/linear-cli-shim.md` and `linear-cli.mjs`) for remote agents without MCP.
-4. **Built-in collaborator portability:** Applying `/reporig` vendors standalone copies of `skills/reporig/` and `skills/reporig-audit/` into `<target-repo>/.agents/skills/`, so every developer or agent cloning the repository has `/reporig` and `/reporig-audit` immediately.
+1. **Included in the repo, shared by the whole team:** Canonical state lives in `.agents/reporig.json`, published upstream skills live in `.agents/skills/`, and applying `/reporig` includes standalone copies of `skills/reporig/` and `skills/reporig-audit/` inside `<target-repo>/.agents/skills/`. Every teammate and coding agent cloning the repository gets `/reporig`, `/reporig-audit`, and the exact same workflow gates immediately.
+2. **Three-Tier Progressive Disclosure:** Root `AGENTS.md` stays a concise Tier 1 routing map (`<= 100` target lines, `130` line ceiling, `<= 85` managed lines inside `<!-- reporig:start -->` and `<!-- reporig:end -->`) with a `## Context map` of pointers to Tier 2 (`<subdir>/AGENTS.md` and `SKILL.md` bodies) and Tier 3 (`.agents/references/*` and `docs/*`) instead of a monolithic inline wiki. Maintainer notes outside the fence stay untouched on every update unless explicitly reconciled.
+3. **Zero-trust patterns:** Specs and plans precede non-trivial code, tests verify written specifications instead of mirroring implementation bugs, 3-tier autonomy gates (`Always`, `Ask first`, `Never`) guard risky actions, and deterministic scripts own file rendering and upstream commit SHA checks.
+4. **One rig, any agent:** `CLAUDE.md` (`@AGENTS.md`) bridges to `AGENTS.md`, `.claude/skills -> ../.agents/skills` links skills without duplicate copies (or copy fallback), and deeper tool runbooks live in `.agents/references/`. Every rigged repository works out of the box across Claude Code, Antigravity, Codex, Cursor, and GitHub Copilot without asking developers to pick one coding harness, with an optional zero-dependency Linear GraphQL CLI fallback (`.agents/references/linear-cli-shim.md` and `linear-cli.mjs`) for remote agents without MCP.
 
-## Installation
+## Installation and Quickstart
 
-### Cross-harness CLI (`skills`)
+Run the skill or the CLI, answer a few questions, commit the changes, and you're done.
+
+### Skill (`skills`)
 
 Install `/reporig` into your personal or project skill directory:
 
@@ -33,19 +35,19 @@ To copy files directly instead of symlinking:
 npx skills add timothyjordan/reporig --copy
 ```
 
-### Direct Engine CLI (`npm`)
+### CLI (`npm`)
 
-Run the deterministic `reporig` engine directly via `npx`:
+Run the deterministic `reporig` engine directly in the current working directory via `npx`:
 
 ```bash
-npx reporig inspect --cwd .
+npx reporig inspect
 ```
 
-### Harness-native setup
+### Compatibility
 
 | Harness | How `reporig` loads |
 |---|---|
-| **Claude Code** | Install via `.claude-plugin/plugin.json` or `~/.claude/skills/reporig`. Every rigged repository receives `CLAUDE.md` (`@AGENTS.md`) and `.claude/skills -> ../.agents/skills` so rules and vendored skills load natively. |
+| **Claude Code** | Install via `.claude-plugin/plugin.json` or `~/.claude/skills/reporig`. Every rigged repository receives `CLAUDE.md` (`@AGENTS.md`) and `.claude/skills -> ../.agents/skills` so rules and included repo skills load natively. |
 | **Antigravity** | Install via `plugin.json` or `~/.gemini/config/skills/reporig`. Target repos load `AGENTS.md` and `.agents/skills/` natively, plus optional `.agents/references/linear-cli-shim.md` and `.agents/references/linear-cli.mjs` when Linear CLI fallback is enabled. |
 | **Codex / Cursor / GitHub Copilot** | Reads `AGENTS.md` and `.agents/skills/` directly from the repository or `~/.agents/skills/reporig`. |
 
@@ -57,9 +59,9 @@ Run `/reporig` inside any greenfield or existing repository. Step 0 runs `cli.mj
 
 `/reporig` inspects languages, scripts, package manager, git remote host, CI workflows, and any brownfield agent footprint (`AGENTS.md` / `agents.md`, `CLAUDE.md`, `.cursorrules`, `.cursor/rules/*`, `.github/copilot-instructions.md`, `.agents/skills/*`, `.claude/skills/*`, and `skills-lock.json`), and summarizes what rules, recognized skill packs, and custom skills the repository already has. If you have saved preference profiles in `$XDG_CONFIG_HOME/reporig/profiles.json` (defaulting to `~/.config/reporig/profiles.json`), `/reporig` offers to apply any saved profile right away (adapting `e2eTool` and detected repo commands automatically) or run the setup questionnaire. When running the questionnaire, it offers an optional scan of your local harness files (`~/.claude/`, `~/.gemini/`, `~/.agents/`, `~/.codex/`, `~/.cursor/`) to tailor recommendations, and then walks through a 3-stage funnel:
 
-1. **Stage 1: Curated Skill Packs, Line-Item Selection, and Spines**
-  1. **Lifecycle spines** (`0`, `1`, or multiple, with optional per-pack `selectedSkills` line-item filtering, plus custom `<owner>/<repo>` write-ins): `obra/superpowers` (recommended default), `mattpocock/skills`, `addyosmani/agent-skills`, `EveryInc/compound-engineering-plugin`, and `garrytan/gstack` (filtered to its portable Markdown-only subset). Selecting 2 or more spines prompts stage ownership across any conflicting stages (`discoverySpec`, `taskBreakdown`, `implementation`, `codeReview`) and vendors only winning stage skills plus non-overlapping utilities so competing `SKILL.md` triggers never collide.
-  2. **Two-tier vendor-neutral verification and craft packs** (auto-selected from detected repo signals with optional per-pack `selectedSkills`, plus custom `<owner>/<repo>` write-ins): Tier 1 covers universal security, prose craft, UI/motion polish, Core Web Vitals, Playwright E2E, and web agent readability (`cloudflare/security-audit-skill`, `trailofbits/skills#appsec`, `blader/humanizer`, `pbakaus/impeccable`, `emilkowalski/skills`, `anthropics/skills#frontend-design`, `addyosmani/web-quality-skills`, `timothyjordan/a14y`, `currents-dev/playwright-best-practices-skill`); Tier 2 covers open-technology stack craft with cloud deployment skills stripped (`vercel-labs/agent-skills#writing-guidelines`, `vercel-labs/agent-skills#react-web`, PostgreSQL choice between `supabase/agent-skills#postgres-best-practices` and `microsoft/postgres-skills#postgresql-best-practices`, `trailofbits/skills#modern-python`, `samber/cc-skills-golang`, `morganlinton/BeautifulRust`, `callstackincubator/agent-skills`, `AvdLee/SwiftUI-Agent-Skill`).
+1. **Stage 1: Curated Skills, Line-Item Selection, and Spines**
+  1. **Lifecycle spines** (`0`, `1`, or multiple, with optional per-pack `selectedSkills` line-item filtering, plus custom `<owner>/<repo>` write-ins): `obra/superpowers`, `mattpocock/skills`, `addyosmani/agent-skills`, `EveryInc/compound-engineering-plugin`, and `garrytan/gstack` (filtered to its portable Markdown-only subset). Selecting 2 or more spines prompts stage ownership across any conflicting stages (`discoverySpec`, `taskBreakdown`, `implementation`, `codeReview`) and includes only winning stage skills plus non-overlapping utilities so competing `SKILL.md` triggers never collide.
+  2. **Two-tier verification and craft packs** (auto-selected from detected repo signals with optional per-pack `selectedSkills`, plus custom `<owner>/<repo>` write-ins): Tier 1 covers universal security, prose craft, UI/motion polish, Core Web Vitals, Playwright E2E, and web agent readability (`cloudflare/security-audit-skill`, `trailofbits/skills#appsec`, `blader/humanizer`, `pbakaus/impeccable`, `emilkowalski/skills`, `anthropics/skills#frontend-design`, `addyosmani/web-quality-skills`, `timothyjordan/a14y`, `currents-dev/playwright-best-practices-skill`); Tier 2 covers open-technology stack craft with cloud deployment skills stripped (`vercel-labs/agent-skills#writing-guidelines`, `vercel-labs/agent-skills#react-web`, PostgreSQL choice between `supabase/agent-skills#postgres-best-practices` and `microsoft/postgres-skills#postgresql-best-practices`, `trailofbits/skills#modern-python`, `samber/cc-skills-golang`, `morganlinton/BeautifulRust`, `callstackincubator/agent-skills`, `AvdLee/SwiftUI-Agent-Skill`).
 2. **Stage 2: Agentic SDLC Preset and Mandatory Gates**
   1. Pick one of 4 presets: `adversarial-zero-trust`, `spec-driven`, `test-driven`, or `lightweight`.
   2. Explicitly confirm the **PR and Human Verification Gate** (`pr-with-test-plan`, `local-test-before-pr`, `direct-or-fast`, or `custom`), then accept or override individual cadence, E2E, autonomy, or plain-English writing rules.
@@ -75,27 +77,27 @@ Run `/reporig-audit` (or `/reporig audit`) on any rigged or unrigged repository 
 
 ### Update Mode (when `.agents/reporig.json` is present)
 
-1. Checks upstream skill updates and refreshes self-vendored `timothyjordan/reporig` first when outdated so the latest engine rules run.
+1. Checks upstream skill updates and refreshes the included `timothyjordan/reporig` copy first when outdated so the latest engine rules run.
 2. Runs `check-upgrades` to detect version changes, new options, and advisories, presenting recommendation changes as a line-item veto list and new choices in questionnaire format.
 3. Asks whether to modify any workflow rules, gates, providers, or selected packs. Builds draft configurations via `draft-upgrades` to a scratch file outside `.agents/reporig.json`, previews with `apply --dry-run`, and runs `apply --skip-skills` on workflow-only edits (or full `apply` when packs change) to update `AGENTS.md`, `CLAUDE.md`, `.claude/skills`, and `.agents/references/`. If all recommendations are vetoed with zero manual edits, runs `ack-upgrades` to persist evaluated IDs without modifying files.
 4. Updates remaining outdated skill packs via `update-skills`.
 
 ## Deterministic Engine CLI Reference
 
-Always invoke `cli.mjs` through `node` (never as a bare script path):
+Always invoke `cli.mjs` through `node` (never as a bare script path). All repository subcommands default `--cwd` to the current working directory when omitted:
 
 | Subcommand | Example invocation | Purpose |
 |---|---|---|
-| `inspect` | `node skills/reporig/scripts/cli.mjs inspect --cwd <repo>` | Scan stack, commands, git remote, CI, brownfield instruction/skill footprint, and route `"setup"`, `"update"`, or `"invalid-config"`. |
-| `audit` | `node skills/reporig/scripts/cli.mjs audit --cwd <repo>` | Evaluate Tier 1, Tier 2, and Tier 3 progressive disclosure budgets, inline wiki sections, broken pointers, unindexed docs, and skill metadata footprint read-only. |
-| `preset` | `node skills/reporig/scripts/cli.mjs preset --id adversarial-zero-trust --cwd <repo>` | Emit a valid starter `reporig.json` populated from detected repo signals and smart skill defaults. |
+| `inspect` | `node skills/reporig/scripts/cli.mjs inspect [--cwd <repo>]` | Scan stack, commands, git remote, CI, brownfield instruction/skill footprint, and route `"setup"`, `"update"`, or `"invalid-config"`. |
+| `audit` | `node skills/reporig/scripts/cli.mjs audit [--cwd <repo>]` | Evaluate Tier 1, Tier 2, and Tier 3 progressive disclosure budgets, inline wiki sections, broken pointers, unindexed docs, and skill metadata footprint read-only. |
+| `preset` | `node skills/reporig/scripts/cli.mjs preset --id adversarial-zero-trust [--cwd <repo>]` | Emit a valid starter `reporig.json` populated from detected repo signals and smart skill defaults. |
 | `validate` | `node skills/reporig/scripts/cli.mjs validate --config <path>` | Validate schema rules, multi-spine stage ownership, and secret-token exclusion (`exit 0` or `1`). |
-| `apply` | `node skills/reporig/scripts/cli.mjs apply --cwd <repo> [--config <path>] [--dry-run] [--skip-skills] [--non-managed-header <path>] [--write-reference <name.md=path>] [--write-scoped-agents <dir=path>] [--replace-claude-md] [--adopt-skills <all\|csv>] [--migrate-claude-skills <all\|csv>] [--prune-skills <csv>] [--remove-legacy-files <csv>]` | Vendor/adopt/migrate/prune published skills + `reporig` + `reporig-audit`, maintain `.claude/skills`, splice or reconcile fenced `AGENTS.md`, and sync `CLAUDE.md`, `.agents/references/*`, `<subdir>/AGENTS.md`, `.gitignore`, legacy file cleanup, and `.agents/reporig.json`. |
-| `check-upgrades` | `node skills/reporig/scripts/cli.mjs check-upgrades --cwd <repo>` | Evaluate pending upgrade advisories, line-item vetoes, and questionnaire items against current version. |
-| `draft-upgrades` | `node skills/reporig/scripts/cli.mjs draft-upgrades --cwd <repo> --out <draft> [--veto <ids>] [--answer <k=v>]` | Apply accepted upgrades and questionnaire answers to a scratch draft JSON outside `.agents/reporig.json`. |
-| `ack-upgrades` | `node skills/reporig/scripts/cli.mjs ack-upgrades --cwd <repo>` | Acknowledge evaluated upgrade IDs in `.agents/reporig.json` without modifying `AGENTS.md` or references. |
-| `check-updates` | `node skills/reporig/scripts/cli.mjs check-updates --cwd <repo> [--self-url <url\|none>]` | Compare recorded `commitSha` values against upstream `HEAD` commits and report harness notes. |
-| `update-skills` | `node skills/reporig/scripts/cli.mjs update-skills --cwd <repo> [--packs <a,b>] [--self-url <url\|none>]` | Re-clone outdated packs, prune upstream-removed skill folders, and update `commitSha` in `.agents/reporig.json`. |
+| `apply` | `node skills/reporig/scripts/cli.mjs apply [--cwd <repo>] [--config <path>] [--dry-run] [--skip-skills] [--non-managed-header <path>] [--write-reference <name.md=path>] [--write-scoped-agents <dir=path>] [--replace-claude-md] [--adopt-skills <all\|csv>] [--migrate-claude-skills <all\|csv>] [--prune-skills <csv>] [--remove-legacy-files <csv>]` | Install/adopt/migrate/prune published skills + `reporig` + `reporig-audit`, maintain `.claude/skills`, splice or reconcile fenced `AGENTS.md`, and sync `CLAUDE.md`, `.agents/references/*`, `<subdir>/AGENTS.md`, `.gitignore`, legacy file cleanup, and `.agents/reporig.json`. |
+| `check-upgrades` | `node skills/reporig/scripts/cli.mjs check-upgrades [--cwd <repo>]` | Evaluate pending upgrade advisories, line-item vetoes, and questionnaire items against current version. |
+| `draft-upgrades` | `node skills/reporig/scripts/cli.mjs draft-upgrades [--cwd <repo>] --out <draft> [--veto <ids>] [--answer <k=v>]` | Apply accepted upgrades and questionnaire answers to a scratch draft JSON outside `.agents/reporig.json`. |
+| `ack-upgrades` | `node skills/reporig/scripts/cli.mjs ack-upgrades [--cwd <repo>]` | Acknowledge evaluated upgrade IDs in `.agents/reporig.json` without modifying `AGENTS.md` or references. |
+| `check-updates` | `node skills/reporig/scripts/cli.mjs check-updates [--cwd <repo>] [--self-url <url\|none>]` | Compare recorded `commitSha` values against upstream `HEAD` commits and report harness notes. |
+| `update-skills` | `node skills/reporig/scripts/cli.mjs update-skills [--cwd <repo>] [--packs <a,b>] [--self-url <url\|none>]` | Re-clone outdated packs, prune upstream-removed skill folders, and update `commitSha` in `.agents/reporig.json`. |
 | `profiles` | `node skills/reporig/scripts/cli.mjs profiles <list\|draft\|match\|save\|delete> [...]` | List, draft from, match against, save, or delete named preference profiles in `~/.config/reporig/profiles.json`. |
 
 ## Repository Layout
@@ -111,13 +113,14 @@ reporig/
 ├── CLAUDE.md                          # @AGENTS.md bridge
 ├── .agents/
 │   ├── reporig.json                   # Dogfooded canonical manifest
-│   └── references/                    # Generated Linear fallback runbooks
+│   └── references/                    # Architecture, demo video, and Linear fallback runbooks
 ├── skills/
 │   ├── reporig/
 │   │   ├── SKILL.md                   # Unified /reporig operational playbook
 │   │   └── scripts/                   # Deterministic CLI, audit, catalog, schema, renderer, skill manager
 │   └── reporig-audit/
 │       └── SKILL.md                   # Read-only /reporig-audit context evaluation playbook
+├── site/                              # reporig.dev Astro landing page and local demo video recorder
 └── tests/                             # Unit, integration, E2E, and skill compliance suites
 ```
 
@@ -128,13 +131,13 @@ reporig/
 ├── AGENTS.md                          # Maintainer top sections + <!-- reporig:start --> ... <!-- reporig:end -->
 ├── CLAUDE.md                          # Universal @AGENTS.md bridge
 ├── .claude/
-│   └── skills -> ../.agents/skills    # Relative symlink (or copy fallback) when skills are vendored
+│   └── skills -> ../.agents/skills    # Relative symlink (or copy fallback) when skills are included
 └── .agents/
     ├── reporig.json                   # Committed workflow & skill pack manifest (never stores secrets)
     ├── references/                    # Created on demand (spine-precedence, playwright, linear-cli-shim)
     └── skills/
-        ├── reporig/                   # Self-vendored /reporig skill + scripts
-        ├── reporig-audit/             # Self-vendored /reporig-audit skill
+        ├── reporig/                   # Included /reporig skill + scripts
+        ├── reporig-audit/             # Included /reporig-audit skill
         └── <skill-name>/              # Published upstream skill directories
 ```
 
