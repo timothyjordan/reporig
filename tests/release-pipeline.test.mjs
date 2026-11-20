@@ -5,10 +5,40 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspectRepo } from '../skills/reporig/scripts/inspect.mjs';
 
+import { validateConfig } from '../skills/reporig/scripts/schema.mjs';
+
 const SELF_PATH = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(SELF_PATH), '..');
 
-test('release-please-config.json and .release-please-manifest.json keep all four version surfaces aligned without draft releases', () => {
+function applyReleasePleaseGenericUpdate(content, nextVersion) {
+  const semverPattern = /\b\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\b/g;
+  const lines = content.split('\n');
+  let inBlock = false;
+  let updatedCount = 0;
+
+  const nextLines = lines.map((line) => {
+    if (line.includes('x-release-please-start-version')) {
+      inBlock = true;
+      return line;
+    }
+    if (line.includes('x-release-please-end')) {
+      inBlock = false;
+      return line;
+    }
+    if (inBlock || line.includes('x-release-please-version')) {
+      return line.replace(semverPattern, () => {
+        updatedCount += 1;
+        return nextVersion;
+      });
+    }
+    return line;
+  });
+
+  assert.equal(inBlock, false, 'Unclosed x-release-please-start-version block');
+  return { content: nextLines.join('\n'), updatedCount };
+}
+
+test('release-please-config.json and .release-please-manifest.json keep all version surfaces aligned without draft releases', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   const manifest = JSON.parse(
     fs.readFileSync(path.join(REPO_ROOT, '.release-please-manifest.json'), 'utf8'),
@@ -34,12 +64,53 @@ test('release-please-config.json and .release-please-manifest.json keep all four
   assert.deepEqual(extraFiles, [
     { type: 'json', path: 'plugin.json', jsonpath: '$.version' },
     { type: 'json', path: '.claude-plugin/plugin.json', jsonpath: '$.version' },
+    { type: 'json', path: '.agents/reporig.json', jsonpath: '$.reporigVersion' },
     { type: 'generic', path: 'skills/reporig/scripts/catalog.mjs' },
+    { type: 'generic', path: 'skills/reporig/SKILL.md' },
+    { type: 'generic', path: '.agents/skills/reporig/scripts/catalog.mjs' },
+    { type: 'generic', path: '.agents/skills/reporig/SKILL.md' },
+    { type: 'generic', path: 'site/src/data/reporig-meta.mjs' },
   ]);
 
+  const nextVersion = '9.9.9';
   for (const entry of extraFiles) {
     const absTarget = path.join(REPO_ROOT, entry.path);
     assert.equal(fs.existsSync(absTarget), true, `Missing extra-file target: ${entry.path}`);
+    const raw = fs.readFileSync(absTarget, 'utf8');
+
+    if (entry.type === 'json') {
+      assert.match(entry.jsonpath, /^\$\.[A-Za-z0-9_]+$/);
+      const key = entry.jsonpath.slice(2);
+      const parsed = JSON.parse(raw);
+      assert.equal(
+        parsed[key],
+        pkg.version,
+        `Expected ${entry.path} (${entry.jsonpath}) to match package.json version`,
+      );
+    } else if (entry.type === 'generic') {
+      const simulated = applyReleasePleaseGenericUpdate(raw, nextVersion);
+      assert.equal(
+        simulated.updatedCount,
+        1,
+        `Expected exactly 1 release-please version replacement in ${entry.path}, got ${simulated.updatedCount}`,
+      );
+      assert.equal(
+        raw.includes(pkg.version),
+        true,
+        `Expected ${entry.path} to contain current version ${pkg.version}`,
+      );
+
+      if (entry.path.endsWith('/SKILL.md')) {
+        const refJsonMatch = simulated.content.match(
+          /## `\.agents\/reporig\.json` Reference Example[\s\S]*?```json\n([\s\S]*?)\n```/,
+        );
+        assert.ok(refJsonMatch, `Expected Reference Example JSON block in ${entry.path}`);
+        const parsedExample = JSON.parse(refJsonMatch[1]);
+        const validated = validateConfig(parsedExample);
+        assert.equal(validated.valid, true, `Expected bumped ${entry.path} JSON block to validate`);
+        assert.equal(parsedExample.reporigVersion, nextVersion);
+      }
+    }
   }
 });
 
@@ -95,6 +166,9 @@ test('RELEASING.md, workflows, and release configs obey prose and secret hygiene
   assert.match(releasingText, /bump-patch-for-minor-pre-major/);
   assert.match(releasingText, /Allow GitHub Actions to create and approve pull requests/);
   assert.match(releasingText, /git tag v0\.1\.0/);
+  assert.match(releasingText, /\.agents\/reporig\.json/);
+  assert.match(releasingText, /skills\/reporig\/SKILL\.md/);
+  assert.match(releasingText, /site\/src\/data\/reporig-meta\.mjs/);
 
   const strictFiles = [
     releasingPath,

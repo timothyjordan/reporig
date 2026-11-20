@@ -39,7 +39,7 @@ test('getReporigVersion reads root package.json and falls back safely when missi
   assert.equal(mod.getReporigVersion(), rootPkg.version);
 
   const fallback = mod.getReporigVersion('/nonexistent/reporig-package.json');
-  assert.match(fallback, /^\d+\.\d+\.\d+/);
+  assert.equal(fallback, rootPkg.version);
 });
 
 test('npm pack excludes all site/ files from the published npm tarball', () => {
