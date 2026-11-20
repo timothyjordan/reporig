@@ -13,52 +13,51 @@ const repoPoints = [
   'Maintainer notes outside <!-- reporig:start --> stay untouched on every update.',
 ];
 ---
-<section id="in-the-repo" class="section">
-  <div class="container">
-    <h2 class="section-heading">Included in the repo, shared by the whole team</h2>
-    <p class="section-lead">
-      Personal dotfiles only help one machine. Including your agent rules and skills directly in the
-      repository gives every teammate and every coding agent the same setup on clone.
-    </p>
+<div class="how-chapter">
+  <h3 class="chapter-heading">Included in the repo, shared by the whole team</h3>
+  <p class="chapter-lead">
+    Personal dotfiles only help one machine. Including your agent rules and skills directly in the
+    repository gives every teammate and every coding agent the same setup on clone.
+  </p>
 
-    <div class="vendor-layout">
-      <div class="comparison-stack">
-        <article class="compare-panel compare-dock">
-          <h3>Local to one machine</h3>
-          <ul>
-            {localPoints.map((point) => (
-              <li>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-                  <line x1="18" y1="6" x2="6" y2="18" />
-                  <line x1="6" y1="6" x2="18" y2="18" />
-                </svg>
-                <span>{point}</span>
-              </li>
-            ))}
-          </ul>
-        </article>
+  <div class="vendor-layout">
+    <div class="comparison-stack">
+      <article class="compare-panel compare-dock">
+        <h4>Local to one machine</h4>
+        <ul>
+          {localPoints.map((point) => (
+            <li>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+              <span>{point}</span>
+            </li>
+          ))}
+        </ul>
+      </article>
 
-        <article class="compare-panel compare-repo">
-          <h3>Included in the repo</h3>
-          <ul>
-            {repoPoints.map((point) => (
-              <li>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-                <span>{point}</span>
-              </li>
-            ))}
-          </ul>
-        </article>
+      <article class="compare-panel compare-repo">
+        <h4>Included in the repo</h4>
+        <ul>
+          {repoPoints.map((point) => (
+            <li>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+              <span>{point}</span>
+            </li>
+          ))}
+        </ul>
+      </article>
+    </div>
+
+    <aside class="manifest-tree" aria-label="Files produced by /reporig">
+      <div class="tree-header mono">
+        <span>target-repo/</span>
+        <span>committed once</span>
       </div>
-
-      <aside class="manifest-tree" aria-label="Files produced by /reporig">
-        <div class="tree-header mono">
-          <span>target-repo/</span>
-          <span>committed once</span>
-        </div>
-        <pre class="mono tree-body"><code><span class="t-file">AGENTS.md</span>            <span class="t-note"># Tier 1 map + managed fence</span>
+      <pre class="mono tree-body"><code><span class="t-file">AGENTS.md</span>            <span class="t-note"># Tier 1 map + managed fence</span>
 <span class="t-file">CLAUDE.md</span>            <span class="t-note"># @AGENTS.md bridge</span>
 <span class="t-dir">.claude/</span>
   <span class="t-link">skills</span>             <span class="t-note"># -&gt; ../.agents/skills</span>
@@ -69,10 +68,9 @@ const repoPoints = [
     <span class="t-file">reporig/</span>         <span class="t-note"># included engine</span>
     <span class="t-file">reporig-audit/</span>   <span class="t-note"># read-only context audit</span>
     <span class="t-file">&lt;pack-skills&gt;/</span>   <span class="t-note"># pinned upstream packs</span></code></pre>
-      </aside>
-    </div>
+    </aside>
   </div>
-</section>
+</div>
 
 <style>
   .vendor-layout {
@@ -102,9 +100,9 @@ const repoPoints = [
     border-color: var(--border-chart-strong);
   }
 
-  .compare-panel h3 {
-    font-size: var(--text-xl);
-    margin-bottom: 1rem;
+  .compare-panel h4 {
+    font-size: 1.18rem;
+    margin-bottom: 0.9rem;
   }
 
   .compare-panel ul {

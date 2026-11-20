@@ -10,10 +10,59 @@ import QuickstartFooter from '../components/QuickstartFooter.astro';
 ---
 <BaseLayout>
   <Hero />
-  <VendoredComparison />
-  <ProgressiveDisclosure />
-  <AutonomyGates />
+
+  <section id="how-it-works" class="section how-it-works">
+    <div class="container">
+      <h2 class="section-heading">How it works</h2>
+      <p class="section-lead">
+        <code>reporig</code> checks a complete workflow into your repository, keeps context lean as your
+        codebase grows, and enforces clear guardrails across every task.
+      </p>
+
+      <div class="how-chapters">
+        <VendoredComparison />
+        <ProgressiveDisclosure />
+        <AutonomyGates />
+      </div>
+    </div>
+  </section>
+
   <HarnessMatrix />
   <CuratedPacks />
   <QuickstartFooter />
 </BaseLayout>
+
+<style is:global>
+  .how-it-works .how-chapters {
+    display: grid;
+    gap: clamp(3rem, 5.5vw, 4.5rem);
+  }
+
+  .how-it-works .how-chapter + .how-chapter {
+    padding-top: clamp(2.75rem, 5vw, 4rem);
+    border-top: 1px solid var(--border-chart);
+  }
+
+  .how-it-works .chapter-heading {
+    font-size: clamp(1.5rem, 2.4vw, 2rem);
+    margin-bottom: 0.75rem;
+    max-width: 28ch;
+  }
+
+  .how-it-works .chapter-lead {
+    font-size: var(--text-base);
+    color: var(--ink-secondary);
+    margin-bottom: 1.75rem;
+    max-width: 64ch;
+  }
+
+  .how-it-works .chapter-lead code,
+  .how-it-works .section-lead code {
+    font-size: 0.88em;
+    padding: 0.1rem 0.34rem;
+    background-color: var(--bg-chart-alt);
+    border: 1px solid var(--border-chart);
+    border-radius: 4px;
+    color: var(--ink-primary);
+  }
+</style>

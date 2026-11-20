@@ -1,57 +1,55 @@
 ---
 import { AUTONOMY_GATES } from '../data/reporig-meta.mjs';
 ---
-<section class="section">
-  <div class="container">
-    <h2 class="section-heading">Zero-trust patterns</h2>
-    <p class="section-lead">
-      Coding models move fast and rationalize shortcuts under pressure. <code>reporig</code> replaces vague
-      reminders with explicit three-tier autonomy boundaries, spec-before-code planning, and black-box
-      verification against written specs.
-    </p>
+<div class="how-chapter">
+  <h3 class="chapter-heading">Zero-trust patterns</h3>
+  <p class="chapter-lead">
+    Coding models move fast and rationalize shortcuts under pressure. <code>reporig</code> replaces vague
+    reminders with explicit three-tier autonomy boundaries, spec-before-code planning, and black-box
+    verification against written specs.
+  </p>
 
-    <div class="switchboard">
-      {AUTONOMY_GATES.map((gate) => (
-        <article class={`gate-column gate-${gate.level}`}>
-          <div class="gate-head">
-            <span class="gate-indicator" aria-hidden="true"></span>
-            <h3>{gate.label}</h3>
-          </div>
-          <p class="gate-summary">{gate.summary}</p>
-          <ul class="gate-list">
-            {gate.items.map((item) => (
-              <li>{item}</li>
-            ))}
-          </ul>
-        </article>
-      ))}
+  <div class="switchboard">
+    {AUTONOMY_GATES.map((gate) => (
+      <article class={`gate-column gate-${gate.level}`}>
+        <div class="gate-head">
+          <span class="gate-indicator" aria-hidden="true"></span>
+          <h4>{gate.label}</h4>
+        </div>
+        <p class="gate-summary">{gate.summary}</p>
+        <ul class="gate-list">
+          {gate.items.map((item) => (
+            <li>{item}</li>
+          ))}
+        </ul>
+      </article>
+    ))}
+  </div>
+
+  <div class="oracle-strip">
+    <div>
+      <h4>Specs precede code. Tests verify the spec, not the bug.</h4>
+      <p>
+        Choose from four SDLC presets (<code>adversarial-zero-trust</code>, <code>spec-driven</code>,
+        <code>test-driven</code>, or <code>lightweight</code>) and confirm your PR and human verification
+        gate explicitly during setup.
+      </p>
     </div>
-
-    <div class="oracle-strip">
-      <div>
-        <h3>Specs precede code. Tests verify the spec, not the bug.</h3>
-        <p>
-          Choose from four SDLC presets (<code>adversarial-zero-trust</code>, <code>spec-driven</code>,
-          <code>test-driven</code>, or <code>lightweight</code>) and confirm your PR and human verification
-          gate explicitly during setup.
-        </p>
-      </div>
-      <div class="oracle-badges mono">
-        <span>adversarial-zero-trust</span>
-        <span>spec-driven</span>
-        <span>test-driven</span>
-        <span>lightweight</span>
-      </div>
+    <div class="oracle-badges mono">
+      <span>adversarial-zero-trust</span>
+      <span>spec-driven</span>
+      <span>test-driven</span>
+      <span>lightweight</span>
     </div>
   </div>
-</section>
+</div>
 
 <style>
   .switchboard {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 1.25rem;
-    margin-bottom: 1.75rem;
+    margin-bottom: 1.5rem;
   }
 
   .gate-column {
@@ -87,8 +85,8 @@ import { AUTONOMY_GATES } from '../data/reporig-meta.mjs';
     background-color: var(--accent-danger);
   }
 
-  .gate-head h3 {
-    font-size: 1.15rem;
+  .gate-head h4 {
+    font-size: 1.12rem;
     margin: 0;
   }
 
@@ -118,8 +116,8 @@ import { AUTONOMY_GATES } from '../data/reporig-meta.mjs';
     padding: 1.5rem 1.75rem;
   }
 
-  .oracle-strip h3 {
-    font-size: 1.2rem;
+  .oracle-strip h4 {
+    font-size: 1.16rem;
     margin-bottom: 0.5rem;
   }
 

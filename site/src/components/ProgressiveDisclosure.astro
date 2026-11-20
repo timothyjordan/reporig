@@ -1,15 +1,15 @@
 ---
 import { TIERS } from '../data/reporig-meta.mjs';
 ---
-<section id="how-it-works" class="section section-hull hull-grid">
-  <div class="container">
-    <h2 class="section-heading">Three-Tier Progressive Disclosure</h2>
-    <p class="section-lead">
-      Monolithic 800-line instruction files burn context tokens on every turn and make agents miss critical rules.
-      <code>reporig</code> structures your repository with tiered progressive disclosure and verifies it with
-      <code>/reporig-audit</code>.
-    </p>
+<div class="how-chapter">
+  <h3 class="chapter-heading">Three-Tier Progressive Disclosure</h3>
+  <p class="chapter-lead">
+    Monolithic 800-line instruction files burn context tokens on every turn and make agents miss critical rules.
+    <code>reporig</code> structures your repository with tiered progressive disclosure and verifies it with
+    <code>/reporig-audit</code>.
+  </p>
 
+  <div class="disclosure-instrument hull-grid">
     <div class="budget-gauge" aria-label="Tier 1 AGENTS.md line budget gauge">
       <div class="gauge-top">
         <span class="mono gauge-label">Tier 1 AGENTS.md Budget</span>
@@ -60,7 +60,7 @@ import { TIERS } from '../data/reporig-meta.mjs';
             data-tier-panel={tier.id}
           >
             <div class="tier-meta mono">{tier.budget}</div>
-            <h3>{tier.title}</h3>
+            <h4>{tier.title}</h4>
             <p>{tier.summary}</p>
             <div class="tier-paths">
               {tier.paths.map((filePath) => (
@@ -72,7 +72,7 @@ import { TIERS } from '../data/reporig-meta.mjs';
       </div>
     </div>
   </div>
-</section>
+</div>
 
 <script>
   const explorer = document.querySelector('[data-tier-explorer]');
@@ -102,7 +102,15 @@ import { TIERS } from '../data/reporig-meta.mjs';
 </script>
 
 <style>
-  .section-hull code {
+  .disclosure-instrument {
+    background-color: var(--bg-hull);
+    color: var(--ink-inverse);
+    border-radius: var(--radius-lg);
+    padding: clamp(1.35rem, 3vw, 2rem);
+    box-shadow: var(--shadow-instrument);
+  }
+
+  .disclosure-instrument code {
     font-size: 0.9em;
     padding: 0.1rem 0.35rem;
     background-color: rgba(244, 241, 232, 0.1);
@@ -114,8 +122,8 @@ import { TIERS } from '../data/reporig-meta.mjs';
     background-color: var(--bg-hull-elevated);
     border: 1px solid var(--border-hull);
     border-radius: var(--radius-md);
-    padding: 1.4rem 1.6rem;
-    margin-bottom: 1.5rem;
+    padding: 1.35rem 1.5rem;
+    margin-bottom: 1.35rem;
   }
 
   .gauge-top {
@@ -178,7 +186,7 @@ import { TIERS } from '../data/reporig-meta.mjs';
   .tier-workspace {
     display: grid;
     grid-template-columns: minmax(250px, 0.78fr) minmax(0, 1.22fr);
-    gap: 1.75rem;
+    gap: 1.35rem;
     align-items: stretch;
   }
 
@@ -225,7 +233,7 @@ import { TIERS } from '../data/reporig-meta.mjs';
     background-color: var(--bg-hull-elevated);
     border: 1px solid var(--border-hull);
     border-radius: var(--radius-md);
-    padding: 1.75rem;
+    padding: 1.65rem;
     display: flex;
     align-items: center;
   }
@@ -240,7 +248,7 @@ import { TIERS } from '../data/reporig-meta.mjs';
     margin-bottom: 0.5rem;
   }
 
-  .tier-panel h3 {
+  .tier-panel h4 {
     font-size: var(--text-xl);
     margin-bottom: 0.7rem;
   }

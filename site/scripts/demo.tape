@@ -20,7 +20,7 @@ Enter
 Show
 
 Sleep 500ms
-Type "node __REPO_ROOT__/skills/reporig/scripts/cli.mjs inspect --cwd ."
+Type "node __REPO_ROOT__/skills/reporig/scripts/cli.mjs inspect"
 Enter
 Sleep 2s
 

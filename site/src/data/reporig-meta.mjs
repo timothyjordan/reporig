@@ -39,7 +39,7 @@ export const INSTALL_COMMANDS = [
   {
     id: 'cli',
     label: 'CLI',
-    command: 'npx reporig inspect --cwd .',
+    command: 'npx reporig inspect',
   },
 ];
 
