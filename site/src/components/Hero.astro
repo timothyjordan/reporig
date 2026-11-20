@@ -14,45 +14,45 @@ const primaryCommand = INSTALL_COMMANDS[0];
     <!-- Outer shallow-water shoal tint -->
     <path
       d="M740,0 C820,165 960,230 1150,295 C1285,342 1370,430 1440,515 L1440,0 Z"
-      fill="#D4EEF8"
+      style="fill: var(--hero-shoal-1)"
       opacity="0.88"
     />
     <!-- Inner shallow-water shoal tint -->
     <path
       d="M930,0 C990,120 1105,178 1260,228 C1345,256 1402,312 1440,365 L1440,0 Z"
-      fill="#B5E1F2"
+      style="fill: var(--hero-shoal-2)"
       opacity="0.82"
     />
     <!-- Coastal shoal pocket bottom-left -->
     <path
       d="M0,565 C150,590 265,655 395,760 L0,760 Z"
-      fill="#DCF1F9"
+      style="fill: var(--hero-shoal-pocket)"
       opacity="0.85"
     />
     <!-- Dashed isobath contour curves -->
     <path
       d="M650,0 C745,210 905,290 1120,365 C1260,414 1365,505 1440,605"
       fill="none"
-      stroke="#5CA8C7"
+      style="stroke: var(--hero-isobath-1)"
       stroke-width="1.25"
       stroke-dasharray="6 5"
     />
     <path
       d="M740,0 C820,165 960,230 1150,295 C1285,342 1370,430 1440,515"
       fill="none"
-      stroke="#4E97B8"
+      style="stroke: var(--hero-isobath-2)"
       stroke-width="1.1"
     />
     <path
       d="M0,520 C180,552 315,632 465,760"
       fill="none"
-      stroke="#6BB2CF"
+      style="stroke: var(--hero-isobath-3)"
       stroke-width="1"
       stroke-dasharray="4 4"
     />
 
     <!-- Hydrographic depth soundings -->
-    <g fill="#3B7290" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" opacity="0.85">
+    <g style="fill: var(--ink-sounding)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" opacity="0.88">
       <text x="688" y="92">32</text>
       <text x="802" y="196">24</text>
       <text x="985" y="138">14</text>
@@ -63,7 +63,7 @@ const primaryCommand = INSTALL_COMMANDS[0];
     </g>
 
     <!-- Official INT-1 Chart Magenta compass rose & plotted rhumb course line -->
-    <g stroke="#B62684" fill="none" opacity="0.48">
+    <g style="stroke: var(--accent-magenta)" fill="none" opacity="0.48">
       <circle cx="1160" cy="545" r="142" stroke-width="1.1" stroke-dasharray="2 5" />
       <circle cx="1160" cy="545" r="112" stroke-width="0.9" opacity="0.65" />
       <line x1="1160" y1="382" x2="1160" y2="708" stroke-width="0.9" opacity="0.55" />
@@ -73,8 +73,8 @@ const primaryCommand = INSTALL_COMMANDS[0];
         stroke-width="1.6"
         stroke-dasharray="8 6"
       />
-      <circle cx="815" cy="585" r="4.5" stroke-width="1.6" fill="#F5FAFC" />
-      <circle cx="1160" cy="545" r="5.5" stroke-width="1.8" fill="#F5FAFC" />
+      <circle cx="815" cy="585" r="4.5" stroke-width="1.6" style="fill: var(--bg-chart)" />
+      <circle cx="1160" cy="545" r="5.5" stroke-width="1.8" style="fill: var(--bg-chart)" />
     </g>
   </svg>
 
@@ -356,7 +356,7 @@ const primaryCommand = INSTALL_COMMANDS[0];
 
   .install-tab {
     appearance: none;
-    background: rgba(255, 255, 255, 0.55);
+    background: var(--bg-tab-idle);
     border: 1px solid var(--border-buff);
     color: var(--ink-secondary);
     font-family: var(--font-body);
@@ -368,9 +368,9 @@ const primaryCommand = INSTALL_COMMANDS[0];
   }
 
   .install-tab.is-active {
-    background-color: var(--bg-hull);
-    border-color: var(--bg-hull);
-    color: var(--ink-inverse);
+    background-color: var(--bg-tab-active);
+    border-color: var(--bg-tab-active);
+    color: var(--ink-tab-active);
   }
 
   .install-bar {
@@ -378,6 +378,7 @@ const primaryCommand = INSTALL_COMMANDS[0];
     align-items: center;
     gap: 0.65rem;
     background-color: var(--bg-hull);
+    border: 1px solid var(--border-hull);
     color: var(--ink-inverse);
     border-radius: var(--radius-sm);
     padding: 0.72rem 0.85rem;
@@ -432,6 +433,7 @@ const primaryCommand = INSTALL_COMMANDS[0];
 
   .terminal-bezel {
     background-color: var(--bg-hull);
+    border: 1px solid var(--border-hull);
     border-radius: var(--radius-lg);
     overflow: hidden;
     box-shadow: var(--shadow-instrument);

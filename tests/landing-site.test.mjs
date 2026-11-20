@@ -317,3 +317,19 @@ test('L1 Clean Rig logo and C1 NOAA/Admiralty INT-1 chart design system are appl
     'Expected Three-Tier Progressive Disclosure panel to use light INT-1 chart surfaces instead of dark --bg-hull',
   );
 });
+
+test('dark mode ECDIS palette, FOUC-free head initializer, and theme toggle button are wired', (t) => {
+  const tokens = fs.readFileSync(path.join(SITE_DIR, 'src', 'styles', 'tokens.css'), 'utf8');
+  assert.match(tokens, /\[data-theme=['"]dark['"]\]/);
+
+  const html = readBuiltHtml(t);
+  if (!html) return;
+
+  const headMatch = html.match(/<head>[\s\S]*?<\/head>/i);
+  assert.ok(headMatch, 'Expected <head> block');
+  assert.match(headMatch[0], /reporig-theme/);
+  assert.match(headMatch[0], /prefers-color-scheme:\s*dark/);
+
+  assert.match(html, /data-theme-toggle/);
+  assert.match(html, /aria-label="Toggle color theme"|aria-label="Switch to dark mode"/);
+});

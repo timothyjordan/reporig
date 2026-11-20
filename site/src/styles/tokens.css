@@ -1,4 +1,6 @@
 :root {
+  color-scheme: light;
+
   /* C1 NOAA / Admiralty INT-1 Day Chart surfaces */
   --bg-chart: #f5fafc;          /* Deep-water crisp hydrographic white-ice */
   --bg-chart-alt: #e3f3f9;      /* Shallow-water shoal band */
@@ -7,6 +9,7 @@
   --bg-chart-card: #ffffff;     /* Clean chart instrument card */
   --bg-buff: #f4ead2;           /* Admiralty INT-1 landmass buff */
   --bg-buff-soft: #faf4e4;      /* Soft buff card fill */
+  --bg-header: rgba(245, 250, 252, 0.94);
 
   /* Deep Admiralty hull & terminal surfaces */
   --bg-hull: #0b2239;
@@ -40,8 +43,28 @@
   --border-buff: #c9b78b;
   --border-hull: rgba(244, 248, 250, 0.16);
   --border-hull-strong: rgba(244, 248, 250, 0.28);
+  --border-course: rgba(182, 38, 132, 0.35);
+  --border-magenta: rgba(182, 38, 132, 0.28);
   --grid-line-chart: rgba(45, 118, 152, 0.085);
   --grid-line-hull: rgba(103, 199, 235, 0.09);
+
+  /* Interactive controls & browser surfaces */
+  --bg-tab-idle: rgba(255, 255, 255, 0.58);
+  --bg-tab-active: #0b2239;
+  --ink-tab-active: #f4f8fa;
+  --bg-tier-tab-idle: rgba(255, 255, 255, 0.78);
+  --neatline-bar: #0b2239;
+  --selection-bg: rgba(182, 38, 132, 0.18);
+  --scrollbar-thumb: rgba(11, 34, 57, 0.28);
+  --scrollbar-thumb-hover: rgba(11, 34, 57, 0.45);
+
+  /* Hero bathymetry SVG palette */
+  --hero-shoal-1: #d4eef8;
+  --hero-shoal-2: #b5e1f2;
+  --hero-shoal-pocket: #dcf1f9;
+  --hero-isobath-1: #5ca8c7;
+  --hero-isobath-2: #4e97b8;
+  --hero-isobath-3: #6bb2cf;
 
   /* Typography */
   --font-display: 'Space Grotesk', 'Helvetica Neue', Arial, sans-serif;
@@ -71,4 +94,77 @@
 
   /* Motion */
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* ECDIS S-52 Dusk / Night Bridge Chartplotter surfaces */
+  --bg-chart: #081523;          /* Deep ocean trench navy */
+  --bg-chart-alt: #0d2136;      /* Dusk shallow-water shoal band */
+  --bg-shoal: #112b46;          /* Near-shore dusk shoal tint */
+  --bg-shoal-deep: #173a5e;     /* Inner shoal contour tint */
+  --bg-chart-card: #0e2238;     /* Dark instrument card */
+  --bg-buff: #23211b;           /* ECDIS dusk landmass warm bronze-sand */
+  --bg-buff-soft: #2a271f;
+  --bg-header: rgba(8, 21, 35, 0.92);
+
+  /* Terminal & deep bridge surfaces */
+  --bg-hull: #050f1a;
+  --bg-hull-elevated: #0b1c2e;
+  --bg-hull-deep: #030910;
+
+  /* Luminous bridge ink (>= 4.5:1 contrast) */
+  --ink-primary: #eef5fa;
+  --ink-secondary: #b5cce0;
+  --ink-muted: #84a4bf;
+  --ink-sounding: #59a8cc;
+  --ink-buff-label: #ecc26c;
+  --ink-inverse: #f4f8fa;
+  --ink-inverse-muted: #9ec0da;
+
+  /* Luminous ECDIS accents */
+  --accent-signal: #e25834;
+  --accent-signal-hover: #f06743;
+  --accent-magenta: #ea6ec0;
+  --accent-magenta-soft: rgba(234, 110, 192, 0.14);
+  --accent-brass: #e2ac48;
+  --accent-brass-soft: rgba(226, 172, 72, 0.18);
+  --accent-seafoam: #4ad295;
+  --accent-seafoam-soft: rgba(74, 210, 149, 0.15);
+  --accent-danger: #f26d6d;
+
+  /* Borders & graticule lines */
+  --border-chart: rgba(158, 192, 218, 0.16);
+  --border-chart-strong: rgba(158, 192, 218, 0.3);
+  --border-shoal: #27587c;
+  --border-buff: #6e592d;
+  --border-hull: rgba(158, 192, 218, 0.18);
+  --border-hull-strong: rgba(158, 192, 218, 0.32);
+  --border-course: rgba(234, 110, 192, 0.38);
+  --border-magenta: rgba(234, 110, 192, 0.36);
+  --grid-line-chart: rgba(89, 168, 204, 0.085);
+  --grid-line-hull: rgba(103, 199, 235, 0.09);
+
+  /* Interactive controls & browser surfaces */
+  --bg-tab-idle: rgba(255, 255, 255, 0.06);
+  --bg-tab-active: #eef5fa;
+  --ink-tab-active: #081523;
+  --bg-tier-tab-idle: rgba(14, 34, 56, 0.85);
+  --neatline-bar: #4f84aa;
+  --selection-bg: rgba(234, 110, 192, 0.32);
+  --scrollbar-thumb: rgba(158, 192, 218, 0.26);
+  --scrollbar-thumb-hover: rgba(158, 192, 218, 0.44);
+
+  /* Hero bathymetry SVG palette (ECDIS dusk) */
+  --hero-shoal-1: #0d243c;
+  --hero-shoal-2: #133353;
+  --hero-shoal-pocket: #0c2137;
+  --hero-isobath-1: #2884a8;
+  --hero-isobath-2: #3498bf;
+  --hero-isobath-3: #226f8f;
+
+  /* Depth */
+  --shadow-instrument: 0 24px 56px -16px rgba(0, 0, 0, 0.68), 0 8px 20px -10px rgba(0, 0, 0, 0.5);
+  --shadow-lift: 0 14px 30px -14px rgba(0, 0, 0, 0.55);
 }
