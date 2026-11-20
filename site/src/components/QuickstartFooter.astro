@@ -4,56 +4,6 @@ import { getReporigVersion, REPO_URL } from '../data/reporig-meta.mjs';
 
 const version = getReporigVersion();
 ---
-<section id="quickstart" class="section section-hull hull-grid">
-  <div class="container">
-    <h2 class="section-heading">Ready to cast off in three steps</h2>
-    <p class="section-lead">
-      Install once into your harness, run <code>/reporig</code> inside any greenfield or brownfield repository,
-      and commit the vendored rig for your whole team.
-    </p>
-
-    <ol class="launch-steps">
-      <li class="launch-step">
-        <div class="step-head">
-          <span class="step-num mono tabular">1</span>
-          <h3>Install the skill</h3>
-        </div>
-        <pre class="mono step-cmd"><code>npx skills add timothyjordan/reporig</code></pre>
-        <p>Or inspect any repo directly with <code>npx reporig inspect --cwd .</code>.</p>
-      </li>
-
-      <li class="launch-step">
-        <div class="step-head">
-          <span class="step-num mono tabular">2</span>
-          <h3>Run <code>/reporig</code> in your agent</h3>
-        </div>
-        <pre class="mono step-cmd"><code>claude
-&gt; /reporig</code></pre>
-        <p>Pick your spines, SDLC preset, human verification gate, and providers, then review the dry-run preview.</p>
-      </li>
-
-      <li class="launch-step">
-        <div class="step-head">
-          <span class="step-num mono tabular">3</span>
-          <h3>Commit and share with the crew</h3>
-        </div>
-        <pre class="mono step-cmd"><code>git add AGENTS.md CLAUDE.md .agents .claude
-git commit -m "chore: rig repo with reporig"</code></pre>
-        <p>Every teammate and coding agent cloning the repo inherits your rules and vendored skills immediately.</p>
-      </li>
-    </ol>
-
-    <div class="cta-row">
-      <a href={REPO_URL} class="btn btn-primary" target="_blank" rel="noopener noreferrer">
-        Explore timothyjordan/reporig on GitHub
-      </a>
-      <a href="#how-it-works" class="btn btn-secondary">
-        Review Three-Tier Disclosure
-      </a>
-    </div>
-  </div>
-</section>
-
 <footer class="site-footer">
   <div class="container footer-inner">
     <div class="footer-brand">
@@ -71,74 +21,6 @@ git commit -m "chore: rig repo with reporig"</code></pre>
 </footer>
 
 <style>
-  .launch-steps {
-    list-style: none;
-    margin: 0 0 2.25rem;
-    padding: 0;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 1.25rem;
-  }
-
-  .launch-step {
-    background-color: var(--bg-hull-elevated);
-    border: 1px solid var(--border-hull);
-    border-radius: var(--radius-md);
-    padding: 1.4rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.85rem;
-  }
-
-  .step-head {
-    display: flex;
-    align-items: center;
-    gap: 0.65rem;
-  }
-
-  .step-num {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 26px;
-    height: 26px;
-    border-radius: 50%;
-    background-color: var(--accent-signal);
-    color: #ffffff;
-    font-size: 0.8rem;
-    font-weight: 700;
-    flex-shrink: 0;
-  }
-
-  .step-head h3 {
-    margin: 0;
-    font-size: 1.08rem;
-  }
-
-  .step-cmd {
-    margin: 0;
-    padding: 0.8rem 0.9rem;
-    background-color: var(--bg-hull-deep);
-    border: 1px solid var(--border-hull);
-    border-radius: var(--radius-sm);
-    font-size: 0.82rem;
-    line-height: 1.55;
-    color: #f4f1e8;
-    overflow-x: auto;
-  }
-
-  .launch-step p {
-    margin: 0;
-    font-size: var(--text-sm);
-    color: var(--ink-inverse-muted);
-  }
-
-  .cta-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.9rem;
-  }
-
   .site-footer {
     background-color: var(--bg-hull-deep);
     color: var(--ink-inverse-muted);
@@ -185,11 +67,5 @@ git commit -m "chore: rig repo with reporig"</code></pre>
 
   .footer-links a:hover {
     color: var(--ink-inverse);
-  }
-
-  @media (max-width: 920px) {
-    .launch-steps {
-      grid-template-columns: 1fr;
-    }
   }
 </style>

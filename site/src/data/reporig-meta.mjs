@@ -27,18 +27,19 @@ export function getReporigVersion(pkgPath = DEFAULT_ROOT_PKG) {
 
 export const REPO_URL = 'https://github.com/timothyjordan/reporig';
 
+export const QUICKSTART_COPY =
+  "Run the skill or the CLI, answer a few questions, commit the changes, and you're done.";
+
 export const INSTALL_COMMANDS = [
   {
     id: 'skills',
-    label: 'Skill Install',
+    label: 'Skill',
     command: 'npx skills add timothyjordan/reporig',
-    hint: 'Installs /reporig and /reporig-audit into your coding harness, then run /reporig inside any repo.',
   },
   {
     id: 'cli',
-    label: 'Direct CLI',
+    label: 'CLI',
     command: 'npx reporig inspect --cwd .',
-    hint: 'Runs the zero-dependency deterministic Node.js engine directly without installing a skill first.',
   },
 ];
 
@@ -46,7 +47,7 @@ export const HARNESSES = [
   {
     name: 'Claude Code',
     files: 'CLAUDE.md (@AGENTS.md) + .claude/skills -> ../.agents/skills',
-    note: 'Loads rules and vendored skills natively with zero duplicate copies.',
+    note: 'Loads rules and included repo skills natively with zero duplicate copies.',
   },
   {
     name: 'Antigravity',
@@ -56,7 +57,7 @@ export const HARNESSES = [
   {
     name: 'Codex',
     files: 'AGENTS.md + .agents/skills/',
-    note: 'Picks up root routing maps, subdirectory overrides, and vendored skill packs out of the box.',
+    note: 'Picks up root routing maps, subdirectory overrides, and repo skill packs out of the box.',
   },
   {
     name: 'Cursor',
@@ -66,23 +67,23 @@ export const HARNESSES = [
   {
     name: 'GitHub Copilot',
     files: 'AGENTS.md + .agents/skills/',
-    note: 'Shares repository workflow gates without locking your team into a single vendor directory.',
+    note: 'Shares repository workflow gates without locking your team into a single tool directory.',
   },
 ];
 
 export const TIERS = [
   {
     id: 'tier1',
-    badge: 'TIER 1 · BRIDGE MAP',
+    badge: 'TIER 1 · ROOT MAP',
     title: 'Root AGENTS.md Routing Map',
     budget: '<= 100 target lines (130 ceiling, <= 85 managed)',
     paths: ['AGENTS.md', 'CLAUDE.md'],
     summary:
-      'Always-on orientation stays compact and deterministic. Your maintainer notes outside <!-- reporig:start --> stay untouched byte-for-byte.',
+      'Always-on orientation stays compact and deterministic. Your maintainer notes outside <!-- reporig:start --> stay untouched on every update.',
   },
   {
     id: 'tier2',
-    badge: 'TIER 2 · LOCAL CHARTS',
+    badge: 'TIER 2 · SCOPED RULES',
     title: 'Scoped Subdirectory Rules and Skills',
     budget: 'Loaded only when entering a subtree or invoking a skill',
     paths: ['<subdir>/AGENTS.md', '.agents/skills/*/SKILL.md'],
@@ -91,7 +92,7 @@ export const TIERS = [
   },
   {
     id: 'tier3',
-    badge: 'TIER 3 · ALMANAC',
+    badge: 'TIER 3 · REFERENCES',
     title: 'Deep References and Architecture Runbooks',
     budget: 'Read on demand via ## Context map pointers',
     paths: ['.agents/references/*', 'docs/superpowers/specs/*', 'docs/superpowers/plans/*'],
@@ -125,7 +126,7 @@ export const AUTONOMY_GATES = [
   {
     level: 'never',
     label: 'Never (Hard Stops)',
-    summary: 'Non-negotiable bulkheads enforced across every agent.',
+    summary: 'Non-negotiable guardrails enforced across every agent.',
     items: [
       'Commit, print, or expose .env files, tokens, or secrets',
       'Hand-edit lockfiles or generated directories',

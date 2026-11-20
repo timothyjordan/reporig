@@ -72,8 +72,8 @@ test('built landing page has semantic landmarks, nav anchors, GitHub link, and z
   assert.match(html, /<nav\b/);
   assert.match(html, /<main\b/);
   assert.match(html, /skip-link|Skip to content/i);
-  for (const anchor of ['#why-vendor', '#how-it-works', '#harnesses', '#packs', '#quickstart']) {
-    assert.ok(html.includes(`href="${anchor}"`), `Missing nav anchor ${anchor}`);
+  for (const anchor of ['#in-the-repo', '#how-it-works', '#harnesses', '#packs', '#quickstart']) {
+    assert.ok(html.includes(`href="${anchor}"`), `Missing nav/header anchor ${anchor}`);
   }
   assert.ok(html.includes('https://github.com/timothyjordan/reporig'), 'Missing GitHub repository link');
 
@@ -88,14 +88,34 @@ test('global.css enforces reduced motion and keyboard focus-visible styles', () 
   assert.match(css, /:focus-visible/);
 });
 
-test('hero renders live version, copyable install commands, looping video bezel, and valid SVG poster', (t) => {
+test('hero renders updated headline, top quickstart window, looping video bezel, and valid SVG poster', (t) => {
   const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   const html = readBuiltHtml(t);
   if (!html) return;
 
-  assert.ok(html.includes(`v${rootPkg.version}`), `Expected hero to render v${rootPkg.version}`);
+  assert.ok(
+    html.includes('Rig your repo once and every contributor gets the same setup.'),
+    'Missing updated hero headline',
+  );
+  assert.equal(
+    html.includes('0 runtime deps'),
+    false,
+    'Expected hero release-spec line (v0.1.2 · Node 20+ · 0 runtime deps · Apache-2.0) to be removed',
+  );
+  assert.ok(html.includes(`v${rootPkg.version}`), `Expected footer to still render v${rootPkg.version}`);
+
+  assert.ok(html.includes('id="quickstart"'), 'Expected top quickstart box to carry id="quickstart"');
+  assert.match(html, />\s*Skill\s*<\/button>/);
+  assert.match(html, />\s*CLI\s*<\/button>/);
+  assert.equal(html.includes('Skill Install'), false, 'Expected Skill Install label to be shortened to Skill');
+  assert.equal(html.includes('Direct CLI'), false, 'Expected Direct CLI label to be shortened to CLI');
+  assert.match(
+    html,
+    /Run the skill or the CLI, answer a few questions, commit the changes, and you(?:'|&#39;)re done\./,
+    'Missing updated quickstart copy in hero window',
+  );
   assert.ok(html.includes('npx skills add timothyjordan/reporig'), 'Missing skill install command');
-  assert.ok(html.includes('npx reporig inspect --cwd .'), 'Missing direct CLI command');
+  assert.ok(html.includes('npx reporig inspect --cwd .'), 'Missing CLI command');
   assert.match(html, /aria-label="Copy install command"/);
 
   assert.match(html, /<video\b[^>]*autoplay[^>]*loop[^>]*muted[^>]*playsinline[^>]*poster="\/media\/demo-poster\.svg"/s);
@@ -109,14 +129,34 @@ test('hero renders live version, copyable install commands, looping video bezel,
   assert.ok(posterSvg.includes('/reporig'), 'Expected demo-poster.svg to preview /reporig');
 });
 
-test('landing page renders all core sections, accurate product facts, and obeys prose hygiene', (t) => {
+test('landing page renders updated section headings, progressive disclosure layout, and plain-English prose', (t) => {
   const html = readBuiltHtml(t);
   if (!html) return;
 
-  for (const id of ['why-vendor', 'how-it-works', 'harnesses', 'packs', 'quickstart']) {
-    assert.ok(html.includes(`id="${id}"`), `Missing section id="${id}"`);
+  for (const id of ['in-the-repo', 'how-it-works', 'harnesses', 'packs', 'quickstart']) {
+    assert.ok(html.includes(`id="${id}"`), `Missing id="${id}"`);
   }
+  assert.equal(
+    html.includes('Ready to cast off in three steps'),
+    false,
+    'Expected duplicate bottom quickstart section to be removed',
+  );
   assert.match(html, /<footer\b/);
+
+  assert.ok(html.includes('Three-Tier Progressive Disclosure'), 'Missing Three-Tier Progressive Disclosure heading');
+  assert.ok(
+    html.includes('structures your repository with tiered progressive disclosure and verifies it with'),
+    'Missing updated progressive disclosure lead sentence',
+  );
+  assert.ok(html.includes('Zero-trust patterns'), 'Missing Zero-trust patterns heading');
+  assert.ok(html.includes('One rig, any agent'), 'Missing One rig, any agent heading');
+  assert.equal(html.includes('byte-for-byte'), false, 'Expected extraneous byte-for-byte phrasing to be removed');
+  assert.equal(html.includes('Onboard in the repo, not left at the dock'), false, 'Expected metaphor-heavy heading to be replaced');
+
+  // Budget gauge should appear before the interactive tier buttons/panels
+  const gaugeIdx = html.indexOf('budget-gauge');
+  const workspaceIdx = html.indexOf('data-tier-explorer');
+  assert.ok(gaugeIdx > 0 && workspaceIdx > gaugeIdx, 'Expected budget-gauge to appear above the tier buttons and changing panel');
 
   for (const harness of ['Claude Code', 'Antigravity', 'Codex', 'Cursor', 'GitHub Copilot']) {
     assert.ok(html.includes(harness), `Missing harness: ${harness}`);
