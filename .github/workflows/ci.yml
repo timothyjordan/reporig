@@ -44,3 +44,6 @@ jobs:
 
       - name: Build landing page
         run: npm run build
+
+      - name: Verify built landing page
+        run: REQUIRE_SITE_DIST=1 node --test ../tests/landing-site.test.mjs

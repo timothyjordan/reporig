@@ -53,8 +53,21 @@ test('npm pack excludes all site/ files from the published npm tarball', () => {
   assert.deepEqual(leaked, [], `Unexpected site/ files in npm tarball: ${JSON.stringify(leaked)}`);
 });
 
-test('built landing page has semantic landmarks, nav anchors, GitHub link, and zero tracking scripts', () => {
-  const html = fs.readFileSync(path.join(SITE_DIR, 'dist', 'index.html'), 'utf8');
+function readBuiltHtml(t) {
+  const distIndex = path.join(SITE_DIR, 'dist', 'index.html');
+  if (!fs.existsSync(distIndex)) {
+    if (process.env.REQUIRE_SITE_DIST === '1') {
+      assert.fail(`Missing built landing page at ${distIndex}`);
+    }
+    t.skip('site/dist/index.html not built (run cd site && npm ci && npm run build)');
+    return null;
+  }
+  return fs.readFileSync(distIndex, 'utf8');
+}
+
+test('built landing page has semantic landmarks, nav anchors, GitHub link, and zero tracking scripts', (t) => {
+  const html = readBuiltHtml(t);
+  if (!html) return;
   assert.match(html, /<header\b/);
   assert.match(html, /<nav\b/);
   assert.match(html, /<main\b/);
@@ -75,9 +88,10 @@ test('global.css enforces reduced motion and keyboard focus-visible styles', () 
   assert.match(css, /:focus-visible/);
 });
 
-test('hero renders live version, copyable install commands, looping video bezel, and valid SVG poster', () => {
+test('hero renders live version, copyable install commands, looping video bezel, and valid SVG poster', (t) => {
   const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
-  const html = fs.readFileSync(path.join(SITE_DIR, 'dist', 'index.html'), 'utf8');
+  const html = readBuiltHtml(t);
+  if (!html) return;
 
   assert.ok(html.includes(`v${rootPkg.version}`), `Expected hero to render v${rootPkg.version}`);
   assert.ok(html.includes('npx skills add timothyjordan/reporig'), 'Missing skill install command');
@@ -95,8 +109,9 @@ test('hero renders live version, copyable install commands, looping video bezel,
   assert.ok(posterSvg.includes('/reporig'), 'Expected demo-poster.svg to preview /reporig');
 });
 
-test('landing page renders all core sections, accurate product facts, and obeys prose hygiene', () => {
-  const html = fs.readFileSync(path.join(SITE_DIR, 'dist', 'index.html'), 'utf8');
+test('landing page renders all core sections, accurate product facts, and obeys prose hygiene', (t) => {
+  const html = readBuiltHtml(t);
+  if (!html) return;
 
   for (const id of ['why-vendor', 'how-it-works', 'harnesses', 'packs', 'quickstart']) {
     assert.ok(html.includes(`id="${id}"`), `Missing section id="${id}"`);
@@ -194,4 +209,13 @@ test('Tier 3 landing-page-demo runbook, AGENTS.md pointer, and CI site job are w
   assert.match(ciYaml, /working-directory:\s*site/);
   assert.match(ciYaml, /npm ci/);
   assert.match(ciYaml, /npm run build/);
+  assert.match(ciYaml, /REQUIRE_SITE_DIST=1/);
+});
+
+test('Hero.astro guards against pre-hydration video 404 race and removes autoplay under prefers-reduced-motion', () => {
+  const heroSource = fs.readFileSync(path.join(SITE_DIR, 'src', 'components', 'Hero.astro'), 'utf8');
+  assert.match(heroSource, /NETWORK_NO_SOURCE/);
+  assert.match(heroSource, /video\.error/);
+  assert.match(heroSource, /video\.autoplay\s*=\s*false/);
+  assert.match(heroSource, /removeAttribute\(['"]autoplay['"]\)/);
 });

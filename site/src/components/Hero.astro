@@ -191,7 +191,13 @@ const primaryCommand = INSTALL_COMMANDS[0];
       });
       video.addEventListener('error', showPosterFallback);
 
+      if (video.networkState === HTMLMediaElement.NETWORK_NO_SOURCE || Boolean(video.error)) {
+        showPosterFallback();
+      }
+
       if (prefersReduced) {
+        video.autoplay = false;
+        video.removeAttribute('autoplay');
         video.pause();
         if (toggleBtn) {
           toggleBtn.textContent = 'Play';
