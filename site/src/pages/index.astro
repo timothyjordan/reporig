@@ -1,13 +1,7 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
-import { getReporigVersion } from '../data/reporig-meta.mjs';
-
-const version = getReporigVersion();
+import Hero from '../components/Hero.astro';
 ---
 <BaseLayout>
-  <section class="section">
-    <div class="container">
-      <h1>reporig v{version}</h1>
-    </div>
-  </section>
+  <Hero />
 </BaseLayout>

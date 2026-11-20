@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 600" width="960" height="600" role="img" aria-label="Terminal preview showing npx skills add timothyjordan/reporig, launching Claude Code, and running /reporig">
+  <rect width="960" height="600" fill="#0E1D2F" />
+  <g opacity="0.08" stroke="#B8862B" stroke-width="1">
+    <line x1="0" y1="60" x2="960" y2="60" />
+    <line x1="0" y1="180" x2="960" y2="180" />
+    <line x1="0" y1="300" x2="960" y2="300" />
+    <line x1="0" y1="420" x2="960" y2="420" />
+    <line x1="0" y1="540" x2="960" y2="540" />
+    <line x1="160" y1="0" x2="160" y2="600" />
+    <line x1="480" y1="0" x2="480" y2="600" />
+    <line x1="800" y1="0" x2="800" y2="600" />
+  </g>
+  <rect x="0" y="0" width="960" height="44" fill="#09131F" />
+  <line x1="0" y1="44" x2="960" y2="44" stroke="#F4F1E8" stroke-opacity="0.14" />
+  <circle cx="26" cy="22" r="5.5" fill="#D94F2A" />
+  <circle cx="46" cy="22" r="5.5" fill="#D49B35" />
+  <circle cx="66" cy="22" r="5.5" fill="#1F7A63" />
+  <text x="480" y="27" text-anchor="middle" fill="#A7BACF" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">zsh  ~/projects/harbor-app  (reporig setup)</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15">
+    <text x="34" y="86" fill="#D49B35">$</text>
+    <text x="54" y="86" fill="#F4F1E8">npx skills add timothyjordan/reporig</text>
+    <text x="54" y="112" fill="#5FC3A7">Installed /reporig and /reporig-audit into your harness.</text>
+
+    <text x="34" y="150" fill="#D49B35">$</text>
+    <text x="54" y="150" fill="#F4F1E8">claude</text>
+    <text x="34" y="180" fill="#D94F2A" font-weight="600">&gt;</text>
+    <text x="54" y="180" fill="#F4F1E8" font-weight="600">/reporig</text>
+
+    <text x="54" y="214" fill="#A7BACF">Inspecting repository stack, git remote, CI, and existing rules...</text>
+    <text x="54" y="240" fill="#F4F1E8">Detected: Node.js + TypeScript (npm), GitHub Actions, greenfield AGENTS.md</text>
+
+    <text x="54" y="278" fill="#D49B35">Stage 1  Curated Spines and Craft Packs</text>
+    <text x="72" y="302" fill="#5FC3A7">[x] obra/superpowers  (workflow spine)</text>
+    <text x="72" y="324" fill="#5FC3A7">[x] cloudflare/security-audit-skill, trailofbits/skills#appsec, blader/humanizer</text>
+
+    <text x="54" y="362" fill="#D49B35">Stage 2  SDLC Preset and Human Verification Gate</text>
+    <text x="72" y="386" fill="#5FC3A7">[x] adversarial-zero-trust   Gate: local-test-before-pr</text>
+
+    <text x="54" y="424" fill="#D49B35">Stage 3  Vendoring into repository (universal across harnesses)</text>
+    <text x="72" y="450" fill="#F4F1E8">AGENTS.md              (Tier 1 routing map: 74 lines / 100 target)</text>
+    <text x="72" y="472" fill="#F4F1E8">CLAUDE.md              (@AGENTS.md bridge)</text>
+    <text x="72" y="494" fill="#F4F1E8">.agents/reporig.json   (canonical manifest, commit SHAs recorded)</text>
+    <text x="72" y="516" fill="#F4F1E8">.agents/skills/        (vendored packs + self-vendored /reporig)</text>
+    <text x="72" y="538" fill="#F4F1E8">.claude/skills         (-&gt; ../.agents/skills)</text>
+
+    <text x="54" y="574" fill="#5FC3A7" font-weight="600">Ready to commit. Every teammate and coding agent inherits this rig on clone.</text>
+  </g>
+</svg>

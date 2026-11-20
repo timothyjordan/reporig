@@ -74,3 +74,23 @@ test('global.css enforces reduced motion and keyboard focus-visible styles', () 
   assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
   assert.match(css, /:focus-visible/);
 });
+
+test('hero renders live version, copyable install commands, looping video bezel, and valid SVG poster', () => {
+  const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  const html = fs.readFileSync(path.join(SITE_DIR, 'dist', 'index.html'), 'utf8');
+
+  assert.ok(html.includes(`v${rootPkg.version}`), `Expected hero to render v${rootPkg.version}`);
+  assert.ok(html.includes('npx skills add timothyjordan/reporig'), 'Missing skill install command');
+  assert.ok(html.includes('npx reporig inspect --cwd .'), 'Missing direct CLI command');
+  assert.match(html, /aria-label="Copy install command"/);
+
+  assert.match(html, /<video\b[^>]*autoplay[^>]*loop[^>]*muted[^>]*playsinline[^>]*poster="\/media\/demo-poster\.svg"/s);
+  assert.ok(html.includes('src="/media/demo.webm"'), 'Missing demo.webm video source');
+  assert.ok(html.includes('src="/media/demo.mp4"'), 'Missing demo.mp4 video source');
+  assert.match(html, /data-video-toggle/);
+  assert.match(html, /data-video-restart/);
+
+  const posterSvg = fs.readFileSync(path.join(SITE_DIR, 'public', 'media', 'demo-poster.svg'), 'utf8');
+  assert.match(posterSvg, /^<svg\b/i);
+  assert.ok(posterSvg.includes('/reporig'), 'Expected demo-poster.svg to preview /reporig');
+});
