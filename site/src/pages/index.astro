@@ -1,18 +1,13 @@
 ---
+import BaseLayout from '../layouts/BaseLayout.astro';
 import { getReporigVersion } from '../data/reporig-meta.mjs';
 
 const version = getReporigVersion();
 ---
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>reporig v{version}</title>
-  </head>
-  <body>
-    <main>
+<BaseLayout>
+  <section class="section">
+    <div class="container">
       <h1>reporig v{version}</h1>
-    </main>
-  </body>
-</html>
+    </div>
+  </section>
+</BaseLayout>

@@ -52,3 +52,25 @@ test('npm pack excludes all site/ files from the published npm tarball', () => {
   const leaked = files.filter((entry) => entry.path.startsWith('site/'));
   assert.deepEqual(leaked, [], `Unexpected site/ files in npm tarball: ${JSON.stringify(leaked)}`);
 });
+
+test('built landing page has semantic landmarks, nav anchors, GitHub link, and zero tracking scripts', () => {
+  const html = fs.readFileSync(path.join(SITE_DIR, 'dist', 'index.html'), 'utf8');
+  assert.match(html, /<header\b/);
+  assert.match(html, /<nav\b/);
+  assert.match(html, /<main\b/);
+  assert.match(html, /skip-link|Skip to content/i);
+  for (const anchor of ['#why-vendor', '#how-it-works', '#harnesses', '#packs', '#quickstart']) {
+    assert.ok(html.includes(`href="${anchor}"`), `Missing nav anchor ${anchor}`);
+  }
+  assert.ok(html.includes('https://github.com/timothyjordan/reporig'), 'Missing GitHub repository link');
+
+  for (const tracker of ['gtag', 'plausible', 'posthog', 'segment.com', 'googletagmanager']) {
+    assert.equal(html.toLowerCase().includes(tracker), false, `Unexpected tracking script: ${tracker}`);
+  }
+});
+
+test('global.css enforces reduced motion and keyboard focus-visible styles', () => {
+  const css = fs.readFileSync(path.join(SITE_DIR, 'src', 'styles', 'global.css'), 'utf8');
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(css, /:focus-visible/);
+});
