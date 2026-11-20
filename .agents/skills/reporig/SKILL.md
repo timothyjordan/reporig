@@ -251,7 +251,7 @@ Start from `node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo
 ```json
 {
   "schemaVersion": 1,
-  "reporigVersion": "0.1.2",
+  "reporigVersion": "0.1.3",
   "evaluatedUpgrades": [],
   "project": {
     "name": "orbital-api",

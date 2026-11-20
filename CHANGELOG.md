@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.1.3](https://github.com/timothyjordan/reporig/compare/v0.1.2...v0.1.3) (2026-11-20)
+
+
+### Features
+
+* **audit:** add deterministic three-tier context audit engine and CLI (TJ-1960) ([6c7d35e](https://github.com/timothyjordan/reporig/commit/6c7d35e7e7583cd546b97ff560fa0b3d4477b5bc))
+* **catalog:** expand spine and two-tier neutral craft skills with rich defaults (TJ-1962) ([b928f57](https://github.com/timothyjordan/reporig/commit/b928f572724fdc70c1df377ee5d3ed4cba471f93))
+* **cli:** add atomic tier-2/3 extraction flags and progressive disclosure upgrades (TJ-1960) ([e39fec7](https://github.com/timothyjordan/reporig/commit/e39fec7dcc70d40aed67ec161ab49a19e837a66b))
+* enforce three-tier progressive disclosure for AGENTS.md (TJ-1960) ([b8708dd](https://github.com/timothyjordan/reporig/commit/b8708dd2e3bb2e3ae57c1041810f15e7003ffec7))
+* expand curated spine and two-tier neutral craft skills catalog (TJ-1962) ([51232db](https://github.com/timothyjordan/reporig/commit/51232db9fcc0e155728b61ace975cec127d821ca))
+* **inspect:** detect stackSignals and attribute subpack brownfield skills (TJ-1962) ([57e6b34](https://github.com/timothyjordan/reporig/commit/57e6b340cd4685bfb0715e24c5af3ddb057fbdbe))
+* **renderer:** enforce tier-1 AGENTS.md budgets and context map (TJ-1960) ([e5812a4](https://github.com/timothyjordan/reporig/commit/e5812a42a1dbe76e0d397448f27e03da911f3ea6))
+* **schema:** add selectedSkills filtering and spine stage conflict helpers (TJ-1962) ([618f642](https://github.com/timothyjordan/reporig/commit/618f6426ed312285c35a4e43dc704987e6da47ad))
+* **site:** add reporig.dev landing page and local demo video pipeline (TJ-2013) ([#14](https://github.com/timothyjordan/reporig/issues/14)) ([1f620e9](https://github.com/timothyjordan/reporig/commit/1f620e94d96d60ca305f0da058acd4610845e790))
+* **skill:** add /reporig-audit skill and multi-skill self-vendoring (TJ-1960) ([6eb61ca](https://github.com/timothyjordan/reporig/commit/6eb61ca395bc7a35678660d83bf724c0c6b26bd5))
+* **skills:** support plugin/root-child layouts, selectedSkills, and URL clone dedup (TJ-1962) ([dbdbfeb](https://github.com/timothyjordan/reporig/commit/dbdbfeb39758e5babcbad41daf03b2d012fc926c))
+
+
+### Bug Fixes
+
+* **audit,cli:** harden pointer indexing, cursor globs, and scoped symlink guards (TJ-1960) ([6d5312e](https://github.com/timothyjordan/reporig/commit/6d5312e1b57c68649157ef2bc4f646d4e1539016))
+* **audit:** ignore oversized SKILL.md bodies in upstream vendored packs (TJ-1982) ([#13](https://github.com/timothyjordan/reporig/issues/13)) ([a86a03f](https://github.com/timothyjordan/reporig/commit/a86a03f018ef2ba3211667b8c7fbe9ecdf3eb180))
+* **release:** sync all version surfaces in release-please config (TJ-2014) ([#15](https://github.com/timothyjordan/reporig/issues/15)) ([871c6c2](https://github.com/timothyjordan/reporig/commit/871c6c2c2e1984103f93593cb2949bd9e8276f24))
+
 ## [0.1.2](https://github.com/timothyjordan/reporig/compare/v0.1.1...v0.1.2) (2026-11-14)
 
 

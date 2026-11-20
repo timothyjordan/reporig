@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const SELF_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_ROOT_PKG = path.resolve(SELF_DIR, '..', '..', '..', 'package.json');
-const FALLBACK_VERSION = '0.1.2'; // x-release-please-version
+const FALLBACK_VERSION = '0.1.3'; // x-release-please-version
 
 /**
  * Read the reporig version from the repository root package.json at build time,
