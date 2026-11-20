@@ -10,7 +10,7 @@ Set Width 1100
 Set Height 688
 Set Padding 24
 Set TypingSpeed 40ms
-Set Theme { "name": "Modern Nautical Rigging", "black": "#09131F", "red": "#D94F2A", "green": "#1F7A63", "yellow": "#D49B35", "blue": "#4E89B8", "magenta": "#9E7CC1", "cyan": "#5FC3A7", "white": "#F4F1E8", "brightBlack": "#4A5F75", "brightRed": "#E86A48", "brightGreen": "#5FC3A7", "brightYellow": "#E5B85B", "brightBlue": "#7FB3DC", "brightMagenta": "#B79CD6", "brightCyan": "#87DAC2", "brightWhite": "#FFFFFF", "background": "#0E1D2F", "foreground": "#F4F1E8", "selection": "#223D5C", "cursor": "#D94F2A" }
+Set Theme { "name": "Admiralty INT-1 Chart", "black": "#071626", "red": "#D94F2A", "green": "#16795F", "yellow": "#E2AC48", "blue": "#5CA8C7", "magenta": "#B62684", "cyan": "#67C7EB", "white": "#F4F8FA", "brightBlack": "#446582", "brightRed": "#E86A48", "brightGreen": "#4AD295", "brightYellow": "#ECC06B", "brightBlue": "#89C4DC", "brightMagenta": "#D85CA8", "brightCyan": "#9BE0F8", "brightWhite": "#FFFFFF", "background": "#0B2239", "foreground": "#F4F8FA", "selection": "#1B3F63", "cursor": "#D94F2A" }
 
 Hide
 Type "export PS1='$ '"

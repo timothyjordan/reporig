@@ -146,12 +146,12 @@ EOF
 
   (cd "${FIXTURE_DIR}" && asciinema rec --cols 110 --rows 32 --idle-time-limit 2.5 "${CAST_FILE}")
 
-  # Modern Nautical Rigging palette for agg: bg,fg,palette(8)
+  # Admiralty INT-1 palette for agg: bg,fg,palette(8)
   agg \
     --cols 110 \
     --rows 32 \
     --font-size 16 \
-    --theme "0e1d2f,f4f1e8,09131f,d94f2a,1f7a63,d49b35,4e89b8,9e7cc1,5fc3a7,f4f1e8" \
+    --theme "0b2239,f4f8fa,071626,d94f2a,16795f,e2ac48,5ca8c7,b62684,67c7eb,f4f8fa" \
     "${CAST_FILE}" \
     "${GIF_FILE}"
 

@@ -253,7 +253,7 @@ test('record-demo.sh passes bash syntax check, documents flags, fails fast on mi
   assert.match(stderr, /brew install vhs/i);
 
   const tape = fs.readFileSync(tapePath, 'utf8');
-  assert.ok(tape.includes('#0E1D2F'), 'Expected demo.tape to use hull-navy #0E1D2F background');
+  assert.match(tape, /#0B2239|#0E1D2F/i, 'Expected demo.tape to use Admiralty hull-navy background');
   assert.ok(tape.includes('demo.webm') || tape.includes('demo.mp4'), 'Expected demo.tape to output demo media');
 });
 
@@ -289,4 +289,21 @@ test('Hero.astro guards against pre-hydration video 404 race and removes autopla
   assert.match(heroSource, /video\.error/);
   assert.match(heroSource, /video\.autoplay\s*=\s*false/);
   assert.match(heroSource, /removeAttribute\(['"]autoplay['"]\)/);
+});
+
+test('L1 Clean Rig logo and C1 NOAA/Admiralty INT-1 chart design system are applied', (t) => {
+  const mark = fs.readFileSync(path.join(SITE_DIR, 'src', 'components', 'NauticalMark.astro'), 'utf8');
+  assert.equal(mark.includes('<circle'), false, 'Expected L1 Clean Rig mark to omit outer circles');
+  assert.ok(mark.includes('M15 4L27 25H15V4Z'), 'Expected L1 Clean Rig mainsail path');
+  assert.ok(mark.includes('M12.5 10L5 25H12.5V10Z'), 'Expected L1 Clean Rig forward jib path');
+
+  const tokens = fs.readFileSync(path.join(SITE_DIR, 'src', 'styles', 'tokens.css'), 'utf8');
+  assert.match(tokens, /--bg-shoal:/);
+  assert.match(tokens, /--bg-buff:/);
+  assert.match(tokens, /--accent-magenta:\s*#b62684/i);
+
+  const html = readBuiltHtml(t);
+  if (!html) return;
+  assert.ok(html.includes('neatline-rail'), 'Expected alternating minute-bar neatline chart border');
+  assert.ok(html.includes('chart-bathymetry'), 'Expected bathymetric shoal contours and soundings');
 });

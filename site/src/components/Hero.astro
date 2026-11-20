@@ -4,6 +4,80 @@ import { INSTALL_COMMANDS, QUICKSTART_COPY, REPO_URL } from '../data/reporig-met
 const primaryCommand = INSTALL_COMMANDS[0];
 ---
 <section class="hero chart-grid" aria-labelledby="hero-heading">
+  <!-- NOAA / Admiralty INT-1 bathymetric shoal contours, soundings, and chart-magenta compass rose -->
+  <svg
+    class="chart-bathymetry"
+    viewBox="0 0 1440 760"
+    preserveAspectRatio="none"
+    aria-hidden="true"
+  >
+    <!-- Outer shallow-water shoal tint -->
+    <path
+      d="M740,0 C820,165 960,230 1150,295 C1285,342 1370,430 1440,515 L1440,0 Z"
+      fill="#D4EEF8"
+      opacity="0.88"
+    />
+    <!-- Inner shallow-water shoal tint -->
+    <path
+      d="M930,0 C990,120 1105,178 1260,228 C1345,256 1402,312 1440,365 L1440,0 Z"
+      fill="#B5E1F2"
+      opacity="0.82"
+    />
+    <!-- Coastal shoal pocket bottom-left -->
+    <path
+      d="M0,565 C150,590 265,655 395,760 L0,760 Z"
+      fill="#DCF1F9"
+      opacity="0.85"
+    />
+    <!-- Dashed isobath contour curves -->
+    <path
+      d="M650,0 C745,210 905,290 1120,365 C1260,414 1365,505 1440,605"
+      fill="none"
+      stroke="#5CA8C7"
+      stroke-width="1.25"
+      stroke-dasharray="6 5"
+    />
+    <path
+      d="M740,0 C820,165 960,230 1150,295 C1285,342 1370,430 1440,515"
+      fill="none"
+      stroke="#4E97B8"
+      stroke-width="1.1"
+    />
+    <path
+      d="M0,520 C180,552 315,632 465,760"
+      fill="none"
+      stroke="#6BB2CF"
+      stroke-width="1"
+      stroke-dasharray="4 4"
+    />
+
+    <!-- Hydrographic depth soundings -->
+    <g fill="#3B7290" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" opacity="0.85">
+      <text x="688" y="92">32</text>
+      <text x="802" y="196">24</text>
+      <text x="985" y="138">14</text>
+      <text x="1195" y="94">8</text>
+      <text x="1358" y="176">5</text>
+      <text x="84" y="650">18</text>
+      <text x="230" y="718">11</text>
+    </g>
+
+    <!-- Official INT-1 Chart Magenta compass rose & plotted rhumb course line -->
+    <g stroke="#B62684" fill="none" opacity="0.48">
+      <circle cx="1160" cy="545" r="142" stroke-width="1.1" stroke-dasharray="2 5" />
+      <circle cx="1160" cy="545" r="112" stroke-width="0.9" opacity="0.65" />
+      <line x1="1160" y1="382" x2="1160" y2="708" stroke-width="0.9" opacity="0.55" />
+      <line x1="997" y1="545" x2="1323" y2="545" stroke-width="0.9" opacity="0.55" />
+      <polyline
+        points="490,635 815,585 1160,545"
+        stroke-width="1.6"
+        stroke-dasharray="8 6"
+      />
+      <circle cx="815" cy="585" r="4.5" stroke-width="1.6" fill="#F5FAFC" />
+      <circle cx="1160" cy="545" r="5.5" stroke-width="1.8" fill="#F5FAFC" />
+    </g>
+  </svg>
+
   <div class="container hero-grid">
     <div class="hero-copy">
       <h1 id="hero-heading" class="hero-title">
@@ -217,11 +291,24 @@ const primaryCommand = INSTALL_COMMANDS[0];
 
 <style>
   .hero {
+    position: relative;
+    overflow: hidden;
     padding-block: clamp(3.5rem, 6.5vw, 5.75rem) clamp(4rem, 7vw, 6.25rem);
-    border-bottom: 1px solid var(--border-chart);
+    border-bottom: 1px solid var(--border-shoal);
+  }
+
+  .chart-bathymetry {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 0;
   }
 
   .hero-grid {
+    position: relative;
+    z-index: 1;
     display: grid;
     grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.08fr);
     gap: clamp(2rem, 4.5vw, 4rem);
@@ -244,19 +331,21 @@ const primaryCommand = INSTALL_COMMANDS[0];
   .hero-subtitle code {
     font-size: 0.9em;
     padding: 0.12rem 0.36rem;
-    background-color: var(--bg-chart-alt);
-    border: 1px solid var(--border-chart);
+    background-color: var(--bg-shoal);
+    border: 1px solid var(--border-shoal);
     border-radius: 4px;
     color: var(--ink-primary);
   }
 
+  /* Admiralty INT-1 Buff landmass card */
   .install-box {
     scroll-margin-top: 96px;
-    background-color: var(--bg-chart-card);
-    border: 1px solid var(--border-chart-strong);
+    background-color: var(--bg-buff);
+    border: 1px solid var(--border-buff);
     border-radius: var(--radius-md);
     padding: 0.95rem 1rem 1rem;
     margin-bottom: 1.35rem;
+    box-shadow: var(--shadow-lift);
   }
 
   .install-tabs {
@@ -267,19 +356,20 @@ const primaryCommand = INSTALL_COMMANDS[0];
 
   .install-tab {
     appearance: none;
-    background: transparent;
-    border: 1px solid transparent;
-    color: var(--ink-muted);
+    background: rgba(255, 255, 255, 0.55);
+    border: 1px solid var(--border-buff);
+    color: var(--ink-secondary);
     font-family: var(--font-body);
     font-size: var(--text-xs);
     font-weight: 600;
-    padding: 0.32rem 0.7rem;
+    padding: 0.32rem 0.78rem;
     border-radius: var(--radius-pill);
     cursor: pointer;
   }
 
   .install-tab.is-active {
     background-color: var(--bg-hull);
+    border-color: var(--bg-hull);
     color: var(--ink-inverse);
   }
 
@@ -294,7 +384,7 @@ const primaryCommand = INSTALL_COMMANDS[0];
   }
 
   .install-prompt {
-    color: var(--accent-brass);
+    color: #67c7eb;
     font-weight: 600;
     user-select: none;
   }
@@ -328,24 +418,16 @@ const primaryCommand = INSTALL_COMMANDS[0];
 
   .install-hint {
     font-size: var(--text-xs);
-    color: var(--ink-muted);
-    margin: 0.65rem 0 0;
+    color: var(--ink-buff-label);
+    font-weight: 500;
+    margin: 0.68rem 0 0;
   }
 
   .hero-meta-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 1rem 1.4rem;
-  }
-
-  .release-spec {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: var(--text-xs);
-    color: var(--ink-muted);
+    gap: 1rem;
   }
 
   .terminal-bezel {
@@ -375,7 +457,7 @@ const primaryCommand = INSTALL_COMMANDS[0];
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background-color: var(--accent-seafoam);
+    background-color: #4ad295;
   }
 
   .bezel-title {
@@ -389,7 +471,7 @@ const primaryCommand = INSTALL_COMMANDS[0];
   }
 
   .bezel-btn {
-    background-color: rgba(244, 241, 232, 0.08);
+    background-color: rgba(244, 248, 250, 0.08);
     color: var(--ink-inverse);
     border: 1px solid var(--border-hull);
     border-radius: 4px;
@@ -399,7 +481,7 @@ const primaryCommand = INSTALL_COMMANDS[0];
   }
 
   .bezel-btn:hover:not(:disabled) {
-    background-color: rgba(244, 241, 232, 0.16);
+    background-color: rgba(244, 248, 250, 0.16);
   }
 
   .bezel-btn:disabled {

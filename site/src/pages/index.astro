@@ -11,7 +11,7 @@ import QuickstartFooter from '../components/QuickstartFooter.astro';
 <BaseLayout>
   <Hero />
 
-  <section id="how-it-works" class="section how-it-works">
+  <section id="how-it-works" class="section how-it-works chart-grid">
     <div class="container">
       <h2 class="section-heading">How it works</h2>
       <p class="section-lead">
@@ -29,6 +29,7 @@ import QuickstartFooter from '../components/QuickstartFooter.astro';
 
   <HarnessMatrix />
   <CuratedPacks />
+  <div class="neatline-rail" aria-hidden="true"></div>
   <QuickstartFooter />
 </BaseLayout>
 
@@ -38,9 +39,13 @@ import QuickstartFooter from '../components/QuickstartFooter.astro';
     gap: clamp(3rem, 5.5vw, 4.5rem);
   }
 
+  .how-it-works .how-chapter {
+    position: relative;
+  }
+
   .how-it-works .how-chapter + .how-chapter {
     padding-top: clamp(2.75rem, 5vw, 4rem);
-    border-top: 1px solid var(--border-chart);
+    border-top: 1px dashed rgba(182, 38, 132, 0.35);
   }
 
   .how-it-works .chapter-heading {
@@ -60,8 +65,8 @@ import QuickstartFooter from '../components/QuickstartFooter.astro';
   .how-it-works .section-lead code {
     font-size: 0.88em;
     padding: 0.1rem 0.34rem;
-    background-color: var(--bg-chart-alt);
-    border: 1px solid var(--border-chart);
+    background-color: var(--bg-shoal);
+    border: 1px solid var(--border-shoal);
     border-radius: 4px;
     color: var(--ink-primary);
   }

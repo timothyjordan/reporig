@@ -1,36 +1,47 @@
 :root {
-  /* Surfaces: warm hydrographic chart paper and deep maritime hull navy */
-  --bg-chart: #f5f2ea;
-  --bg-chart-alt: #eae4d6;
-  --bg-chart-card: #faf8f3;
-  --bg-hull: #0e1d2f;
-  --bg-hull-elevated: #162b44;
-  --bg-hull-deep: #09131f;
+  /* C1 NOAA / Admiralty INT-1 Day Chart surfaces */
+  --bg-chart: #f5fafc;          /* Deep-water crisp hydrographic white-ice */
+  --bg-chart-alt: #e3f3f9;      /* Shallow-water shoal band */
+  --bg-shoal: #d4eef8;          /* Near-shore shoal tint */
+  --bg-shoal-deep: #b5e1f2;     /* Inner shoal contour tint */
+  --bg-chart-card: #ffffff;     /* Clean chart instrument card */
+  --bg-buff: #f4ead2;           /* Admiralty INT-1 landmass buff */
+  --bg-buff-soft: #faf4e4;      /* Soft buff card fill */
 
-  /* Ink: hue-tinted navy and parchment, never generic gray */
-  --ink-primary: #102133;
-  --ink-secondary: #2d4259;
-  --ink-muted: #4a5f75;
-  --ink-inverse: #f4f1e8;
-  --ink-inverse-muted: #a7bacf;
+  /* Deep Admiralty hull & terminal surfaces */
+  --bg-hull: #0b2239;
+  --bg-hull-elevated: #12314f;
+  --bg-hull-deep: #071626;
 
-  /* Maritime instrumentation accents */
+  /* Ink: hue-tinted Admiralty navy, >= 4.5:1 contrast */
+  --ink-primary: #0b2239;
+  --ink-secondary: #234361;
+  --ink-muted: #446582;
+  --ink-sounding: #3b7290;
+  --ink-buff-label: #705316;
+  --ink-inverse: #f4f8fa;
+  --ink-inverse-muted: #9ec0da;
+
+  /* INT-1 Hydrographic & Buoy Accents */
   --accent-signal: #d94f2a;
   --accent-signal-hover: #be3f1d;
+  --accent-magenta: #b62684;
+  --accent-magenta-soft: rgba(182, 38, 132, 0.11);
   --accent-brass: #b8862b;
   --accent-brass-soft: #f0e3c4;
-  --accent-seafoam: #1f7a63;
-  --accent-seafoam-soft: #d7ede6;
+  --accent-seafoam: #16795f;
+  --accent-seafoam-soft: #d5efe7;
   --accent-danger: #b42c2c;
-  --accent-danger-soft: #f7dddd;
 
-  /* Hairlines and chart coordinates */
-  --border-chart: rgba(16, 33, 51, 0.14);
-  --border-chart-strong: rgba(16, 33, 51, 0.28);
-  --border-hull: rgba(244, 241, 232, 0.16);
-  --border-hull-strong: rgba(244, 241, 232, 0.28);
-  --grid-line-chart: rgba(16, 33, 51, 0.055);
-  --grid-line-hull: rgba(184, 134, 43, 0.09);
+  /* Chart hairlines, isobaths, and landmass borders */
+  --border-chart: rgba(11, 34, 57, 0.14);
+  --border-chart-strong: rgba(11, 34, 57, 0.28);
+  --border-shoal: #89c4dc;
+  --border-buff: #c9b78b;
+  --border-hull: rgba(244, 248, 250, 0.16);
+  --border-hull-strong: rgba(244, 248, 250, 0.28);
+  --grid-line-chart: rgba(45, 118, 152, 0.085);
+  --grid-line-hull: rgba(103, 199, 235, 0.09);
 
   /* Typography */
   --font-display: 'Space Grotesk', 'Helvetica Neue', Arial, sans-serif;
@@ -48,15 +59,15 @@
 
   /* Layout & spacing */
   --container-max: 1180px;
-  --section-py: clamp(4.25rem, 7.5vw, 6.75rem);
+  --section-py: clamp(4.25rem, 7.5vw, 6.5rem);
   --radius-sm: 6px;
   --radius-md: 12px;
   --radius-lg: 16px;
   --radius-pill: 999px;
 
-  /* Soft offset depth (used sparingly, never combined with heavy borders) */
-  --shadow-instrument: 0 24px 56px -18px rgba(9, 19, 31, 0.42), 0 8px 20px -10px rgba(9, 19, 31, 0.26);
-  --shadow-lift: 0 14px 30px -14px rgba(16, 33, 51, 0.18);
+  /* Soft offset depth */
+  --shadow-instrument: 0 24px 56px -18px rgba(7, 22, 38, 0.44), 0 8px 20px -10px rgba(7, 22, 38, 0.26);
+  --shadow-lift: 0 14px 30px -14px rgba(11, 34, 57, 0.16);
 
   /* Motion */
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
