@@ -306,4 +306,14 @@ test('L1 Clean Rig logo and C1 NOAA/Admiralty INT-1 chart design system are appl
   if (!html) return;
   assert.ok(html.includes('neatline-rail'), 'Expected alternating minute-bar neatline chart border');
   assert.ok(html.includes('chart-bathymetry'), 'Expected bathymetric shoal contours and soundings');
+
+  const disclosureSource = fs.readFileSync(
+    path.join(SITE_DIR, 'src', 'components', 'ProgressiveDisclosure.astro'),
+    'utf8',
+  );
+  assert.equal(
+    disclosureSource.includes('background-color: var(--bg-hull)'),
+    false,
+    'Expected Three-Tier Progressive Disclosure panel to use light INT-1 chart surfaces instead of dark --bg-hull',
+  );
 });
