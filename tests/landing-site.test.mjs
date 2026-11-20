@@ -134,3 +134,39 @@ test('landing page renders all core sections, accurate product facts, and obeys 
   assert.equal(visibleText.includes('\u2014'), false, 'Found forbidden em dash in visible landing copy');
   assert.equal(/\x20-\x20/.test(visibleText), false, 'Found forbidden spaced hyphen in visible landing copy');
 });
+
+test('record-demo.sh passes bash syntax check, documents flags, fails fast on missing tools, and pairs with demo.tape', () => {
+  const scriptPath = path.join(SITE_DIR, 'scripts', 'record-demo.sh');
+  const tapePath = path.join(SITE_DIR, 'scripts', 'demo.tape');
+
+  assert.equal(fs.existsSync(scriptPath), true, 'Missing site/scripts/record-demo.sh');
+  const mode = fs.statSync(scriptPath).mode;
+  assert.ok((mode & 0o111) !== 0, 'Expected site/scripts/record-demo.sh to be executable');
+
+  execFileSync('bash', ['-n', scriptPath], { cwd: REPO_ROOT });
+
+  const helpOut = execFileSync(scriptPath, ['--help'], { cwd: REPO_ROOT, encoding: 'utf8' });
+  assert.match(helpOut, /--mode live/);
+  assert.match(helpOut, /--mode cli/);
+  assert.match(helpOut, /--local-source/);
+
+  let failed = false;
+  let stderr = '';
+  try {
+    execFileSync(scriptPath, ['--mode', 'cli'], {
+      cwd: REPO_ROOT,
+      env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME || '/tmp' },
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (err) {
+    failed = true;
+    stderr = String(err.stderr || '') + String(err.stdout || '');
+  }
+  assert.equal(failed, true, 'Expected --mode cli to exit non-zero when vhs is unavailable');
+  assert.match(stderr, /brew install vhs/i);
+
+  const tape = fs.readFileSync(tapePath, 'utf8');
+  assert.ok(tape.includes('#0E1D2F'), 'Expected demo.tape to use hull-navy #0E1D2F background');
+  assert.ok(tape.includes('demo.webm') || tape.includes('demo.mp4'), 'Expected demo.tape to output demo media');
+});
