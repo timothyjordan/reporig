@@ -14,7 +14,12 @@
       "extra-files": [
         { "type": "json", "path": "plugin.json", "jsonpath": "$.version" },
         { "type": "json", "path": ".claude-plugin/plugin.json", "jsonpath": "$.version" },
-        { "type": "generic", "path": "skills/reporig/scripts/catalog.mjs" }
+        { "type": "json", "path": ".agents/reporig.json", "jsonpath": "$.reporigVersion" },
+        { "type": "generic", "path": "skills/reporig/scripts/catalog.mjs" },
+        { "type": "generic", "path": "skills/reporig/SKILL.md" },
+        { "type": "generic", "path": ".agents/skills/reporig/scripts/catalog.mjs" },
+        { "type": "generic", "path": ".agents/skills/reporig/SKILL.md" },
+        { "type": "generic", "path": "site/src/data/reporig-meta.mjs" }
       ]
     }
   }

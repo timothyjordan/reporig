@@ -18,12 +18,17 @@ The single action that ships a routine release is **merging the `"chore: release
 - `feat!:` (or `BREAKING CHANGE:`) bumps the minor version (`0.x.0` while pre-1.0; after `1.0.0`, bumps major).
 - `chore:`, `docs:`, `ci:`, and `test:` do not trigger a version bump.
 
-Every `release-please` PR updates four version surfaces together via `release-please-config.json`:
+Every `release-please` PR updates nine version surfaces together via `release-please-config.json`:
 
 1. `package.json` (`version`)
 2. `plugin.json` (`version`)
 3. `.claude-plugin/plugin.json` (`version`)
-4. `skills/reporig/scripts/catalog.mjs` (`REPORIG_VERSION` via `// x-release-please-version`)
+4. `.agents/reporig.json` (`reporigVersion`)
+5. `skills/reporig/scripts/catalog.mjs` (`REPORIG_VERSION` via `// x-release-please-version`)
+6. `skills/reporig/SKILL.md` (`reporigVersion` in the reference JSON block via `x-release-please-start-version` / `x-release-please-end`)
+7. `.agents/skills/reporig/scripts/catalog.mjs` (`REPORIG_VERSION` in the self-included skill copy)
+8. `.agents/skills/reporig/SKILL.md` (`reporigVersion` in the self-included skill copy)
+9. `site/src/data/reporig-meta.mjs` (`FALLBACK_VERSION` via `// x-release-please-version`)
 
 ## What merging the release PR does
 

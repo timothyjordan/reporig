@@ -247,6 +247,7 @@ Present the curated spine and craft/verification catalog using smart defaults fr
 
 Start from `node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo>` and adapt fields to match this schema:
 
+<!-- x-release-please-start-version -->
 ```json
 {
   "schemaVersion": 1,
@@ -300,6 +301,7 @@ Start from `node <skill-dir>/scripts/cli.mjs preset --id <preset-id> --cwd <repo
   }
 }
 ```
+<!-- x-release-please-end -->
 
 When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecedence` is required and must assign every stage to one selected spine `source` (and any pack may optionally set `selectedSkills` to cherry-pick a non-empty subset of skill directory slugs):
 
