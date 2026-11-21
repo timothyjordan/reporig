@@ -30,7 +30,20 @@ export function sanitizeNextPath(rawNext) {
   if (!rawNext.startsWith('/') || rawNext.startsWith('//') || rawNext.startsWith('/\\')) {
     return '/';
   }
-  return rawNext;
+  try {
+    const parsed = new URL(rawNext, 'https://reporig.local');
+    if (
+      parsed.origin !== 'https://reporig.local' ||
+      parsed.pathname.startsWith('//') ||
+      parsed.pathname.startsWith('/\\') ||
+      parsed.pathname === UNLOCK_PATH
+    ) {
+      return '/';
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return '/';
+  }
 }
 
 async function importHmacKey(secret) {
@@ -351,10 +364,15 @@ export async function onRequest(context) {
       contentType.includes('application/x-www-form-urlencoded') ||
       contentType.includes('multipart/form-data')
     ) {
-      const form = await request.formData();
-      const rawPassword = form.get('password');
-      submitted = typeof rawPassword === 'string' ? rawPassword : '';
-      nextTarget = sanitizeNextPath(form.get('next'));
+      try {
+        const form = await request.formData();
+        const rawPassword = form.get('password');
+        submitted = typeof rawPassword === 'string' ? rawPassword : '';
+        nextTarget = sanitizeNextPath(form.get('next'));
+      } catch {
+        submitted = '';
+        nextTarget = '/';
+      }
     }
 
     const expectedPassDigest = await hmacBytes(hmacKey, secret);
@@ -391,6 +409,16 @@ export async function onRequest(context) {
   const rawCookieHex = readGateCookie(request.headers.get('cookie'), cookieName);
   const candidateTokenBytes = hexToBytes(rawCookieHex);
   if (candidateTokenBytes && timingSafeEqualBytes(candidateTokenBytes, expectedTokenBytes)) {
+    if (url.pathname === UNLOCK_PATH) {
+      return new Response(null, {
+        status: 303,
+        headers: {
+          location: '/',
+          'cache-control': 'no-store',
+          'x-robots-tag': 'noindex, nofollow',
+        },
+      });
+    }
     const upstream = await context.next();
     const headers = new Headers(upstream.headers);
     headers.set('cache-control', 'private, no-cache');

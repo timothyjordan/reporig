@@ -73,13 +73,30 @@ test('gates unauthenticated GET requests with 401 INT-1/ECDIS card and escapes n
   assert.match(html, /#081523/i);
   assert.match(html, /prefers-color-scheme:\s*dark/);
 
-  const xssRes = await onRequest({
-    request: new Request('https://reporig.dev/?q=%22%3E%3Cscript%3Ealert(1)%3C/script%3E'),
+  const entityRes = await onRequest({
+    request: new Request("https://reporig.dev/?a=1&b=2&q='quote'"),
     env: { SITE_PASSWORD: 'harbor-pilot-secret' },
     next: async () => new Response('nope'),
   });
-  const xssHtml = await xssRes.text();
-  assert.equal(xssHtml.includes('<script>alert(1)</script>'), false);
+  const entityHtml = await entityRes.text();
+  assert.match(entityHtml, /name="next"\s+value="\/\?a=1&amp;b=2&amp;q=%27quote%27"/);
+
+  const xssPostRes = await onRequest({
+    request: new Request('https://reporig.dev/__unlock', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        password: 'wrong-password',
+        next: '/?a=1&q="><script>alert(1)</script>',
+      }).toString(),
+    }),
+    env: { SITE_PASSWORD: 'harbor-pilot-secret' },
+    next: async () => new Response('nope'),
+  });
+  const xssPostHtml = await xssPostRes.text();
+  assert.equal(xssPostHtml.includes('<script>alert(1)</script>'), false);
+  const nextInputMatch = xssPostHtml.match(/<input\s+type="hidden"\s+name="next"\s+value="([^"]*)"\s*\/>/);
+  assert.ok(nextInputMatch, 'Expected intact single hidden next input attribute');
 });
 
 test('gates HEAD and static media paths with 401 without calling context.next()', async () => {
@@ -127,6 +144,71 @@ test('rejects wrong password on POST /__unlock with 401 accessible alert and no 
   const html = await res.text();
   assert.match(html, /role="alert"/);
   assert.match(html, /Incorrect password/i);
+});
+
+test('handles malformed multipart/form-data POST /__unlock with 401 instead of throwing 500', async () => {
+  const res = await onRequest({
+    request: new Request('https://reporig.dev/__unlock', {
+      method: 'POST',
+      headers: { 'content-type': 'multipart/form-data' },
+      body: '--corrupt-boundary-payload',
+    }),
+    env: { SITE_PASSWORD: 'harbor-pilot-secret' },
+    next: async () => new Response('nope'),
+  });
+
+  assert.equal(res.status, 401);
+  assert.equal(res.headers.get('set-cookie'), null);
+  assert.match(await res.text(), /role="alert"/);
+});
+
+test('percent-encodes non-ASCII next targets, blocks dot-segment // collapse, and avoids /__unlock 404 loops', async () => {
+  assert.equal(sanitizeNextPath('/..//evil.example'), '/');
+  assert.equal(sanitizeNextPath('/__unlock'), '/');
+  assert.equal(sanitizeNextPath('/__unlock?retry=1'), '/');
+  assert.equal(sanitizeNextPath('/harbor-⚓?q=café'), '/harbor-%E2%9A%93?q=caf%C3%A9');
+
+  // Valid unlock with raw Unicode in formData next must not throw ByteString TypeError on Location
+  const unicodeUnlock = await onRequest({
+    request: new Request('https://reporig.dev/__unlock', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        password: 'harbor-pilot-secret',
+        next: '/harbor-⚓?q=café',
+      }).toString(),
+    }),
+    env: { SITE_PASSWORD: 'harbor-pilot-secret' },
+    next: async () => new Response('nope'),
+  });
+  assert.equal(unicodeUnlock.status, 303);
+  assert.equal(unicodeUnlock.headers.get('location'), '/harbor-%E2%9A%93?q=caf%C3%A9');
+
+  // Locked GET /__unlock must render next="/" so subsequent unlock lands on / rather than 404
+  const lockedUnlockGet = await onRequest({
+    request: new Request('https://reporig.dev/__unlock'),
+    env: { SITE_PASSWORD: 'harbor-pilot-secret' },
+    next: async () => new Response('404', { status: 404 }),
+  });
+  assert.equal(lockedUnlockGet.status, 401);
+  assert.match(await lockedUnlockGet.text(), /name="next"\s+value="\/"/);
+
+  // Authenticated GET /__unlock redirects 303 to / instead of falling through to static 404
+  const cookiePair = (unicodeUnlock.headers.get('set-cookie') || '').split(';')[0];
+  let nextCalls = 0;
+  const authedUnlockGet = await onRequest({
+    request: new Request('https://reporig.dev/__unlock', {
+      headers: { cookie: cookiePair },
+    }),
+    env: { SITE_PASSWORD: 'harbor-pilot-secret' },
+    next: async () => {
+      nextCalls += 1;
+      return new Response('404', { status: 404 });
+    },
+  });
+  assert.equal(nextCalls, 0);
+  assert.equal(authedUnlockGet.status, 303);
+  assert.equal(authedUnlockGet.headers.get('location'), '/');
 });
 
 test('unlocks on valid POST /__unlock, guards open redirects, honors HTTPS vs localhost cookies, and clones immutable upstream headers', async () => {
@@ -249,10 +331,14 @@ test('invalidates old cookies when SITE_PASSWORD rotates and rejects malformed c
   }
 });
 
-test('middleware, test file, and landing-page runbook obey prose hygiene', () => {
+test('middleware, test file, and landing-page runbook obey prose hygiene and document launch redeploy', () => {
+  const runbookPath = path.join(REPO_ROOT, '.agents', 'references', 'landing-page-demo.md');
+  const runbook = fs.readFileSync(runbookPath, 'utf8');
+  assert.match(runbook, /Remove at launch:[\s\S]*?redeploy/i);
+
   const files = [
     path.join(REPO_ROOT, 'site', 'functions', '_middleware.js'),
-    path.join(REPO_ROOT, '.agents', 'references', 'landing-page-demo.md'),
+    runbookPath,
     SELF_PATH,
   ];
   for (const filePath of files) {
