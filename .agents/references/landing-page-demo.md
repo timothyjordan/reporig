@@ -50,3 +50,11 @@ After previewing the output in `site/public/media/`, commit and push to trigger 
 git add site/public/media/demo.webm site/public/media/demo.mp4 site/public/media/demo-poster.png
 git commit -m "chore(site): refresh hero setup demo video"
 ```
+
+## Pre-launch password gate (Cloudflare Pages)
+
+`site/functions/_middleware.js` gates every request behind a styled password prompt whenever `SITE_PASSWORD` is configured in Cloudflare Pages:
+
+1. **Enable or rotate the password:** In Cloudflare Dashboard -> **Workers & Pages** -> **`reporig`** -> **Settings** -> **Variables and Secrets**, add a secret named `SITE_PASSWORD` for both **Production** and **Preview**, then redeploy (or push a commit).
+2. **Enforce fail-closed behavior:** Under **Settings** -> **Runtime** -> **Fail open / closed**, select **Fail closed** so static assets are never served unauthenticated if daily Functions quota is exhausted.
+3. **Remove at launch:** Delete `SITE_PASSWORD` from **Variables and Secrets** (the middleware immediately becomes a pass-through), and optionally delete `site/functions/_middleware.js` in a follow-up commit so static assets bypass Functions invocations entirely.
