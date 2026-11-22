@@ -1,11 +1,12 @@
 {
   "schemaVersion": 1,
   "reporigVersion": "0.1.3",
-  "updatedAt": "2026-11-20T17:24:30.426Z",
+  "updatedAt": "2026-11-22T23:12:58.537Z",
   "evaluatedUpgrades": [
     "2026-11-13-decouple-testbotpro",
     "2026-11-13-neutral-no-em-dashes",
     "2026-11-13-universal-harnesses",
+    "signal:command:build:npm run build",
     "signal:curated-skill:blader/humanizer",
     "signal:curated-skill:cloudflare/security-audit-skill",
     "signal:curated-skill:trailofbits/skills#appsec",

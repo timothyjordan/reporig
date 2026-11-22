@@ -50,3 +50,11 @@ After previewing the output in `site/public/media/`, commit and push to trigger 
 git add site/public/media/demo.webm site/public/media/demo.mp4 site/public/media/demo-poster.png
 git commit -m "chore(site): refresh hero setup demo video"
 ```
+
+## Pre-launch password gate (Cloudflare Workers and Pages)
+
+`site/worker.js` (paired with `site/wrangler.jsonc` when building from `site/` and root `wrangler.jsonc` when Cloudflare Workers Builds runs PR previews from `/`) and `site/functions/_middleware.js` (on Cloudflare Pages) gate every request behind a styled password prompt whenever `SITE_PASSWORD` is configured:
+
+1. **Build paths:** Production builds from `Root directory: site` using `site/wrangler.jsonc`, while root `package.json` (`scripts.build`) and root `wrangler.jsonc` provide an identical fallback when Cloudflare Workers Builds runs non-production branch previews from `/`.
+2. **Enable or rotate the password:** In Cloudflare Dashboard -> **Workers & Pages** -> **`reporig`** -> **Settings** -> **Variables and Secrets**, add a secret named `SITE_PASSWORD` on both **Production** and **Previews Base** (on Cloudflare Pages, also set **Settings -> Runtime -> Fail closed** and redeploy).
+3. **Remove at launch:** Delete `SITE_PASSWORD` from **Variables and Secrets** (redeploy if using Cloudflare Pages), and optionally remove `site/worker.js`, `site/functions/_middleware.js`, and the `"main"` / `"run_worker_first"` fields in both `wrangler.jsonc` and `site/wrangler.jsonc` so static assets bypass Worker invocations entirely.
