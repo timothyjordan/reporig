@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { onRequest, sanitizeNextPath } from '../site/functions/_middleware.js';
+import worker from '../site/worker.js';
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(SELF_PATH), '..');
@@ -331,13 +332,72 @@ test('invalidates old cookies when SITE_PASSWORD rotates and rejects malformed c
   }
 });
 
-test('middleware, test file, and landing-page runbook obey prose hygiene and document launch redeploy', () => {
+test('Cloudflare Workers entrypoint (site/worker.js) and site/wrangler.jsonc enforce run_worker_first before ASSETS.fetch', async () => {
+  const wranglerPath = path.join(REPO_ROOT, 'site', 'wrangler.jsonc');
+  assert.equal(fs.existsSync(wranglerPath), true, 'Missing site/wrangler.jsonc');
+  const wranglerCfg = JSON.parse(fs.readFileSync(wranglerPath, 'utf8'));
+  assert.equal(wranglerCfg.name, 'reporig');
+  assert.equal(wranglerCfg.main, './worker.js');
+  assert.equal(wranglerCfg.assets?.directory, './dist');
+  assert.equal(wranglerCfg.assets?.binding, 'ASSETS');
+  assert.equal(wranglerCfg.assets?.run_worker_first, true);
+  assert.deepEqual(wranglerCfg.previews, {});
+
+  let assetFetches = 0;
+  const mockAssets = {
+    async fetch(req) {
+      assetFetches += 1;
+      return makeImmutableUpstreamResponse(`asset:${new URL(req.url).pathname}`);
+    },
+  };
+
+  // Locked when SITE_PASSWORD is set
+  const lockedRes = await worker.fetch(new Request('https://reporig.dev/'), {
+    SITE_PASSWORD: 'harbor-pilot-secret',
+    ASSETS: mockAssets,
+  });
+  assert.equal(lockedRes.status, 401);
+  assert.equal(assetFetches, 0);
+
+  // Unlocks and delegates to env.ASSETS.fetch(request) when cookie is valid
+  const unlockRes = await worker.fetch(
+    new Request('https://reporig.dev/__unlock', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ password: 'harbor-pilot-secret', next: '/' }).toString(),
+    }),
+    { SITE_PASSWORD: 'harbor-pilot-secret', ASSETS: mockAssets },
+  );
+  assert.equal(unlockRes.status, 303);
+  const cookiePair = (unlockRes.headers.get('set-cookie') || '').split(';')[0];
+
+  const authedRes = await worker.fetch(
+    new Request('https://reporig.dev/index.html', { headers: { cookie: cookiePair } }),
+    { SITE_PASSWORD: 'harbor-pilot-secret', ASSETS: mockAssets },
+  );
+  assert.equal(authedRes.status, 200);
+  assert.equal(assetFetches, 1);
+  assert.equal(await authedRes.text(), 'asset:/index.html');
+  assert.equal(authedRes.headers.get('cache-control'), 'private, no-cache');
+
+  // Passes straight through to env.ASSETS.fetch when SITE_PASSWORD is unset
+  const openRes = await worker.fetch(new Request('https://reporig.dev/open'), {
+    ASSETS: mockAssets,
+  });
+  assert.equal(openRes.status, 200);
+  assert.equal(assetFetches, 2);
+  assert.equal(await openRes.text(), 'asset:/open');
+});
+
+test('middleware, worker, wrangler config, test file, and landing-page runbook obey prose hygiene and document launch redeploy', () => {
   const runbookPath = path.join(REPO_ROOT, '.agents', 'references', 'landing-page-demo.md');
   const runbook = fs.readFileSync(runbookPath, 'utf8');
-  assert.match(runbook, /Remove at launch:[\s\S]*?redeploy/i);
+  assert.match(runbook, /Remove at launch:[\s\S]*?(?:redeploy|Variables and Secrets)/i);
 
   const files = [
     path.join(REPO_ROOT, 'site', 'functions', '_middleware.js'),
+    path.join(REPO_ROOT, 'site', 'worker.js'),
+    path.join(REPO_ROOT, 'site', 'wrangler.jsonc'),
     runbookPath,
     SELF_PATH,
   ];

@@ -51,10 +51,10 @@ git add site/public/media/demo.webm site/public/media/demo.mp4 site/public/media
 git commit -m "chore(site): refresh hero setup demo video"
 ```
 
-## Pre-launch password gate (Cloudflare Pages)
+## Pre-launch password gate (Cloudflare Workers and Pages)
 
-`site/functions/_middleware.js` gates every request behind a styled password prompt whenever `SITE_PASSWORD` is configured in Cloudflare Pages:
+`site/worker.js` (with `site/wrangler.jsonc` `"run_worker_first": true` on Cloudflare Workers Static Assets) and `site/functions/_middleware.js` (on Cloudflare Pages) gate every request behind a styled password prompt whenever `SITE_PASSWORD` is configured:
 
-1. **Enable or rotate the password:** In Cloudflare Dashboard -> **Workers & Pages** -> **`reporig`** -> **Settings** -> **Variables and Secrets**, add a secret named `SITE_PASSWORD` for both **Production** and **Preview**, then redeploy (or push a commit).
-2. **Enforce fail-closed behavior:** Under **Settings** -> **Runtime** -> **Fail open / closed**, select **Fail closed** so static assets are never served unauthenticated if daily Functions quota is exhausted.
-3. **Remove at launch:** Delete `SITE_PASSWORD` from **Variables and Secrets** and redeploy the latest **Production** deployment (so the updated environment takes effect and the middleware becomes a pass-through), or push a commit deleting `site/functions/_middleware.js` so static assets bypass Functions invocations entirely.
+1. **Set Root directory on both Production and Previews:** In Cloudflare Dashboard -> **Workers & Pages** -> **`reporig`** -> **Settings** -> **Build**, confirm **Root directory** is set to `site` on both **Production** and **Previews Base** (otherwise PR preview builds run from `/` and fail with `Missing script: "build"`).
+2. **Enable or rotate the password:** Under **Settings** -> **Variables and Secrets**, add a secret named `SITE_PASSWORD` on both **Production** and **Previews Base** (on Cloudflare Pages, also set **Settings -> Runtime -> Fail closed** and redeploy).
+3. **Remove at launch:** Delete `SITE_PASSWORD` from **Variables and Secrets** (redeploy if using Cloudflare Pages), and optionally remove `site/worker.js`, `site/functions/_middleware.js`, and the `"main"` / `"run_worker_first"` fields in `site/wrangler.jsonc` so static assets bypass Worker invocations entirely.
