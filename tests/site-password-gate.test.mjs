@@ -405,7 +405,7 @@ test('Cloudflare Workers entrypoint (site/worker.js) and site/wrangler.jsonc enf
 test('middleware, worker, wrangler config, test file, and landing-page runbook obey prose hygiene and document launch redeploy', () => {
   const runbookPath = path.join(REPO_ROOT, '.agents', 'references', 'landing-page-demo.md');
   const runbook = fs.readFileSync(runbookPath, 'utf8');
-  assert.match(runbook, /Remove at launch:[\s\S]*?(?:redeploy|Variables and Secrets)/i);
+  assert.match(runbook, /Remove at launch:[\s\S]*?`wrangler\.jsonc`[\s\S]*?`site\/wrangler\.jsonc`/);
 
   const files = [
     path.join(REPO_ROOT, 'site', 'functions', '_middleware.js'),
