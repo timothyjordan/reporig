@@ -30,6 +30,7 @@
     "node": ">=20.0.0"
   },
   "scripts": {
+    "build": "npm --prefix site ci && npm --prefix site run build",
     "test": "node --test tests/*.test.mjs"
   },
   "keywords": [

@@ -380,6 +380,19 @@ test('Cloudflare Workers entrypoint (site/worker.js) and site/wrangler.jsonc enf
   assert.equal(await authedRes.text(), 'asset:/index.html');
   assert.equal(authedRes.headers.get('cache-control'), 'private, no-cache');
 
+  const rootWranglerPath = path.join(REPO_ROOT, 'wrangler.jsonc');
+  assert.equal(fs.existsSync(rootWranglerPath), true, 'Missing root wrangler.jsonc for Cloudflare PR preview builds');
+  const rootWranglerCfg = JSON.parse(fs.readFileSync(rootWranglerPath, 'utf8'));
+  assert.equal(rootWranglerCfg.name, 'reporig');
+  assert.equal(rootWranglerCfg.main, './site/worker.js');
+  assert.equal(rootWranglerCfg.assets?.directory, './site/dist');
+  assert.equal(rootWranglerCfg.assets?.binding, 'ASSETS');
+  assert.equal(rootWranglerCfg.assets?.run_worker_first, true);
+  assert.deepEqual(rootWranglerCfg.previews, {});
+
+  const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  assert.equal(rootPkg.scripts?.build, 'npm --prefix site ci && npm --prefix site run build');
+
   // Passes straight through to env.ASSETS.fetch when SITE_PASSWORD is unset
   const openRes = await worker.fetch(new Request('https://reporig.dev/open'), {
     ASSETS: mockAssets,
@@ -398,6 +411,7 @@ test('middleware, worker, wrangler config, test file, and landing-page runbook o
     path.join(REPO_ROOT, 'site', 'functions', '_middleware.js'),
     path.join(REPO_ROOT, 'site', 'worker.js'),
     path.join(REPO_ROOT, 'site', 'wrangler.jsonc'),
+    path.join(REPO_ROOT, 'wrangler.jsonc'),
     runbookPath,
     SELF_PATH,
   ];
