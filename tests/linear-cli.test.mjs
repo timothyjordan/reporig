@@ -1088,6 +1088,24 @@ test('resolveApiKey ignores git-tracked cwd key files while allowing untracked c
   assert.equal(untrackedRes.status, 0, `stderr: ${untrackedRes.stderr}`);
   const reqs = await server.getRequests();
   assert.equal(reqs.at(-1).headers.authorization, 'untracked-local-key');
+
+  // Regular file at ~/upload (ENOTDIR) or directory at ~/linear-key.txt (EISDIR) falls through to ~/.linear-key
+  const nonFileHome = createTempDir('linear-cli-enotdir-home-');
+  t.after(() => {
+    fs.rmSync(nonFileHome, { recursive: true, force: true });
+  });
+  fs.writeFileSync(path.join(nonFileHome, 'upload'), 'not a directory\n', 'utf8');
+  fs.mkdirSync(path.join(nonFileHome, 'linear-key.txt'));
+  fs.writeFileSync(path.join(nonFileHome, '.linear-key'), 'fallback-home-dot-key\n', 'utf8');
+  const enotdirRes = runLinearCli(['me', '--json'], {
+    apiUrl: server.url,
+    appDataDir,
+    homeDir: nonFileHome,
+    cwd: repoDir,
+  });
+  assert.equal(enotdirRes.status, 0, `stderr: ${enotdirRes.stderr}`);
+  const reqsAfter = await server.getRequests();
+  assert.equal(reqsAfter.at(-1).headers.authorization, 'fallback-home-dot-key');
 });
 
 test('linear-cli.mjs and linear-cli.test.mjs contain zero em dashes, zero spaced hyphens, and zero real API key prefixes', () => {

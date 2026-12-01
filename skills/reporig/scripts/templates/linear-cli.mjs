@@ -110,12 +110,16 @@ function resolveEnvPaths() {
   return { apiUrl, appDataDir, tokenPath };
 }
 
-function readOptionalKeyFile(filePath) {
+function readOptionalKeyFile(filePath, { ignoreNonFile = false } = {}) {
   try {
     const fileKey = fs.readFileSync(filePath, 'utf8').trim();
     return fileKey.length > 0 ? fileKey : null;
   } catch (err) {
-    if (!err || err.code === 'ENOENT') {
+    if (
+      !err ||
+      err.code === 'ENOENT' ||
+      (ignoreNonFile && (err.code === 'ENOTDIR' || err.code === 'EISDIR'))
+    ) {
       return null;
     }
     throw new Error(`Unable to read ${filePath}: ${err.message}`);
@@ -171,7 +175,9 @@ function resolveApiKey(tokenPath) {
   ];
 
   for (const candidatePath of homeCandidates) {
-    const candidateKey = readOptionalKeyFile(candidatePath);
+    const candidateKey = readOptionalKeyFile(candidatePath, {
+      ignoreNonFile: true,
+    });
     if (candidateKey !== null) {
       return candidateKey;
     }
@@ -183,7 +189,9 @@ function resolveApiKey(tokenPath) {
   ];
 
   for (const candidatePath of cwdCandidates) {
-    const candidateKey = readOptionalKeyFile(candidatePath);
+    const candidateKey = readOptionalKeyFile(candidatePath, {
+      ignoreNonFile: true,
+    });
     if (candidateKey !== null) {
       if (isGitTrackedFile(candidatePath, cwd)) {
         process.stderr.write(
