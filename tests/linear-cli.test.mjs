@@ -139,6 +139,21 @@ function parseFirstLimit(query, fieldName, defaultLimit = 50) {
   return m ? Math.min(Number(m[1]), 250) : defaultLimit;
 }
 
+const issueLabels = [
+  { id: 'label-tj-triage', name: 'triage', team: { id: 'team-tj', key: 'TJ', name: 'Core Engineering' } },
+  { id: 'label-tj-research', name: 'research', team: { id: 'team-tj', key: 'TJ', name: 'Core Engineering' } },
+  { id: 'label-sw-flight', name: 'flight', team: { id: 'team-sw', key: 'SW', name: 'Space Flight' } },
+  { id: 'label-ws-bug', name: 'Bug', team: null },
+];
+
+function resolveMockLabels(labelIds) {
+  if (!Array.isArray(labelIds)) return [];
+  return labelIds
+    .map((id) => issueLabels.find((l) => l.id === id))
+    .filter(Boolean)
+    .map(({ id, name }) => ({ id, name }));
+}
+
 const sampleIssue = {
   id: 'issue-uuid-42',
   identifier: 'TJ-42',
@@ -151,6 +166,9 @@ const sampleIssue = {
   team: teams[0],
   project: projects[0],
   assignee: viewer,
+  labels: {
+    nodes: [{ id: 'label-tj-research', name: 'research' }],
+  },
   comments: {
     nodes: [
       {
@@ -202,6 +220,7 @@ function handleRequest(record, res) {
               ? { id: input.projectId, name: 'Space Wars' }
               : null,
             assignee: input.assigneeId ? viewer : null,
+            labels: { nodes: resolveMockLabels(input.labelIds) },
           },
         },
       },
@@ -226,6 +245,10 @@ function handleRequest(record, res) {
               input.assigneeId === null
                 ? null
                 : (sampleIssue.assignee || viewer),
+            labels:
+              input.labelIds !== undefined
+                ? { nodes: resolveMockLabels(input.labelIds) }
+                : sampleIssue.labels,
           },
         },
       },
@@ -248,6 +271,12 @@ function handleRequest(record, res) {
         },
       },
     });
+    return;
+  }
+
+  if (/\\bissueLabels\\b/.test(query)) {
+    const limit = parseFirstLimit(query, 'issueLabels', 50);
+    sendJson({ data: { issueLabels: { nodes: issueLabels.slice(0, limit) } } });
     return;
   }
 
@@ -1142,6 +1171,127 @@ test('resolveApiKey ignores git-tracked cwd key files while allowing untracked c
   assert.equal(enotdirRes.status, 0, `stderr: ${enotdirRes.stderr}`);
   const reqsAfter = await server.getRequests();
   assert.equal(reqsAfter.at(-1).headers.authorization, 'fallback-home-dot-key');
+});
+
+test('labels command and --label/--add-label flags work across create, update, issues, and view', async (t) => {
+  const appDataDir = createTempDir('linear-cli-labels-');
+  const server = await startMockLinearServer('default');
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  const opts = {
+    apiUrl: server.url,
+    appDataDir,
+    apiKey: 'lin_test_123',
+  };
+
+  // 1. labels --team TJ returns team TJ labels plus workspace-wide Bug, excluding SW labels
+  const labelsRes = runLinearCli(['labels', '--team', 'TJ', '--json'], opts);
+  assert.equal(labelsRes.status, 0, `stderr: ${labelsRes.stderr}`);
+  const tjLabels = JSON.parse(labelsRes.stdout);
+  assert.deepEqual(
+    tjLabels.map((l) => l.name),
+    ['triage', 'research', 'Bug'],
+  );
+
+  // 2. create with repeated and comma-separated --label deduplicates labelIds and respects --assignee none
+  const createRes = runLinearCli(
+    [
+      'create',
+      '--title',
+      'Weekly triage item',
+      '--project',
+      'Space Wars',
+      '--team',
+      'TJ',
+      '--assignee',
+      'none',
+      '--label',
+      'triage, Bug',
+      '--label',
+      'TRIAGE',
+      '--json',
+    ],
+    opts,
+  );
+  assert.equal(createRes.status, 0, `stderr: ${createRes.stderr}`);
+  const created = JSON.parse(createRes.stdout);
+  assert.deepEqual(
+    created.labels.nodes.map((l) => l.name),
+    ['triage', 'Bug'],
+  );
+
+  // 3. update --add-label merges with existing sampleIssue label (research)
+  const addLabelRes = runLinearCli(
+    ['update', 'TJ-42', '--add-label', 'triage', '--json'],
+    opts,
+  );
+  assert.equal(addLabelRes.status, 0, `stderr: ${addLabelRes.stderr}`);
+  const added = JSON.parse(addLabelRes.stdout);
+  assert.deepEqual(
+    added.labels.nodes.map((l) => l.id),
+    ['label-tj-research', 'label-tj-triage'],
+  );
+
+  // 4. update --label replaces labels
+  const replaceLabelRes = runLinearCli(
+    ['update', 'TJ-42', '--label', 'Bug', '--json'],
+    opts,
+  );
+  assert.equal(replaceLabelRes.status, 0, `stderr: ${replaceLabelRes.stderr}`);
+  const replaced = JSON.parse(replaceLabelRes.stdout);
+  assert.deepEqual(
+    replaced.labels.nodes.map((l) => l.id),
+    ['label-ws-bug'],
+  );
+
+  // 5. passing both --label and --add-label fails fast
+  const conflictRes = runLinearCli(
+    ['update', 'TJ-42', '--label', 'Bug', '--add-label', 'triage'],
+    opts,
+  );
+  assert.equal(conflictRes.status, 1);
+  assert.match(conflictRes.stderr, /Cannot combine --label and --add-label/i);
+
+  // 6. issues --label passes filter and returns labels; view prints Labels line
+  const issuesRes = runLinearCli(
+    ['issues', '--project', 'Space Wars', '--team', 'TJ', '--label', 'triage', '--json'],
+    opts,
+  );
+  assert.equal(issuesRes.status, 0, `stderr: ${issuesRes.stderr}`);
+  const listedIssues = JSON.parse(issuesRes.stdout);
+  assert.ok(Array.isArray(listedIssues[0].labels.nodes));
+
+  const viewRes = runLinearCli(['view', 'TJ-42'], opts);
+  assert.equal(viewRes.status, 0, `stderr: ${viewRes.stderr}`);
+  assert.match(viewRes.stdout, /Labels: research/);
+
+  // 7. unknown label fails with clear error listing available labels
+  const badLabelRes = runLinearCli(
+    ['create', '--title', 'Bad label', '--team', 'TJ', '--label', 'nonexistent'],
+    opts,
+  );
+  assert.equal(badLabelRes.status, 1);
+  assert.match(badLabelRes.stderr, /nonexistent/);
+  assert.match(badLabelRes.stderr, /triage/);
+
+  const reqs = await server.getRequests();
+  const createReq = reqs.find((r) => /issueCreate/.test(r.body?.query ?? ''));
+  assert.deepEqual(createReq.body.variables.input.labelIds, [
+    'label-tj-triage',
+    'label-ws-bug',
+  ]);
+  assert.equal('assigneeId' in createReq.body.variables.input, false);
+
+  const issuesReq = reqs.find(
+    (r) => /\bissues\b/.test(r.body?.query ?? '') && r.body?.variables?.filter?.labels,
+  );
+  assert.ok(issuesReq, 'Expected issues request with labels filter');
+  assert.deepEqual(issuesReq.body.variables.filter.labels, {
+    some: { id: { in: ['label-tj-triage'] } },
+  });
 });
 
 test('linear-cli.mjs and linear-cli.test.mjs contain zero em dashes, zero spaced hyphens, and zero real API key prefixes', () => {
