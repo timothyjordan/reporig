@@ -905,6 +905,12 @@ test('computeGitignoreUpdate handles includeCliFallback true vs false idempotent
   );
   assert.equal(cleanWithoutFallback.shouldUpdate, false);
 
+  // When issue tracker is not linear, includeCliFallback: true does not add Linear key files
+  const nonLinearWithFlag = computeGitignoreUpdate('.env*\n!.env.example\n', {
+    providers: { issues: { id: 'github-issues', includeCliFallback: true } },
+  });
+  assert.equal(nonLinearWithFlag.shouldUpdate, false);
+
   // Drift detection flags .gitignore, linear-cli.mjs, and linear-cli-shim.md
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-linear-drift-'));
   try {

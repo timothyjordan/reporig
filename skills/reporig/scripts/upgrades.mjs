@@ -44,7 +44,9 @@ function isDirectory(targetPath) {
 }
 
 export function computeGitignoreUpdate(existingContent, cfg) {
-  const includeLinearKeys = cfg?.providers?.issues?.includeCliFallback === true;
+  const includeLinearKeys =
+    cfg?.providers?.issues?.id === 'linear' &&
+    cfg?.providers?.issues?.includeCliFallback === true;
 
   if (existingContent === null || existingContent === undefined) {
     const initialLines = includeLinearKeys
