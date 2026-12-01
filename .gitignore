@@ -8,3 +8,5 @@ node_modules/
 site/node_modules/
 site/dist/
 site/.astro/
+linear-key.txt
+.linear-key

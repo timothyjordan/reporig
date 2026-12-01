@@ -1392,7 +1392,7 @@ async function handleApply(restArgs) {
       ? `AGENTS.md contains broken file or directory pointers: ${pointerValidation.brokenPointers.map((b) => `${b.path} (line ${b.line})`).join(', ')}.`
       : null;
 
-  const gitignoreCheck = computeGitignoreUpdate(existingGitignore);
+  const gitignoreCheck = computeGitignoreUpdate(existingGitignore, config);
   const eslintWarning = checkEslintIgnoreHygiene(cwd);
   const agentsMdWarnings = [
     ...agentsMdResult.warnings,
