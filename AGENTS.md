@@ -39,7 +39,7 @@
 
 6. **Commit and push cadence:** Commit atomically after each completed plan task; push the feature branch once all planned tasks and local checks pass.
 
-7. **PR and merge gate:** Push the branch, provide step-by-step local test instructions (starting the dev server when applicable), and wait for explicit human sign-off on that test run before opening a PR via GitHub MCP or `gh pr create`; never merge without explicit user approval. Confirm GitHub Actions checks pass.
+7. **PR and merge gate:** Push the feature branch and open a PR via GitHub MCP or `gh pr create` with step-by-step verification instructions, wait for roborev review and CI checks, fix any reported issues until both are green, then stop and notify the user for testing before merge. never merge without explicit user approval. Confirm GitHub Actions checks pass.
 
 8. **Issue tracking:** Track all work in Linear (project: `reporig`) through `Todo` -> `In Progress` -> `In Review` -> `Done`. Reference exact issue IDs in commits and PRs only when directly addressed.
 
@@ -51,7 +51,6 @@
   2. Edit applied database migrations or public API contracts.
   3. Modify CI/CD workflows or deployment configurations.
   4. Modify any sibling or external repository.
-  5. Open a pull request only after explicit human sign-off on local verification.
 - **Never (hard stops):**
   1. Commit, print, or expose `.env` files, API keys, tokens, or secrets.
   2. Hand-edit lockfiles or generated directories instead of running the package manager or generator.
