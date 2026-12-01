@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -121,6 +122,18 @@ function readOptionalKeyFile(filePath) {
   }
 }
 
+function isGitTrackedFile(filePath, cwd) {
+  try {
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', filePath], {
+      cwd,
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function resolveApiKey(tokenPath) {
   const envKey = (process.env.LINEAR_API_KEY || '').trim();
   if (envKey.length > 0) {
@@ -150,18 +163,34 @@ function resolveApiKey(tokenPath) {
 
   const homeDir = os.homedir();
   const cwd = process.cwd();
-  const candidatePaths = [
+  const homeCandidates = [
     path.join(homeDir, 'upload', 'linear-key.txt'),
     path.join(homeDir, 'upload', '.linear-key'),
     path.join(homeDir, 'linear-key.txt'),
     path.join(homeDir, '.linear-key'),
+  ];
+
+  for (const candidatePath of homeCandidates) {
+    const candidateKey = readOptionalKeyFile(candidatePath);
+    if (candidateKey !== null) {
+      return candidateKey;
+    }
+  }
+
+  const cwdCandidates = [
     path.join(cwd, 'linear-key.txt'),
     path.join(cwd, '.linear-key'),
   ];
 
-  for (const candidatePath of candidatePaths) {
+  for (const candidatePath of cwdCandidates) {
     const candidateKey = readOptionalKeyFile(candidatePath);
     if (candidateKey !== null) {
+      if (isGitTrackedFile(candidatePath, cwd)) {
+        process.stderr.write(
+          `Ignoring git-tracked key file ${candidatePath} (Linear key files must not be tracked in git).\n`,
+        );
+        continue;
+      }
       return candidateKey;
     }
   }

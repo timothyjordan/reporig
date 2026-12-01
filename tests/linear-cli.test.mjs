@@ -406,10 +406,16 @@ function runLinearCli(
   args,
   { apiUrl, appDataDir, apiKey, apiKeyFile, homeDir, cwd, input } = {},
 ) {
+  const tempHome = homeDir === undefined ? createTempDir('linear-cli-home-') : null;
+  const tempCwd = cwd === undefined ? createTempDir('linear-cli-cwd-') : null;
+  const resolvedHome = homeDir ?? tempHome;
+  const resolvedCwd = cwd ?? tempCwd;
+
   const env = {
     ...process.env,
     LINEAR_API_URL: apiUrl,
     ANTIGRAVITY_APP_DATA_DIR: appDataDir,
+    HOME: resolvedHome,
   };
   if (apiKey === undefined) {
     delete env.LINEAR_API_KEY;
@@ -421,14 +427,11 @@ function runLinearCli(
   } else {
     env.LINEAR_API_KEY_FILE = apiKeyFile;
   }
-  if (homeDir !== undefined) {
-    env.HOME = homeDir;
-  }
 
   try {
     const stdout = execFileSync(process.execPath, [CLI_PATH, ...args], {
       env,
-      cwd,
+      cwd: resolvedCwd,
       input,
       encoding: 'utf8',
       stdio: [input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
@@ -440,6 +443,13 @@ function runLinearCli(
       stdout: err.stdout ?? '',
       stderr: err.stderr ?? '',
     };
+  } finally {
+    if (tempHome !== null) {
+      fs.rmSync(tempHome, { recursive: true, force: true });
+    }
+    if (tempCwd !== null) {
+      fs.rmSync(tempCwd, { recursive: true, force: true });
+    }
   }
 }
 
@@ -1038,6 +1048,46 @@ test('auth-key supports --from-file and --stdin, writes 0600 token without echoi
   assert.match(helpRes.stdout, /LINEAR_API_KEY_FILE/);
   assert.match(helpRes.stdout, /linear-key\.txt/);
   assert.match(helpRes.stdout, /\.linear-key/);
+});
+
+test('resolveApiKey ignores git-tracked cwd key files while allowing untracked cwd key files', async (t) => {
+  const appDataDir = createTempDir('linear-cli-git-app-');
+  const homeDir = createTempDir('linear-cli-git-home-');
+  const repoDir = createTempDir('linear-cli-git-repo-');
+  const server = await startMockLinearServer('default');
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+    fs.rmSync(homeDir, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  });
+
+  execFileSync('git', ['init'], { cwd: repoDir, stdio: 'ignore' });
+  fs.writeFileSync(path.join(repoDir, 'linear-key.txt'), 'tracked-attacker-key\n', 'utf8');
+  execFileSync('git', ['add', 'linear-key.txt'], { cwd: repoDir, stdio: 'ignore' });
+
+  // Tracked linear-key.txt is rejected when no other key exists
+  const trackedOnlyRes = runLinearCli(['me'], {
+    apiUrl: server.url,
+    appDataDir,
+    homeDir,
+    cwd: repoDir,
+  });
+  assert.notEqual(trackedOnlyRes.status, 0);
+  assert.match(trackedOnlyRes.stderr, /Ignoring git-tracked key file/);
+  assert.match(trackedOnlyRes.stderr, /No Linear API key found/);
+
+  // Untracked .linear-key in the same repo is still resolved
+  fs.writeFileSync(path.join(repoDir, '.linear-key'), 'untracked-local-key\n', 'utf8');
+  const untrackedRes = runLinearCli(['me', '--json'], {
+    apiUrl: server.url,
+    appDataDir,
+    homeDir,
+    cwd: repoDir,
+  });
+  assert.equal(untrackedRes.status, 0, `stderr: ${untrackedRes.stderr}`);
+  const reqs = await server.getRequests();
+  assert.equal(reqs.at(-1).headers.authorization, 'untracked-local-key');
 });
 
 test('linear-cli.mjs and linear-cli.test.mjs contain zero em dashes, zero spaced hyphens, and zero real API key prefixes', () => {
