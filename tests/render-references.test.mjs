@@ -193,6 +193,9 @@ test('writes all 4 reference files for full config with clean prose, zero key le
   assert.match(shimMd, /Todo.*In Progress.*In Review.*Done/);
   assert.match(shimMd, /linear me/);
   assert.match(shimMd, /linear projects/);
+  assert.match(shimMd, /linear labels/);
+  assert.match(shimMd, /--label/);
+  assert.match(shimMd, /--add-label/);
   assert.match(shimMd, /Orbital Console/);
 
   assert.equal(
