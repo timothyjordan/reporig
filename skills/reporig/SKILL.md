@@ -182,17 +182,20 @@ Present the curated spine and craft/verification catalog using smart defaults fr
 
 ## Update Mode (`mode === "update"`)
 
-1. **Step 1 (Check upstream updates and sync self-vendored `reporig` first when outdated):**
+1. **Step 1 (Check upstream updates and self-update vendored `reporig` first when outdated):**
    1. Run upstream update inspection:
       ```bash
       node <skill-dir>/scripts/cli.mjs check-updates --cwd <repo>
       ```
       (Pass `--self-url <url|none>` only when directed to check a custom self-repo remote or skip remote self-checks.)
-   2. If `updates` contains `source === "timothyjordan/reporig"` with `hasUpdate: true`, inform the user (`currentSha` -> `remoteSha`) and ask to refresh `.agents/skills/reporig` first:
-      ```bash
-      node <skill-dir>/scripts/cli.mjs update-skills --cwd <repo> --packs timothyjordan/reporig
-      ```
-      When updated, set `<skill-dir>` to `<repo>/.agents/skills/reporig` for the rest of the run so `check-upgrades`, `validate`, and `apply` use the newly fetched rules.
+   2. If `updates` contains `source === "timothyjordan/reporig"` with `hasUpdate: true` (and the run is not a read-only update check):
+      1. Refresh `.agents/skills/reporig` (and `.agents/skills/reporig-audit`) first before evaluating upgrades or updating other packs, and report the updated SHA (`currentSha` -> `remoteSha`) to the user:
+         ```bash
+         node <skill-dir>/scripts/cli.mjs update-skills --cwd <repo> --packs timothyjordan/reporig
+         ```
+         If the self-update fails because the remote is unreachable, report the error and ask whether to retry or continue with the currently installed version.
+      2. Immediately set `<skill-dir>` to `<repo>/.agents/skills/reporig` and re-read `<repo>/.agents/skills/reporig/SKILL.md` so both the Update Mode playbook instructions and `cli.mjs` (`check-upgrades`, `draft-upgrades`, `validate`, `apply`, and remaining pack updates) run at the latest version.
+      3. Continue the update flow from **Step 2** using the newly loaded `SKILL.md` and updated `<skill-dir>` (do not re-run the Step 1 self-update).
 2. **Step 2 (Evaluate `reporig` improvements, deprecations, and new options):**
    1. Run upgrade check:
       ```bash
@@ -227,10 +230,6 @@ Present the curated spine and craft/verification catalog using smart defaults fr
          Remove the temporary `<draft-json>` file after `apply` succeeds, and apply any accepted `externalActions` (such as adding `.agents/**` to ESLint `ignores`).
    3. Else if `hasRecommendations` was `true` and the user vetoed all `requiresApply` items with zero manual edits:
       1. Apply any accepted `externalActions` if present, then run `ack-upgrades`:
-         ```bash
-         node <skill-dir>/scripts/cli.mjs ack-upgrades --cwd <repo>
-         ```
-         This saves vetoed IDs in `.agents/reporig.json` without mutating `AGENTS.md` or `.agents/references/*`.
          ```bash
          node <skill-dir>/scripts/cli.mjs ack-upgrades --cwd <repo>
          ```
@@ -333,7 +332,7 @@ When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecede
 | "This brownfield repo already has `AGENTS.md`, `CLAUDE.md`, and `.agents/skills/*`, so I will hand-edit `AGENTS.md` or write `.agents/references/*.md` directly before `apply`." | Manual edits bypass `--dry-run` previews, pointer checks, line budgets, case normalization, and failure rollback. Write reconciled prose to scratch files outside `<repo>` and pass `--non-managed-header`, `--write-reference`, `--write-scoped-agents`, `--replace-claude-md`, `--adopt-skills`, `--migrate-claude-skills`, `--prune-skills`, and `--remove-legacy-files` to `cli.mjs apply`. |
 | "I will hand-edit `~/.config/reporig/profiles.json` or offer to save a profile without checking `profiles match`." | Hand-diffing profiles leaks repo-specific fields and nags users when an identical profile already exists. Always use `node <skill-dir>/scripts/cli.mjs profiles list|draft|match|save|delete` and only offer to save when `matched` is `false`. |
 | "I will skip running `check-upgrades` on Update Mode." | Skipping `check-upgrades` leaves repositories on obsolete settings, misses new workflow capabilities, and fails to record evaluated advisories. Always run `node <skill-dir>/scripts/cli.mjs check-upgrades --cwd <repo>`. |
-| "I will run `check-upgrades` before refreshing outdated self-vendored `reporig`." | Running `check-upgrades` using stale local rules misses newly added upstream advisories. Always check updates and refresh `timothyjordan/reporig` first when outdated so `<skill-dir>` runs the latest upgrade rules. |
+| "I will run `check-upgrades` before refreshing outdated self-vendored `reporig`, or skip re-reading `SKILL.md` after updating it." | Running `check-upgrades` or following stale playbook steps misses newly added upstream advisories and workflow changes. Always refresh `timothyjordan/reporig` first when outdated, re-read `<repo>/.agents/skills/reporig/SKILL.md`, and run Steps 2 onward with the updated `<skill-dir>`. |
 
 ## Red Flags: Stop and Run `cli.mjs`
 
