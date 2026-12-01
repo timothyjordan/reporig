@@ -671,7 +671,8 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   assert.equal(cfg.project.commands.testUnit, 'npm test');
   assert.deepEqual(cfg.harnesses, []);
   assert.equal(cfg.sdlc.preset, 'adversarial-zero-trust');
-  assert.equal(cfg.sdlc.prGate, 'local-test-before-pr');
+  assert.equal(cfg.sdlc.prGate, 'custom');
+  assert.match(cfg.sdlc.prGateCustom ?? '', /roborev/i);
   assert.equal(cfg.sdlc.mergeGate, 'explicit-user-approval');
   assert.equal(cfg.sdlc.issueCadence, 'all-work');
   assert.ok(

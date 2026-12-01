@@ -15,7 +15,8 @@ function getPackedPaths() {
     encoding: 'utf8',
     timeout: 30000,
   });
-  const [packEntry] = JSON.parse(stdout);
+  const parsed = JSON.parse(stdout);
+  const packEntry = Array.isArray(parsed) ? parsed[0] : Object.values(parsed ?? {})[0];
   assert.ok(packEntry && Array.isArray(packEntry.files), 'Expected npm pack JSON files array');
   return packEntry.files.map((file) => file.path);
 }

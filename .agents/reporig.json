@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "reporigVersion": "0.1.3",
-  "updatedAt": "2026-12-01T04:55:13.077Z",
+  "updatedAt": "2026-12-01T23:17:05.342Z",
   "evaluatedUpgrades": [
     "2026-11-13-decouple-testbotpro",
     "2026-11-13-neutral-no-em-dashes",
@@ -35,8 +35,8 @@
     "e2eTool": "none",
     "commitCadence": "per-task",
     "pushCadence": "when-all-tasks-complete",
-    "prGate": "local-test-before-pr",
-    "prGateCustom": null,
+    "prGate": "custom",
+    "prGateCustom": "Push the feature branch and open a PR via GitHub MCP or `gh pr create` with step-by-step verification instructions, wait for roborev review and CI checks, fix any reported issues until both are green, then stop and notify the user for testing before merge",
     "mergeGate": "explicit-user-approval",
     "issueCadence": "all-work",
     "autonomy": {
@@ -158,8 +158,8 @@
         "installedDirs": [
           "writing-guidelines"
         ],
-        "commitSha": "1a2c79d4e6c4a2283dc2c614b6538cbe1ed5ca62",
-        "installedAt": "2026-11-20T17:24:29.987Z"
+        "commitSha": "5a37a6329fbad3666c3207392a6a7c0110e92efb",
+        "installedAt": "2026-12-01T23:10:45.915Z"
       },
       {
         "source": "pbakaus/impeccable",
@@ -168,8 +168,8 @@
         "installedDirs": [
           "impeccable"
         ],
-        "commitSha": "b49177d32788f2dc585c42831d845dacf1ebed2c",
-        "installedAt": "2026-11-20T17:24:29.987Z"
+        "commitSha": "e6337ac1b950fffdc5df80c4fe818a2a7b28ae29",
+        "installedAt": "2026-12-01T23:10:45.915Z"
       }
     ],
     "spinePrecedence": null
