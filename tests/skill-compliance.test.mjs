@@ -312,6 +312,36 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
     /timothyjordan\/reporig[\s\S]{0,160}first|first[\s\S]{0,160}timothyjordan\/reporig/i,
     'Expected Update Mode Step 1 to refresh timothyjordan/reporig first when outdated',
   );
+  const step1Match = updateModeSection.match(
+    /1\.\s+\*\*Step 1[\s\S]*?(?=\n2\.\s+\*\*Step 2)/,
+  );
+  assert.ok(step1Match, 'Expected Update Mode Step 1 section in SKILL.md');
+  const step1Section = step1Match[0];
+  assert.equal(
+    /ask\s+to\s+refresh\s+`?\.agents\/skills\/reporig/i.test(step1Section),
+    false,
+    'Update Mode Step 1 must refresh outdated vendored reporig automatically instead of pausing to ask first',
+  );
+  assert.match(
+    step1Section,
+    /read-only/i,
+    'Expected Update Mode Step 1 to avoid mutating vendored reporig during read-only update checks',
+  );
+  assert.match(
+    step1Section,
+    /re-read\s+`<repo>\/\.agents\/skills\/reporig\/SKILL\.md`/i,
+    'Expected Update Mode Step 1 to instruct re-reading <repo>/.agents/skills/reporig/SKILL.md after self-updating',
+  );
+  assert.match(
+    step1Section,
+    /Step 2/i,
+    'Expected Update Mode Step 1 to instruct continuing from Step 2 with the newly loaded SKILL.md',
+  );
+  assert.equal(
+    (updateModeSection.match(/cli\.mjs ack-upgrades --cwd <repo>/g) ?? []).length,
+    1,
+    'Expected Update Mode Step 3 to include the ack-upgrades command once without duplication',
+  );
 
   // Update Mode Step 2 must present vetoItems as a line-item veto list and questionnaireItems in questionnaire format
   assert.match(
@@ -422,6 +452,15 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
 
   // Anti-rationalization table
   assert.match(content, /\|[\s\S]*Excuse|Rationalization[\s\S]*\|/i);
+  const antiRationalizationMatch = content.match(
+    /## Anti-Rationalization Table[\s\S]*?(?=\n## |\s*$)/,
+  );
+  assert.ok(antiRationalizationMatch, 'Expected ## Anti-Rationalization Table section in SKILL.md');
+  assert.match(
+    antiRationalizationMatch[0],
+    /re-read\s+`<repo>\/\.agents\/skills\/reporig\/SKILL\.md`/i,
+    'Expected Anti-Rationalization Table to cover re-reading <repo>/.agents/skills/reporig/SKILL.md after self-updating',
+  );
 });
 
 test('skills/reporig/SKILL.md and README.md cover brownfield inventory, reconciliation options, CLI flags, and non-interactive defaults', () => {
