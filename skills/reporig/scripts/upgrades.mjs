@@ -43,11 +43,18 @@ function isDirectory(targetPath) {
   }
 }
 
-export function computeGitignoreUpdate(existingContent) {
+export function computeGitignoreUpdate(existingContent, cfg) {
+  const includeLinearKeys =
+    cfg?.providers?.issues?.id === 'linear' &&
+    cfg?.providers?.issues?.includeCliFallback === true;
+
   if (existingContent === null || existingContent === undefined) {
+    const initialLines = includeLinearKeys
+      ? ['.env*', '!.env.example', 'linear-key.txt', '.linear-key']
+      : ['.env*', '!.env.example'];
     return {
       shouldUpdate: true,
-      content: '.env*\n!.env.example\n',
+      content: `${initialLines.join('\n')}\n`,
     };
   }
 
@@ -58,6 +65,8 @@ export function computeGitignoreUpdate(existingContent) {
 
   let lastEnvGlobIndex = -1;
   let lastEnvExampleIndex = -1;
+  let hasLinearKeyTxt = false;
+  let hasDotLinearKey = false;
 
   for (let i = 0; i < nonCommentLines.length; i += 1) {
     const entry = nonCommentLines[i];
@@ -65,20 +74,43 @@ export function computeGitignoreUpdate(existingContent) {
       lastEnvGlobIndex = i;
     } else if (entry === '!.env.example' || entry === '!**/.env.example') {
       lastEnvExampleIndex = i;
+    } else if (
+      entry === 'linear-key.txt' ||
+      entry === '/linear-key.txt' ||
+      entry === '**/linear-key.txt'
+    ) {
+      hasLinearKeyTxt = true;
+    } else if (
+      entry === '.linear-key' ||
+      entry === '/.linear-key' ||
+      entry === '**/.linear-key'
+    ) {
+      hasDotLinearKey = true;
     }
   }
 
-  if (lastEnvGlobIndex !== -1 && lastEnvExampleIndex > lastEnvGlobIndex) {
+  const linesToAppend = [];
+  if (lastEnvGlobIndex === -1) {
+    linesToAppend.push('.env*', '!.env.example');
+  } else if (lastEnvExampleIndex <= lastEnvGlobIndex) {
+    linesToAppend.push('!.env.example');
+  }
+
+  if (includeLinearKeys) {
+    if (!hasLinearKeyTxt) {
+      linesToAppend.push('linear-key.txt');
+    }
+    if (!hasDotLinearKey) {
+      linesToAppend.push('.linear-key');
+    }
+  }
+
+  if (linesToAppend.length === 0) {
     return {
       shouldUpdate: false,
       content: existingContent,
     };
   }
-
-  const linesToAppend =
-    lastEnvGlobIndex === -1
-      ? ['.env*', '!.env.example']
-      : ['!.env.example'];
 
   let nextContent;
   if (existingContent.length === 0) {
@@ -359,7 +391,7 @@ function detectManagedFilesDrift(cwd, config) {
   // 3. .gitignore
   const gitignorePath = path.join(cwd, '.gitignore');
   const existingGitignore = isFile(gitignorePath) ? fs.readFileSync(gitignorePath, 'utf8') : null;
-  const gitignoreCheck = computeGitignoreUpdate(existingGitignore);
+  const gitignoreCheck = computeGitignoreUpdate(existingGitignore, config);
   if (gitignoreCheck.shouldUpdate) {
     driftedPaths.push('.gitignore');
   }

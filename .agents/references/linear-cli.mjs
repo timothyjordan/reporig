@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,7 +7,7 @@ import process from 'node:process';
 
 const DEFAULT_API_URL = 'https://api.linear.app/graphql';
 
-const BOOLEAN_FLAGS = new Set(['json', 'help']);
+const BOOLEAN_FLAGS = new Set(['json', 'help', 'stdin']);
 const VALUE_FLAGS = new Set([
   'team',
   'project',
@@ -18,6 +19,7 @@ const VALUE_FLAGS = new Set([
   'description-file',
   'priority',
   'parent',
+  'from-file',
 ]);
 
 function printUsage() {
@@ -26,6 +28,8 @@ function printUsage() {
     '',
     'Commands:',
     '  auth-key <YOUR_LINEAR_API_KEY>               Verify key and save linear-token (0600)',
+    '  auth-key --from-file <path>                  Read key from file, verify, and save linear-token (0600)',
+    '  auth-key --stdin                             Read key from stdin, verify, and save linear-token (0600)',
     '  me | whoami [--json]                         Show authenticated Linear user',
     '  teams [--json]                               List workspace teams',
     '  projects [--json]                            List workspace projects',
@@ -37,6 +41,13 @@ function printUsage() {
     '  update <ISSUE-ID> [options] [--json]         Update issue fields',
     '  comment <ISSUE-ID> "<text>" [--json]         Add a comment to an issue',
     '  graphql "<query>" [\'{"var":"val"}\']          Execute raw GraphQL query or mutation',
+    '',
+    'API key resolution order:',
+    '  1. LINEAR_API_KEY environment variable',
+    '  2. LINEAR_API_KEY_FILE environment variable (path to a key file)',
+    '  3. <APP_DATA_DIR>/linear-token (saved by linear auth-key)',
+    '  4. Mounted or staged key files: ~/upload/linear-key.txt, ~/upload/.linear-key,',
+    '     ~/linear-key.txt, ~/.linear-key, ./linear-key.txt, ./.linear-key',
   ];
   process.stdout.write(`${lines.join('\n')}\n`);
 }
@@ -99,23 +110,101 @@ function resolveEnvPaths() {
   return { apiUrl, appDataDir, tokenPath };
 }
 
+function readOptionalKeyFile(filePath, { ignoreNonFile = false } = {}) {
+  try {
+    const fileKey = fs.readFileSync(filePath, 'utf8').trim();
+    return fileKey.length > 0 ? fileKey : null;
+  } catch (err) {
+    if (
+      !err ||
+      err.code === 'ENOENT' ||
+      (ignoreNonFile && (err.code === 'ENOTDIR' || err.code === 'EISDIR'))
+    ) {
+      return null;
+    }
+    throw new Error(`Unable to read ${filePath}: ${err.message}`);
+  }
+}
+
+function isGitTrackedFile(filePath, cwd) {
+  try {
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', filePath], {
+      cwd,
+      stdio: 'ignore',
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function resolveApiKey(tokenPath) {
   const envKey = (process.env.LINEAR_API_KEY || '').trim();
   if (envKey.length > 0) {
     return envKey;
   }
-  try {
-    const fileKey = fs.readFileSync(tokenPath, 'utf8').trim();
-    if (fileKey.length > 0) {
-      return fileKey;
+
+  const keyFileEnv = (process.env.LINEAR_API_KEY_FILE || '').trim();
+  if (keyFileEnv.length > 0) {
+    let fileKey;
+    try {
+      fileKey = fs.readFileSync(keyFileEnv, 'utf8').trim();
+    } catch (err) {
+      throw new Error(
+        `Unable to read LINEAR_API_KEY_FILE (${keyFileEnv}): ${err.message}`,
+      );
     }
-  } catch (err) {
-    if (!err || err.code !== 'ENOENT') {
-      throw new Error(`Unable to read ${tokenPath}: ${err.message}`);
+    if (fileKey.length === 0) {
+      throw new Error(`LINEAR_API_KEY_FILE (${keyFileEnv}) is empty.`);
+    }
+    return fileKey;
+  }
+
+  const savedToken = readOptionalKeyFile(tokenPath);
+  if (savedToken !== null) {
+    return savedToken;
+  }
+
+  const homeDir = os.homedir();
+  const cwd = process.cwd();
+  const homeCandidates = [
+    path.join(homeDir, 'upload', 'linear-key.txt'),
+    path.join(homeDir, 'upload', '.linear-key'),
+    path.join(homeDir, 'linear-key.txt'),
+    path.join(homeDir, '.linear-key'),
+  ];
+
+  for (const candidatePath of homeCandidates) {
+    const candidateKey = readOptionalKeyFile(candidatePath, {
+      ignoreNonFile: true,
+    });
+    if (candidateKey !== null) {
+      return candidateKey;
     }
   }
+
+  const cwdCandidates = [
+    path.join(cwd, 'linear-key.txt'),
+    path.join(cwd, '.linear-key'),
+  ];
+
+  for (const candidatePath of cwdCandidates) {
+    const candidateKey = readOptionalKeyFile(candidatePath, {
+      ignoreNonFile: true,
+    });
+    if (candidateKey !== null) {
+      if (isGitTrackedFile(candidatePath, cwd)) {
+        process.stderr.write(
+          `Ignoring git-tracked key file ${candidatePath} (Linear key files must not be tracked in git).\n`,
+        );
+        continue;
+      }
+      return candidateKey;
+    }
+  }
+
   throw new Error(
-    'No Linear API key found. Set LINEAR_API_KEY or run: linear auth-key <YOUR_LINEAR_API_KEY>',
+    'No Linear API key found. Set LINEAR_API_KEY or LINEAR_API_KEY_FILE, mount linear-key.txt or .linear-key (in ~/upload/, ~/, or the current directory), or run: linear auth-key --from-file <path>',
   );
 }
 
@@ -367,10 +456,48 @@ async function run() {
   const { apiUrl, appDataDir, tokenPath } = resolveEnvPaths();
 
   if (command === 'auth-key') {
-    const rawKey = (positionals[1] || '').trim();
-    if (!rawKey) {
-      throw new Error('Usage: linear auth-key <YOUR_LINEAR_API_KEY>');
+    const fromFile = flags['from-file'];
+    const useStdin = Boolean(flags.stdin);
+    const positionalKey = positionals[1];
+    const sourceCount =
+      (fromFile !== undefined ? 1 : 0) +
+      (useStdin ? 1 : 0) +
+      (positionalKey !== undefined ? 1 : 0);
+
+    if (sourceCount !== 1 || positionals.length > 2) {
+      throw new Error(
+        'Usage: linear auth-key <YOUR_LINEAR_API_KEY> | --from-file <path> | --stdin',
+      );
     }
+
+    let rawKey = '';
+    if (fromFile !== undefined) {
+      const keyPath = fromFile.trim();
+      if (!keyPath) {
+        throw new Error('Flag --from-file requires a non-empty file path.');
+      }
+      try {
+        rawKey = fs.readFileSync(keyPath, 'utf8').trim();
+      } catch (err) {
+        throw new Error(`Unable to read key file ${keyPath}: ${err.message}`);
+      }
+      if (!rawKey) {
+        throw new Error(`Key file ${keyPath} is empty.`);
+      }
+    } else if (useStdin) {
+      rawKey = fs.readFileSync(0, 'utf8').trim();
+      if (!rawKey) {
+        throw new Error('No Linear API key received on stdin.');
+      }
+    } else {
+      rawKey = positionalKey.trim();
+      if (!rawKey) {
+        throw new Error(
+          'Usage: linear auth-key <YOUR_LINEAR_API_KEY> | --from-file <path> | --stdin',
+        );
+      }
+    }
+
     const viewer = await fetchViewer({ apiUrl, apiKey: rawKey });
     fs.mkdirSync(appDataDir, { recursive: true });
     fs.writeFileSync(tokenPath, `${rawKey}\n`, {

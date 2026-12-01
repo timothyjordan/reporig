@@ -854,6 +854,106 @@ test('TJ-1960: hygiene:progressive-disclosure fires on bloated or wiki-inlined A
   }
 });
 
+test('computeGitignoreUpdate handles includeCliFallback true vs false idempotently and evaluateRepoUpgrades detects Linear CLI drift', () => {
+  const withFallbackCfg = {
+    providers: { issues: { id: 'linear', includeCliFallback: true } },
+  };
+  const withoutFallbackCfg = {
+    providers: { issues: { id: 'linear', includeCliFallback: false } },
+  };
+
+  // Null existing content
+  const createdWithFallback = computeGitignoreUpdate(null, withFallbackCfg);
+  assert.equal(createdWithFallback.shouldUpdate, true);
+  assert.equal(
+    createdWithFallback.content,
+    '.env*\n!.env.example\nlinear-key.txt\n.linear-key\n',
+  );
+
+  const createdWithoutFallback = computeGitignoreUpdate(null, withoutFallbackCfg);
+  assert.equal(createdWithoutFallback.shouldUpdate, true);
+  assert.equal(createdWithoutFallback.content, '.env*\n!.env.example\n');
+
+  // Existing .env* + !.env.example only: appends both key files when includeCliFallback is true
+  const appended = computeGitignoreUpdate('.env*\n!.env.example\n', withFallbackCfg);
+  assert.equal(appended.shouldUpdate, true);
+  assert.equal(
+    appended.content,
+    '.env*\n!.env.example\nlinear-key.txt\n.linear-key\n',
+  );
+
+  // Idempotent when both are already present
+  const idempotent = computeGitignoreUpdate(appended.content, withFallbackCfg);
+  assert.equal(idempotent.shouldUpdate, false);
+  assert.equal(idempotent.content, appended.content);
+
+  // Partial presence does not duplicate existing key entry
+  const partial = computeGitignoreUpdate(
+    'node_modules/\n.env*\n!.env.example\nlinear-key.txt\n',
+    withFallbackCfg,
+  );
+  assert.equal(partial.shouldUpdate, true);
+  assert.equal(
+    partial.content,
+    'node_modules/\n.env*\n!.env.example\nlinear-key.txt\n.linear-key\n',
+  );
+
+  // When includeCliFallback is false, existing .env* + !.env.example needs no update
+  const cleanWithoutFallback = computeGitignoreUpdate(
+    '.env*\n!.env.example\n',
+    withoutFallbackCfg,
+  );
+  assert.equal(cleanWithoutFallback.shouldUpdate, false);
+
+  // When issue tracker is not linear, includeCliFallback: true does not add Linear key files
+  const nonLinearWithFlag = computeGitignoreUpdate('.env*\n!.env.example\n', {
+    providers: { issues: { id: 'github-issues', includeCliFallback: true } },
+  });
+  assert.equal(nonLinearWithFlag.shouldUpdate, false);
+
+  // Drift detection flags .gitignore, linear-cli.mjs, and linear-cli-shim.md
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-linear-drift-'));
+  try {
+    const config = buildConfigFromPreset('spec-driven', {
+      project: { name: 'linear-drift-demo', description: 'demo', packageManager: 'npm' },
+      harnesses: [],
+      providers: {
+        issues: {
+          id: 'linear',
+          projectHint: 'demo',
+          includeCliFallback: true,
+          customName: null,
+          notes: null,
+        },
+      },
+      evaluatedUpgrades: collectBaselineEvaluatedIds(tmp, {}),
+    });
+    const agents = applyAgentsMd({ existingContent: null, config });
+    fs.writeFileSync(path.join(tmp, 'AGENTS.md'), agents.content, 'utf8');
+    fs.writeFileSync(path.join(tmp, 'CLAUDE.md'), '@AGENTS.md\n', 'utf8');
+    fs.writeFileSync(path.join(tmp, '.gitignore'), '.env*\n!.env.example\n', 'utf8');
+
+    const refsDir = path.join(tmp, '.agents', 'references');
+    fs.mkdirSync(refsDir, { recursive: true });
+    fs.writeFileSync(path.join(refsDir, 'linear-cli.mjs'), '// stale cli\n', 'utf8');
+    fs.writeFileSync(path.join(refsDir, 'linear-cli-shim.md'), '# stale shim\n', 'utf8');
+
+    const evaluated = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: config,
+      config,
+      inspection: {},
+    });
+    const driftItem = evaluated.vetoItems.find((i) => i.id === 'drift:managed-files');
+    assert.ok(driftItem, 'Expected drift:managed-files item');
+    assert.ok(driftItem.driftedPaths.includes('.gitignore'));
+    assert.ok(driftItem.driftedPaths.includes('.agents/references/linear-cli.mjs'));
+    assert.ok(driftItem.driftedPaths.includes('.agents/references/linear-cli-shim.md'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('upgrades.mjs and upgrades.test.mjs obey prose hygiene (no em dashes or spaced hyphens)', () => {
   const files = [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'upgrades.mjs'),

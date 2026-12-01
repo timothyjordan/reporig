@@ -4,19 +4,26 @@ When a Linear MCP server is connected in the current session, use the MCP tools 
 
 Default Linear project hint for this repository: `reporig`.
 
+## Sharing a key across all chats in a project
+
+To authenticate automatically across every chat in a remote Antigravity project without pasting a secret into chat, add a private project file resource named `linear-key.txt` (recommended because macOS and web file pickers hide dotfiles) or `.linear-key` containing only your Linear personal API key. Both filenames are ignored in `.gitignore`. Never print key contents, copy key files into tracked repository paths, or commit them.
+
 ## Session bootstrap steps
 
 1. Resolve the Antigravity data directory with `APP_DATA_DIR="${ANTIGRAVITY_APP_DATA_DIR:-$HOME/.gemini/jetski}"`, create `"$APP_DATA_DIR/bin"` (`mkdir -p "$APP_DATA_DIR/bin"`), and ensure `"$APP_DATA_DIR/bin"` is exported on `PATH` in `~/.bashrc`.
-2. Check whether `"$APP_DATA_DIR/bin/linear"` and `"$APP_DATA_DIR/linear-token"` (or `$LINEAR_API_KEY`) already exist.
-3. If `"$APP_DATA_DIR/bin/linear"` is missing, copy `.agents/references/linear-cli.mjs` to `"$APP_DATA_DIR/bin/linear"` and run `chmod +x "$APP_DATA_DIR/bin/linear"` if permitted by the filesystem (otherwise invoke via `node "$APP_DATA_DIR/bin/linear"`).
-4. If neither `$LINEAR_API_KEY` nor `"$APP_DATA_DIR/linear-token"` exists, ask the user in chat for their Linear personal API key (`<YOUR_LINEAR_API_KEY>`) and run `linear auth-key <YOUR_LINEAR_API_KEY>`. Never hardcode, echo into tracked files, or commit API keys.
-5. Register a persistent `linear` skill so future remote sessions load it automatically: call Antigravity's `save_skill` tool with `overwrite: true` when available, or write `~/.gemini/config/skills/linear/SKILL.md` as a local fallback, documenting `"$APP_DATA_DIR/bin/linear"` commands and the `Todo` -> `In Progress` -> `In Review` -> `Done` workflow.
-6. Verify authentication and workspace access by running `linear me` and `linear projects`.
+2. If `"$APP_DATA_DIR/bin/linear"` is missing or older than `.agents/references/linear-cli.mjs`, copy `.agents/references/linear-cli.mjs` to `"$APP_DATA_DIR/bin/linear"` and run `chmod +x "$APP_DATA_DIR/bin/linear"` if permitted by the filesystem (otherwise invoke via `node "$APP_DATA_DIR/bin/linear"`).
+3. Check for existing credentials in order before asking the user in chat: `$LINEAR_API_KEY`, `$LINEAR_API_KEY_FILE`, `"$APP_DATA_DIR/linear-token"`, and `linear-key.txt` or `.linear-key` in `~/upload/`, `~/`, or the current working directory (untracked only). The CLI automatically resolves those sources in precedence order. Also check `<project_resources>` for a mounted `linear-key.txt` or `.linear-key` file.
+4. If a key file is mounted at a `<project_resources>` path outside `~/upload/`, `~/`, or the current directory, persist it to `"$APP_DATA_DIR/linear-token"` (`0600`) with `linear auth-key --from-file <path>` (or set `$LINEAR_API_KEY_FILE`). For key files already in `~/upload/`, `~/`, or the current directory, you can rely on automatic resolution or persist them with `linear auth-key --from-file <path>` (or `linear auth-key --stdin`) so the raw key never appears in command-line arguments or shell history.
+5. Only if no environment variable, saved token, or mounted key file exists, ask the user to attach a private `linear-key.txt` (or `.linear-key`) project resource, or supply their personal API key (`<YOUR_LINEAR_API_KEY>`) and run `linear auth-key --from-file <path>` or `linear auth-key <YOUR_LINEAR_API_KEY>`. Never hardcode, print, copy into tracked paths, or commit API keys.
+6. Register or update any persistent `linear` skill so future remote sessions follow the same auto-discovery rules: call Antigravity's `save_skill` tool with `overwrite: true` when available, or write `~/.gemini/config/skills/linear/SKILL.md` as a local fallback, documenting `"$APP_DATA_DIR/bin/linear"` commands, automatic key file discovery (`linear-key.txt` / `.linear-key` and `linear auth-key --from-file <path>`), and the `Todo` -> `In Progress` -> `In Review` -> `Done` workflow.
+7. Verify authentication and workspace access by running `linear me` and `linear projects`.
 
 ## Supported `linear` CLI commands
 
 | Command | Purpose |
 |---|---|
+| `linear auth-key --from-file <path>` | Read key from a file without exposing it in argv, verify viewer, and save `<APP_DATA_DIR>/linear-token` (`0600`) |
+| `linear auth-key --stdin` | Read key from stdin, verify viewer, and save `<APP_DATA_DIR>/linear-token` (`0600`) |
 | `linear auth-key <YOUR_LINEAR_API_KEY>` | Verify viewer identity and save `<APP_DATA_DIR>/linear-token` (`0600`) |
 | `linear me` / `linear whoami` | Print authenticated Linear user (`--json` supported) |
 | `linear teams [--json]` | List workspace teams |
