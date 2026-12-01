@@ -268,8 +268,28 @@ function handleRequest(record, res) {
   }
 
   if (/\\bprojects\\b/.test(query) && !/\\bissue\\s*\\(/.test(query) && !/\\bissues\\b/.test(query)) {
-    const limit = parseFirstLimit(query, 'projects', 50);
-    sendJson({ data: { projects: { nodes: projects.slice(0, limit) } } });
+    const firstVar = typeof variables.first === 'number' ? variables.first : null;
+    const limit = firstVar !== null ? Math.min(firstVar, 250) : parseFirstLimit(query, 'projects', 50);
+    const teamsLimit = parseFirstLimit(query, 'teams', 50);
+    if (limit * teamsLimit > 10000) {
+      sendJson({ errors: [{ message: 'Query too complex' }] });
+      return;
+    }
+    const startIdx = variables.after ? Number(String(variables.after).replace('cursor-', '')) : 0;
+    const slice = projects.slice(startIdx, startIdx + limit);
+    const nextIdx = startIdx + slice.length;
+    const hasNextPage = nextIdx < projects.length;
+    sendJson({
+      data: {
+        projects: {
+          nodes: slice,
+          pageInfo: {
+            hasNextPage,
+            endCursor: hasNextPage ? 'cursor-' + nextIdx : null,
+          },
+        },
+      },
+    });
     return;
   }
 
@@ -793,6 +813,22 @@ test('multi-team workspace (>50 teams and 300 workflow states) resolves team-sco
   for (const wfReq of wfStateReqs) {
     assert.equal(wfReq.body.variables?.filter?.team?.id?.eq, 'team-60');
   }
+
+  // Explicitly verify linear projects paginates all 55 projects across multiple pages
+  const projectsRes = runLinearCli(['projects', '--json'], opts);
+  assert.equal(projectsRes.status, 0, `stderr: ${projectsRes.stderr}`);
+  const listedProjects = JSON.parse(projectsRes.stdout);
+  assert.equal(listedProjects.length, 55);
+  assert.equal(listedProjects[54].name, 'Project 55');
+
+  const issuesRes = runLinearCli(['issues', '--project', 'Project 55', '--json'], opts);
+  assert.equal(issuesRes.status, 0, `stderr: ${issuesRes.stderr}`);
+
+  const allReqs = await server.getRequests();
+  const projectReqs = allReqs.filter(
+    (r) => /\bprojects\b/.test(r.body?.query ?? '') && !/\bissues\b/.test(r.body?.query ?? ''),
+  );
+  assert.ok(projectReqs.length >= 2, `Expected paginated projects requests, got ${projectReqs.length}`);
 });
 
 test('exits non-zero and prints GraphQL error message to stderr on HTTP 200 with payload.errors, HTTP 502, or missing credentials', async (t) => {

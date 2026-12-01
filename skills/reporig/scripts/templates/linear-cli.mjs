@@ -275,12 +275,48 @@ async function fetchTeams(ctx) {
 }
 
 async function fetchProjects(ctx) {
-  const payload = await graphqlRequest({
-    ...ctx,
-    query:
-      'query Projects { projects(first: 250) { nodes { id name state slugId teams(first: 50) { nodes { id key name } } } } }',
-  });
-  return payload.data?.projects?.nodes ?? [];
+  const MAX_PAGES = 20;
+  const allProjects = [];
+  let after = null;
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const variables = after ? { first: 50, after } : { first: 50 };
+    const payload = await graphqlRequest({
+      ...ctx,
+      query: `query Projects($first: Int!, $after: String) {
+        projects(first: $first, after: $after) {
+          nodes {
+            id
+            name
+            state
+            slugId
+            teams(first: 10) {
+              nodes {
+                id
+                key
+                name
+              }
+            }
+          }
+          pageInfo {
+            hasNextPage
+            endCursor
+          }
+        }
+      }`,
+      variables,
+    });
+    const connection = payload.data?.projects;
+    const nodes = connection?.nodes ?? [];
+    allProjects.push(...nodes);
+    const pageInfo = connection?.pageInfo;
+    if (!pageInfo?.hasNextPage || !pageInfo?.endCursor) {
+      break;
+    }
+    after = pageInfo.endCursor;
+  }
+
+  return allProjects;
 }
 
 async function fetchWorkflowStates(ctx, teamId = null) {
