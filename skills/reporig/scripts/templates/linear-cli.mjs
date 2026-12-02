@@ -6,6 +6,8 @@ import path from 'node:path';
 import process from 'node:process';
 
 const DEFAULT_API_URL = 'https://api.linear.app/graphql';
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const BOOLEAN_FLAGS = new Set(['json', 'help', 'stdin']);
 const MULTI_VALUE_FLAGS = new Set(['label', 'add-label']);
@@ -43,6 +45,9 @@ function printUsage() {
     '  update <ISSUE-ID> [options] [--json]         Update issue fields (supports --label, --add-label)',
     '  comment <ISSUE-ID> "<text>" [--json]         Add a comment to an issue',
     '  graphql "<query>" [\'{"var":"val"}\']          Execute raw GraphQL query or mutation',
+    '',
+    'Assignee values (--assignee):',
+    '  me, none, email address, display name, or user UUID',
     '',
     'API key resolution order:',
     '  1. LINEAR_API_KEY environment variable',
@@ -411,8 +416,49 @@ async function resolveStateOnTeam(ctx, teamId, stateName, preloadedStates = null
   return match;
 }
 
+async function fetchUsers(ctx) {
+  const MAX_PAGES = 20;
+  const allUsers = [];
+  let after = null;
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const variables = after ? { first: 250, after } : { first: 250 };
+    const payload = await graphqlRequest({
+      ...ctx,
+      query: `query Users($first: Int!, $after: String) {
+        users(first: $first, after: $after) {
+          nodes {
+            id
+            name
+            displayName
+            email
+          }
+          pageInfo {
+            hasNextPage
+            endCursor
+          }
+        }
+      }`,
+      variables,
+    });
+    const connection = payload.data?.users;
+    const nodes = connection?.nodes ?? [];
+    allUsers.push(...nodes);
+    const pageInfo = connection?.pageInfo;
+    if (!pageInfo?.hasNextPage || !pageInfo?.endCursor) {
+      break;
+    }
+    after = pageInfo.endCursor;
+  }
+
+  return allUsers;
+}
+
 async function resolveAssigneeId(ctx, assigneeRef, { allowNullForNone = false } = {}) {
-  const trimmed = assigneeRef.trim();
+  const trimmed = String(assigneeRef ?? '').trim();
+  if (!trimmed) {
+    throw new Error('Invalid --assignee: value cannot be empty.');
+  }
   const lower = trimmed.toLowerCase();
   if (lower === 'none') {
     return allowNullForNone ? null : undefined;
@@ -421,19 +467,38 @@ async function resolveAssigneeId(ctx, assigneeRef, { allowNullForNone = false } 
     const viewer = await fetchViewer(ctx);
     return viewer.id;
   }
-  if (trimmed.includes('@')) {
-    const payload = await graphqlRequest({
-      ...ctx,
-      query: 'query Users { users(first: 250) { nodes { id name email } } }',
-    });
-    const users = payload.data?.users?.nodes ?? [];
-    const match = users.find((u) => u.email?.toLowerCase() === lower);
-    if (!match) {
-      throw new Error(`No Linear user found with email "${trimmed}".`);
-    }
-    return match.id;
+  if (UUID_RE.test(trimmed)) {
+    return trimmed;
   }
-  return trimmed;
+
+  const users = await fetchUsers(ctx);
+  const emailMatches = users.filter(
+    (u) => u.email?.trim().toLowerCase() === lower,
+  );
+  const matches =
+    emailMatches.length > 0
+      ? emailMatches
+      : users.filter(
+          (u) =>
+            u.name?.trim().toLowerCase() === lower ||
+            u.displayName?.trim().toLowerCase() === lower,
+        );
+
+  if (matches.length === 1) {
+    return matches[0].id;
+  }
+  if (matches.length > 1) {
+    const candidates = matches
+      .map((u) => {
+        const label = u.name || u.displayName || u.id;
+        return u.email ? `${label} <${u.email}>` : label;
+      })
+      .join(', ');
+    throw new Error(
+      `Multiple Linear users match "${trimmed}": ${candidates}. Pass an email address or user UUID instead.`,
+    );
+  }
+  throw new Error(`No Linear user found matching "${trimmed}".`);
 }
 
 function parsePriority(rawPriority) {
