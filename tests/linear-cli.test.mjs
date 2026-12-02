@@ -1186,9 +1186,21 @@ test('auth-key supports --from-file and --stdin, writes 0600 token without echoi
   assert.equal(parsedJson.viewer.id, 'user-ada');
   assert.equal(parsedJson.tokenPath, tokenPath);
 
+  const dashStdinRes = runLinearCli(['auth-key', '-', '--json'], {
+    apiUrl: server.url,
+    appDataDir,
+    homeDir,
+    cwd: workDir,
+    input: '  lin_test_dash_stdin_secret\n',
+  });
+  assert.equal(dashStdinRes.status, 0, `stderr: ${dashStdinRes.stderr}`);
+  assert.equal(dashStdinRes.stdout.includes('lin_test_dash_stdin_secret'), false);
+  assert.equal(fs.readFileSync(tokenPath, 'utf8'), 'lin_test_dash_stdin_secret\n');
+
   const requests = await server.getRequests();
   assert.equal(requests[0].headers.authorization, 'lin_test_from_file_secret');
   assert.equal(requests[1].headers.authorization, 'lin_test_from_stdin_secret');
+  assert.equal(requests[2].headers.authorization, 'lin_test_dash_stdin_secret');
 
   // Reject conflicting flags
   const conflictRes = runLinearCli(
@@ -1198,7 +1210,31 @@ test('auth-key supports --from-file and --stdin, writes 0600 token without echoi
   assert.notEqual(conflictRes.status, 0);
   assert.match(conflictRes.stderr, /Usage: linear auth-key/);
 
-  // Reject empty stdin
+  const dashConflictStdinRes = runLinearCli(
+    ['auth-key', '-', '--stdin'],
+    { apiUrl: server.url, appDataDir, homeDir, cwd: workDir, input: 'abc\n' },
+  );
+  assert.notEqual(dashConflictStdinRes.status, 0);
+  assert.match(dashConflictStdinRes.stderr, /Usage: linear auth-key/);
+
+  const dashConflictFileRes = runLinearCli(
+    ['auth-key', '-', '--from-file', keyFilePath],
+    { apiUrl: server.url, appDataDir, homeDir, cwd: workDir, input: 'abc\n' },
+  );
+  assert.notEqual(dashConflictFileRes.status, 0);
+  assert.match(dashConflictFileRes.stderr, /Usage: linear auth-key/);
+
+  // Reject no-args auth-key when stdin is not a TTY
+  const noArgsNonTtyRes = runLinearCli(['auth-key'], {
+    apiUrl: server.url,
+    appDataDir,
+    homeDir,
+    cwd: workDir,
+  });
+  assert.notEqual(noArgsNonTtyRes.status, 0);
+  assert.match(noArgsNonTtyRes.stderr, /Usage: linear auth-key/);
+
+  // Reject empty stdin (both --stdin and -)
   const emptyStdinRes = runLinearCli(['auth-key', '--stdin'], {
     apiUrl: server.url,
     appDataDir,
@@ -1209,6 +1245,16 @@ test('auth-key supports --from-file and --stdin, writes 0600 token without echoi
   assert.notEqual(emptyStdinRes.status, 0);
   assert.match(emptyStdinRes.stderr, /No Linear API key received on stdin/);
 
+  const emptyDashStdinRes = runLinearCli(['auth-key', '-'], {
+    apiUrl: server.url,
+    appDataDir,
+    homeDir,
+    cwd: workDir,
+    input: '   \n',
+  });
+  assert.notEqual(emptyDashStdinRes.status, 0);
+  assert.match(emptyDashStdinRes.stderr, /No Linear API key received on stdin/);
+
   // Reject unreadable --from-file
   const missingFromFileRes = runLinearCli(
     ['auth-key', '--from-file', path.join(workDir, 'missing.txt')],
@@ -1217,7 +1263,7 @@ test('auth-key supports --from-file and --stdin, writes 0600 token without echoi
   assert.notEqual(missingFromFileRes.status, 0);
   assert.match(missingFromFileRes.stderr, /Unable to read key file/);
 
-  // --help documents new flags and key resolution order
+  // --help documents new flags, safe auth modes before positional fallback, and key resolution order
   const helpRes = runLinearCli(['--help'], {
     apiUrl: server.url,
     appDataDir,
@@ -1227,9 +1273,17 @@ test('auth-key supports --from-file and --stdin, writes 0600 token without echoi
   assert.equal(helpRes.status, 0);
   assert.match(helpRes.stdout, /auth-key --from-file <path>/);
   assert.match(helpRes.stdout, /auth-key --stdin/);
-  assert.match(helpRes.stdout, /LINEAR_API_KEY_FILE/);
+  assert.match(helpRes.stdout, /auth-key -\)/);
+  assert.match(helpRes.stdout, /LINEAR_CLI_API_KEY/);
+  assert.match(helpRes.stdout, /LINEAR_CLI_API_KEY_FILE/);
+  assert.match(helpRes.stdout, /LINEAR_CLI_API_URL/);
   assert.match(helpRes.stdout, /linear-key\.txt/);
   assert.match(helpRes.stdout, /\.linear-key/);
+  assert.ok(
+    helpRes.stdout.indexOf('auth-key --from-file') <
+      helpRes.stdout.indexOf('auth-key <YOUR_LINEAR_API_KEY>'),
+    'Expected --from-file to be listed ahead of positional auth-key fallback',
+  );
 });
 
 test('resolveApiKey ignores git-tracked cwd key files while allowing untracked cwd key files', async (t) => {

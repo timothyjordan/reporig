@@ -27,9 +27,10 @@ function printUsage() {
     'Usage: linear <command> [options]',
     '',
     'Commands:',
-    '  auth-key <YOUR_LINEAR_API_KEY>               Verify key and save linear-token (0600)',
     '  auth-key --from-file <path>                  Read key from file, verify, and save linear-token (0600)',
-    '  auth-key --stdin                             Read key from stdin, verify, and save linear-token (0600)',
+    '  auth-key --stdin (or auth-key -)             Read key from stdin, verify, and save linear-token (0600)',
+    '  auth-key                                     Prompt interactively (no echo on TTY) and save linear-token (0600)',
+    '  auth-key <YOUR_LINEAR_API_KEY>               Verify key and save linear-token (0600; legacy fallback)',
     '  me | whoami [--json]                         Show authenticated Linear user',
     '  teams [--json]                               List workspace teams',
     '  projects [--json]                            List workspace projects',
@@ -462,6 +463,62 @@ function writeJson(value) {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 }
 
+function promptSecretFromTty(promptText) {
+  return new Promise((resolve, reject) => {
+    const stdin = process.stdin;
+    const canRaw = typeof stdin.setRawMode === 'function';
+    const wasRaw = Boolean(stdin.isRaw);
+    let value = '';
+
+    const cleanup = () => {
+      stdin.removeListener('data', onData);
+      if (canRaw) {
+        try {
+          stdin.setRawMode(wasRaw);
+        } catch {
+          // Ignore terminal raw-mode restore failures.
+        }
+      }
+      stdin.pause();
+      process.stderr.write('\n');
+    };
+
+    const onData = (chunk) => {
+      const text = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      for (const ch of text) {
+        if (ch === '\u0003') {
+          cleanup();
+          reject(new Error('Aborted.'));
+          return;
+        }
+        if (ch === '\r' || ch === '\n' || ch === '\u0004') {
+          cleanup();
+          resolve(value.trim());
+          return;
+        }
+        if (ch === '\u007f' || ch === '\b') {
+          value = value.slice(0, -1);
+          continue;
+        }
+        if (ch >= ' ') {
+          value += ch;
+        }
+      }
+    };
+
+    process.stderr.write(promptText);
+    if (canRaw) {
+      stdin.setRawMode(true);
+    }
+    stdin.setEncoding('utf8');
+    stdin.resume();
+    stdin.on('data', onData);
+  });
+}
+
+const AUTH_KEY_USAGE =
+  'Usage: linear auth-key [--from-file <path> | --stdin | <YOUR_LINEAR_API_KEY>] (or auth-key -)';
+
 async function run() {
   const { flags, positionals } = parseCliArgs(process.argv.slice(2));
   const command = positionals[0];
@@ -475,17 +532,19 @@ async function run() {
 
   if (command === 'auth-key') {
     const fromFile = flags['from-file'];
-    const useStdin = Boolean(flags.stdin);
-    const positionalKey = positionals[1];
+    const useFlagStdin = Boolean(flags.stdin);
+    const positionalArg = positionals[1];
+    const useDashStdin = positionalArg === '-';
+    const literalPositionalKey =
+      positionalArg !== undefined && !useDashStdin ? positionalArg : undefined;
     const sourceCount =
       (fromFile !== undefined ? 1 : 0) +
-      (useStdin ? 1 : 0) +
-      (positionalKey !== undefined ? 1 : 0);
+      (useFlagStdin ? 1 : 0) +
+      (useDashStdin ? 1 : 0) +
+      (literalPositionalKey !== undefined ? 1 : 0);
 
-    if (sourceCount !== 1 || positionals.length > 2) {
-      throw new Error(
-        'Usage: linear auth-key <YOUR_LINEAR_API_KEY> | --from-file <path> | --stdin',
-      );
+    if (sourceCount > 1 || positionals.length > 2) {
+      throw new Error(AUTH_KEY_USAGE);
     }
 
     let rawKey = '';
@@ -502,18 +561,23 @@ async function run() {
       if (!rawKey) {
         throw new Error(`Key file ${keyPath} is empty.`);
       }
-    } else if (useStdin) {
+    } else if (useFlagStdin || useDashStdin) {
       rawKey = fs.readFileSync(0, 'utf8').trim();
       if (!rawKey) {
         throw new Error('No Linear API key received on stdin.');
       }
-    } else {
-      rawKey = positionalKey.trim();
+    } else if (literalPositionalKey !== undefined) {
+      rawKey = literalPositionalKey.trim();
       if (!rawKey) {
-        throw new Error(
-          'Usage: linear auth-key <YOUR_LINEAR_API_KEY> | --from-file <path> | --stdin',
-        );
+        throw new Error(AUTH_KEY_USAGE);
       }
+    } else if (process.stdin.isTTY) {
+      rawKey = await promptSecretFromTty('Enter Linear API key: ');
+      if (!rawKey) {
+        throw new Error('No Linear API key provided.');
+      }
+    } else {
+      throw new Error(AUTH_KEY_USAGE);
     }
 
     const viewer = await fetchViewer({ apiUrl, apiKey: rawKey });
