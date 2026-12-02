@@ -139,6 +139,39 @@ function parseFirstLimit(query, fieldName, defaultLimit = 50) {
   return m ? Math.min(Number(m[1]), 250) : defaultLimit;
 }
 
+const defaultIssueLabels = [
+  { id: 'label-tj-triage', name: 'triage', team: { id: 'team-tj', key: 'TJ', name: 'Core Engineering' } },
+  { id: 'label-tj-research', name: 'research', team: { id: 'team-tj', key: 'TJ', name: 'Core Engineering' } },
+  { id: 'label-sw-triage', name: 'triage', team: { id: 'team-sw', key: 'SW', name: 'Space Flight' } },
+  { id: 'label-sw-flight', name: 'flight', team: { id: 'team-sw', key: 'SW', name: 'Space Flight' } },
+  { id: 'label-ws-bug', name: 'Bug', team: null },
+];
+
+const manyIssueLabels = [
+  ...Array.from({ length: 260 }, (_, idx) => {
+    const num = idx + 1;
+    const isLast = num === 260;
+    return {
+      id: isLast ? 'label-omega-triage' : 'label-pad-' + num,
+      name: isLast ? 'omega-triage' : 'pad-label-' + num,
+      team: isLast
+        ? { id: manyTeams[59].id, key: manyTeams[59].key, name: manyTeams[59].name }
+        : { id: manyTeams[0].id, key: manyTeams[0].key, name: manyTeams[0].name },
+    };
+  }),
+];
+
+const issueLabels =
+  workerData.mode === 'many-teams' ? manyIssueLabels : defaultIssueLabels;
+
+function resolveMockLabels(labelIds) {
+  if (!Array.isArray(labelIds)) return [];
+  return labelIds
+    .map((id) => issueLabels.find((l) => l.id === id))
+    .filter(Boolean)
+    .map(({ id, name }) => ({ id, name }));
+}
+
 const sampleIssue = {
   id: 'issue-uuid-42',
   identifier: 'TJ-42',
@@ -151,6 +184,9 @@ const sampleIssue = {
   team: teams[0],
   project: projects[0],
   assignee: viewer,
+  labels: {
+    nodes: [{ id: 'label-tj-research', name: 'research' }],
+  },
   comments: {
     nodes: [
       {
@@ -202,6 +238,7 @@ function handleRequest(record, res) {
               ? { id: input.projectId, name: 'Space Wars' }
               : null,
             assignee: input.assigneeId ? viewer : null,
+            labels: { nodes: resolveMockLabels(input.labelIds) },
           },
         },
       },
@@ -213,6 +250,14 @@ function handleRequest(record, res) {
     const input = variables.input || {};
     const matchedState =
       workflowStates.find((s) => s.id === input.stateId) || sampleIssue.state;
+    let updatedLabels = sampleIssue.labels;
+    if (input.labelIds !== undefined) {
+      updatedLabels = { nodes: resolveMockLabels(input.labelIds) };
+    } else if (Array.isArray(input.addedLabelIds)) {
+      const existingIds = sampleIssue.labels.nodes.map((l) => l.id);
+      const mergedIds = [...new Set([...existingIds, ...input.addedLabelIds])];
+      updatedLabels = { nodes: resolveMockLabels(mergedIds) };
+    }
     sendJson({
       data: {
         issueUpdate: {
@@ -226,6 +271,7 @@ function handleRequest(record, res) {
               input.assigneeId === null
                 ? null
                 : (sampleIssue.assignee || viewer),
+            labels: updatedLabels,
           },
         },
       },
@@ -251,6 +297,27 @@ function handleRequest(record, res) {
     return;
   }
 
+  if (/\\bissueLabels\\b/.test(query)) {
+    const firstVar = typeof variables.first === 'number' ? variables.first : null;
+    const limit = firstVar !== null ? Math.min(firstVar, 250) : parseFirstLimit(query, 'issueLabels', 50);
+    const startIdx = variables.after ? Number(String(variables.after).replace('label-cursor-', '')) : 0;
+    const slice = issueLabels.slice(startIdx, startIdx + limit);
+    const nextIdx = startIdx + slice.length;
+    const hasNextPage = nextIdx < issueLabels.length;
+    sendJson({
+      data: {
+        issueLabels: {
+          nodes: slice,
+          pageInfo: {
+            hasNextPage,
+            endCursor: hasNextPage ? 'label-cursor-' + nextIdx : null,
+          },
+        },
+      },
+    });
+    return;
+  }
+
   if (/\\bworkflowStates\\b/.test(query)) {
     const teamEq = variables.filter?.team?.id?.eq;
     const filtered = teamEq
@@ -268,8 +335,28 @@ function handleRequest(record, res) {
   }
 
   if (/\\bprojects\\b/.test(query) && !/\\bissue\\s*\\(/.test(query) && !/\\bissues\\b/.test(query)) {
-    const limit = parseFirstLimit(query, 'projects', 50);
-    sendJson({ data: { projects: { nodes: projects.slice(0, limit) } } });
+    const firstVar = typeof variables.first === 'number' ? variables.first : null;
+    const limit = firstVar !== null ? Math.min(firstVar, 250) : parseFirstLimit(query, 'projects', 50);
+    const teamsLimit = parseFirstLimit(query, 'teams', 50);
+    if (limit * teamsLimit > 10000) {
+      sendJson({ errors: [{ message: 'Query too complex' }] });
+      return;
+    }
+    const startIdx = variables.after ? Number(String(variables.after).replace('cursor-', '')) : 0;
+    const slice = projects.slice(startIdx, startIdx + limit);
+    const nextIdx = startIdx + slice.length;
+    const hasNextPage = nextIdx < projects.length;
+    sendJson({
+      data: {
+        projects: {
+          nodes: slice,
+          pageInfo: {
+            hasNextPage,
+            endCursor: hasNextPage ? 'cursor-' + nextIdx : null,
+          },
+        },
+      },
+    });
     return;
   }
 
@@ -793,6 +880,22 @@ test('multi-team workspace (>50 teams and 300 workflow states) resolves team-sco
   for (const wfReq of wfStateReqs) {
     assert.equal(wfReq.body.variables?.filter?.team?.id?.eq, 'team-60');
   }
+
+  // Explicitly verify linear projects paginates all 55 projects across multiple pages
+  const projectsRes = runLinearCli(['projects', '--json'], opts);
+  assert.equal(projectsRes.status, 0, `stderr: ${projectsRes.stderr}`);
+  const listedProjects = JSON.parse(projectsRes.stdout);
+  assert.equal(listedProjects.length, 55);
+  assert.equal(listedProjects[54].name, 'Project 55');
+
+  const issuesRes = runLinearCli(['issues', '--project', 'Project 55', '--json'], opts);
+  assert.equal(issuesRes.status, 0, `stderr: ${issuesRes.stderr}`);
+
+  const allReqs = await server.getRequests();
+  const projectReqs = allReqs.filter(
+    (r) => /\bprojects\b/.test(r.body?.query ?? '') && !/\bissues\b/.test(r.body?.query ?? ''),
+  );
+  assert.ok(projectReqs.length >= 2, `Expected paginated projects requests, got ${projectReqs.length}`);
 });
 
 test('exits non-zero and prints GraphQL error message to stderr on HTTP 200 with payload.errors, HTTP 502, or missing credentials', async (t) => {
@@ -1106,6 +1209,185 @@ test('resolveApiKey ignores git-tracked cwd key files while allowing untracked c
   assert.equal(enotdirRes.status, 0, `stderr: ${enotdirRes.stderr}`);
   const reqsAfter = await server.getRequests();
   assert.equal(reqsAfter.at(-1).headers.authorization, 'fallback-home-dot-key');
+});
+
+test('labels command and --label/--add-label flags work across create, update, issues, and view', async (t) => {
+  const appDataDir = createTempDir('linear-cli-labels-');
+  const server = await startMockLinearServer('default');
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  const opts = {
+    apiUrl: server.url,
+    appDataDir,
+    apiKey: 'lin_test_123',
+  };
+
+  // 1. labels --team TJ returns team TJ labels plus workspace-wide Bug, excluding SW labels
+  const labelsRes = runLinearCli(['labels', '--team', 'TJ', '--json'], opts);
+  assert.equal(labelsRes.status, 0, `stderr: ${labelsRes.stderr}`);
+  const tjLabels = JSON.parse(labelsRes.stdout);
+  assert.deepEqual(
+    tjLabels.map((l) => l.name),
+    ['triage', 'research', 'Bug'],
+  );
+
+  // 2. create with repeated and comma-separated --label deduplicates labelIds and respects --assignee none
+  const createRes = runLinearCli(
+    [
+      'create',
+      '--title',
+      'Weekly triage item',
+      '--project',
+      'Space Wars',
+      '--team',
+      'TJ',
+      '--assignee',
+      'none',
+      '--label',
+      'triage, Bug',
+      '--label',
+      'TRIAGE',
+      '--json',
+    ],
+    opts,
+  );
+  assert.equal(createRes.status, 0, `stderr: ${createRes.stderr}`);
+  const created = JSON.parse(createRes.stdout);
+  assert.deepEqual(
+    created.labels.nodes.map((l) => l.name),
+    ['triage', 'Bug'],
+  );
+
+  // 3. update --add-label merges with existing sampleIssue label (research)
+  const addLabelRes = runLinearCli(
+    ['update', 'TJ-42', '--add-label', 'triage', '--json'],
+    opts,
+  );
+  assert.equal(addLabelRes.status, 0, `stderr: ${addLabelRes.stderr}`);
+  const added = JSON.parse(addLabelRes.stdout);
+  assert.deepEqual(
+    added.labels.nodes.map((l) => l.id),
+    ['label-tj-research', 'label-tj-triage'],
+  );
+
+  // 4. update --label replaces labels
+  const replaceLabelRes = runLinearCli(
+    ['update', 'TJ-42', '--label', 'Bug', '--json'],
+    opts,
+  );
+  assert.equal(replaceLabelRes.status, 0, `stderr: ${replaceLabelRes.stderr}`);
+  const replaced = JSON.parse(replaceLabelRes.stdout);
+  assert.deepEqual(
+    replaced.labels.nodes.map((l) => l.id),
+    ['label-ws-bug'],
+  );
+
+  // 5. passing both --label and --add-label fails fast
+  const conflictRes = runLinearCli(
+    ['update', 'TJ-42', '--label', 'Bug', '--add-label', 'triage'],
+    opts,
+  );
+  assert.equal(conflictRes.status, 1);
+  assert.match(conflictRes.stderr, /Cannot combine --label and --add-label/i);
+
+  // 6. issues --label passes filter and returns labels; view prints Labels line
+  const issuesRes = runLinearCli(
+    ['issues', '--project', 'Space Wars', '--team', 'TJ', '--label', 'triage', '--json'],
+    opts,
+  );
+  assert.equal(issuesRes.status, 0, `stderr: ${issuesRes.stderr}`);
+  const listedIssues = JSON.parse(issuesRes.stdout);
+  assert.ok(Array.isArray(listedIssues[0].labels.nodes));
+
+  // 6b. issues --label without --team matches same-named labels across all teams
+  const unscopedIssuesRes = runLinearCli(
+    ['issues', '--label', 'triage', '--json'],
+    opts,
+  );
+  assert.equal(unscopedIssuesRes.status, 0, `stderr: ${unscopedIssuesRes.stderr}`);
+
+  const viewRes = runLinearCli(['view', 'TJ-42'], opts);
+  assert.equal(viewRes.status, 0, `stderr: ${viewRes.stderr}`);
+  assert.match(viewRes.stdout, /Labels: research/);
+
+  // 7. unknown label fails with clear error listing available labels
+  const badLabelRes = runLinearCli(
+    ['create', '--title', 'Bad label', '--team', 'TJ', '--label', 'nonexistent'],
+    opts,
+  );
+  assert.equal(badLabelRes.status, 1);
+  assert.match(badLabelRes.stderr, /nonexistent/);
+  assert.match(badLabelRes.stderr, /triage/);
+
+  const reqs = await server.getRequests();
+  const createReq = reqs.find((r) => /issueCreate/.test(r.body?.query ?? ''));
+  assert.deepEqual(createReq.body.variables.input.labelIds, [
+    'label-tj-triage',
+    'label-ws-bug',
+  ]);
+  assert.equal('assigneeId' in createReq.body.variables.input, false);
+
+  const updateReqs = reqs.filter((r) => /issueUpdate/.test(r.body?.query ?? ''));
+  assert.equal(updateReqs.length, 2);
+  assert.deepEqual(updateReqs[0].body.variables.input, {
+    addedLabelIds: ['label-tj-triage'],
+  });
+  assert.deepEqual(updateReqs[1].body.variables.input, {
+    labelIds: ['label-ws-bug'],
+  });
+
+  const labelIssuesReqs = reqs.filter(
+    (r) => /\bissues\b/.test(r.body?.query ?? '') && r.body?.variables?.filter?.labels,
+  );
+  assert.equal(labelIssuesReqs.length, 2);
+  assert.deepEqual(labelIssuesReqs[0].body.variables.filter.labels, {
+    some: { id: { in: ['label-tj-triage'] } },
+  });
+  assert.deepEqual(labelIssuesReqs[1].body.variables.filter.labels, {
+    some: { id: { in: ['label-tj-triage', 'label-sw-triage'] } },
+  });
+});
+
+test('labels command and create --label paginate past 250 workspace labels', async (t) => {
+  const appDataDir = createTempDir('linear-cli-many-labels-');
+  const server = await startMockLinearServer('many-teams');
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  const opts = {
+    apiUrl: server.url,
+    appDataDir,
+    apiKey: 'lin_test_123',
+  };
+
+  const labelsRes = runLinearCli(['labels', '--team', 'OMEGA', '--json'], opts);
+  assert.equal(labelsRes.status, 0, `stderr: ${labelsRes.stderr}`);
+  const omegaLabels = JSON.parse(labelsRes.stdout);
+  assert.equal(omegaLabels.length, 1);
+  assert.equal(omegaLabels[0].id, 'label-omega-triage');
+
+  const createRes = runLinearCli(
+    [
+      'create',
+      '--title',
+      'Paginated label issue',
+      '--team',
+      'OMEGA',
+      '--label',
+      'omega-triage',
+      '--json',
+    ],
+    opts,
+  );
+  assert.equal(createRes.status, 0, `stderr: ${createRes.stderr}`);
+  const reqs = await server.getRequests();
+  const labelReqs = reqs.filter((r) => /\bissueLabels\b/.test(r.body?.query ?? ''));
+  assert.ok(labelReqs.length >= 2, `Expected paginated issueLabels requests, got ${labelReqs.length}`);
 });
 
 test('linear-cli.mjs and linear-cli.test.mjs contain zero em dashes, zero spaced hyphens, and zero real API key prefixes', () => {

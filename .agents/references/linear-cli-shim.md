@@ -29,10 +29,11 @@ To authenticate automatically across every chat in a remote Antigravity project 
 | `linear teams [--json]` | List workspace teams |
 | `linear projects [--json]` | List workspace projects and linked teams |
 | `linear states [--team <KEY>] [--json]` | List workflow states (case-insensitive team filter) |
-| `linear issues` / `linear list` `[filters] [--json]` | Filter by `--project`, `--team`, `--state`, `--assignee`, `--limit` |
-| `linear view <ISSUE-ID> [--json]` | Show issue metadata, branchName, description, and comments |
-| `linear create --title <text> [options] [--json]` | Create issue (defaults `--state "Todo"` and `--assignee "me"`, inferring team from `--project`) |
+| `linear labels [--team <KEY>] [--json]` | List team and workspace-wide issue labels |
+| `linear issues` / `linear list` `[filters] [--json]` | Filter by `--project`, `--team`, `--state`, `--assignee`, `--label`, `--limit` |
+| `linear view <ISSUE-ID> [--json]` | Show issue metadata, labels, branchName, description, and comments |
+| `linear create --title <text> [options] [--json]` | Create issue (defaults `--state "Todo"` and `--assignee "me"`, inferring team from `--project`; supports `--label`) |
 | `linear state <ISSUE-ID> "<state-name>" [--json]` | Case-insensitively resolve state on the issue team and update |
-| `linear update <ISSUE-ID> [options] [--json]` | Update `--state`, `--title`, `--description`, `--project`, `--assignee`, or `--priority` |
+| `linear update <ISSUE-ID> [options] [--json]` | Update `--state`, `--title`, `--description`, `--project`, `--assignee`, `--priority`, `--label`, or `--add-label` |
 | `linear comment <ISSUE-ID> "<text>" [--json]` | Post a Markdown comment on an issue |
 | `linear graphql "<query>" ['{"var":"val"}']` | Run raw GraphQL query or mutation against Linear |
