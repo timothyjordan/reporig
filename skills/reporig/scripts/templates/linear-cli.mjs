@@ -724,12 +724,21 @@ async function run() {
       const team = await resolveTeam(ctx, flags.team);
       teamId = team.id;
     } else if (resolvedProject) {
-      teamId = resolvedProject.teams?.nodes?.[0]?.id ?? null;
-      if (!teamId) {
+      const projectTeams = resolvedProject.teams?.nodes ?? [];
+      if (projectTeams.length === 0) {
         throw new Error(
           `Project "${resolvedProject.name}" has no associated team; pass --team <KEY>.`,
         );
       }
+      if (projectTeams.length > 1) {
+        const teamKeys = projectTeams
+          .map((t) => t.key || t.name || t.id)
+          .join(', ');
+        throw new Error(
+          `Project "${resolvedProject.name}" belongs to multiple teams (${teamKeys}); pass --team <KEY>.`,
+        );
+      }
+      teamId = projectTeams[0].id;
     } else {
       const teams = await fetchTeams(ctx);
       if (teams.length === 1) {

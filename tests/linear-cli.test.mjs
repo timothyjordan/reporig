@@ -100,6 +100,18 @@ const defaultProjects = [
       nodes: [{ id: 'team-sw', key: 'SW', name: 'Space Flight' }],
     },
   },
+  {
+    id: 'proj-shared',
+    name: 'Shared Platform',
+    state: 'started',
+    slugId: 'shared-platform',
+    teams: {
+      nodes: [
+        { id: 'team-tj', key: 'TJ', name: 'Core Engineering' },
+        { id: 'team-sw', key: 'SW', name: 'Space Flight' },
+      ],
+    },
+  },
 ];
 
 const manyProjects = Array.from({ length: 55 }, (_, idx) => {
@@ -582,6 +594,67 @@ test('create supports --description-file, --priority, --parent, --team, and --as
     stateId: 'state-tj-in-progress',
     priority: 2,
     parentId: 'issue-uuid-42',
+  });
+});
+
+test('create rejects multi-team project when --team is omitted and succeeds when --team is provided', async (t) => {
+  const appDataDir = createTempDir('linear-cli-multi-team-');
+  const server = await startMockLinearServer('default');
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  const ambiguousRes = runLinearCli(
+    ['create', '--title', 'Shared task', '--project', 'Shared Platform'],
+    {
+      apiUrl: server.url,
+      appDataDir,
+      apiKey: 'lin_test_123',
+    },
+  );
+  assert.notEqual(ambiguousRes.status, 0);
+  assert.match(
+    ambiguousRes.stderr,
+    /Project "Shared Platform" belongs to multiple teams \(TJ, SW\); pass --team <KEY>\./,
+  );
+
+  const requestsAfterFailure = await server.getRequests();
+  assert.equal(
+    requestsAfterFailure.some((r) => /issueCreate/.test(r.body?.query ?? '')),
+    false,
+    'Expected no issueCreate mutation when project team is ambiguous',
+  );
+
+  const explicitRes = runLinearCli(
+    [
+      'create',
+      '--title',
+      'Shared task',
+      '--project',
+      'Shared Platform',
+      '--team',
+      'TJ',
+      '--json',
+    ],
+    {
+      apiUrl: server.url,
+      appDataDir,
+      apiKey: 'lin_test_123',
+    },
+  );
+  assert.equal(explicitRes.status, 0, `stderr: ${explicitRes.stderr}`);
+  const requestsAfterSuccess = await server.getRequests();
+  const mutationReq = requestsAfterSuccess.find((r) =>
+    /issueCreate/.test(r.body?.query ?? ''),
+  );
+  assert.ok(mutationReq, 'Expected issueCreate mutation when --team is provided');
+  assert.deepEqual(mutationReq.body.variables.input, {
+    title: 'Shared task',
+    projectId: 'proj-shared',
+    teamId: 'team-tj',
+    stateId: 'state-tj-todo',
+    assigneeId: 'user-ada',
   });
 });
 
