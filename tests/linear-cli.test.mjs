@@ -27,6 +27,7 @@ const { parentPort, workerData } = require('node:worker_threads');
 const viewer = {
   id: 'user-ada',
   name: 'Ada Lovelace',
+  displayName: 'adal',
   email: 'ada@example.com',
 };
 
@@ -122,16 +123,37 @@ const users =
   workerData.mode === 'many-teams'
     ? [
         viewer,
-        ...Array.from({ length: 55 }, (_, idx) => {
+        ...Array.from({ length: 260 }, (_, idx) => {
           const num = idx + 1;
           return {
             id: 'user-' + num,
             name: 'Engineer ' + num,
+            displayName: 'eng' + num,
             email: num === 55 ? 'omega@example.com' : 'eng' + num + '@example.com',
           };
         }),
       ]
-    : [viewer];
+    : [
+        viewer,
+        {
+          id: 'user-grace',
+          name: 'Grace Hopper',
+          displayName: 'ghopper',
+          email: 'grace@example.com',
+        },
+        {
+          id: 'user-alex-1',
+          name: 'Alex Smith',
+          displayName: 'asmith',
+          email: 'alex1@example.com',
+        },
+        {
+          id: 'user-alex-2',
+          name: 'Alex Smith',
+          displayName: 'alexs',
+          email: 'alex2@example.com',
+        },
+      ];
 
 function parseFirstLimit(query, fieldName, defaultLimit = 50) {
   const re = new RegExp('\\\\b' + fieldName + '\\\\s*\\\\([^)]*\\\\bfirst\\\\s*:\\\\s*(\\\\d+)');
@@ -329,8 +351,23 @@ function handleRequest(record, res) {
   }
 
   if (/\\busers\\b/.test(query)) {
-    const limit = parseFirstLimit(query, 'users', 50);
-    sendJson({ data: { users: { nodes: users.slice(0, limit) } } });
+    const firstVar = typeof variables.first === 'number' ? variables.first : null;
+    const limit = firstVar !== null ? Math.min(firstVar, 250) : parseFirstLimit(query, 'users', 50);
+    const startIdx = variables.after ? Number(String(variables.after).replace('user-cursor-', '')) : 0;
+    const slice = users.slice(startIdx, startIdx + limit);
+    const nextIdx = startIdx + slice.length;
+    const hasNextPage = nextIdx < users.length;
+    sendJson({
+      data: {
+        users: {
+          nodes: slice,
+          pageInfo: {
+            hasNextPage,
+            endCursor: hasNextPage ? 'user-cursor-' + nextIdx : null,
+          },
+        },
+      },
+    });
     return;
   }
 
@@ -1388,6 +1425,162 @@ test('labels command and create --label paginate past 250 workspace labels', asy
   const reqs = await server.getRequests();
   const labelReqs = reqs.filter((r) => /\bissueLabels\b/.test(r.body?.query ?? ''));
   assert.ok(labelReqs.length >= 2, `Expected paginated issueLabels requests, got ${labelReqs.length}`);
+});
+
+test('TJ-2047: --assignee matches name, displayName, email, and UUIDs, rejects unknown or ambiguous values, and documents accepted forms in --help', async (t) => {
+  const appDataDir = createTempDir('linear-cli-assignee-');
+  const server = await startMockLinearServer('default');
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  const opts = {
+    apiUrl: server.url,
+    appDataDir,
+    apiKey: 'lin_test_123',
+  };
+
+  // 1. --help documents accepted --assignee forms
+  const helpRes = runLinearCli(['--help'], { appDataDir });
+  assert.equal(helpRes.status, 0);
+  assert.match(helpRes.stdout, /--assignee/);
+  assert.match(
+    helpRes.stdout,
+    /me, none, email address, display name, or user UUID/i,
+  );
+
+  // 2. issues --assignee matches full name case-insensitively
+  const issuesByName = runLinearCli(
+    ['issues', '--assignee', 'grace hopper', '--json'],
+    opts,
+  );
+  assert.equal(issuesByName.status, 0, `stderr: ${issuesByName.stderr}`);
+
+  // 3. create --assignee matches displayName case-insensitively
+  const createByDisplayName = runLinearCli(
+    [
+      'create',
+      '--title',
+      'Assign by displayName',
+      '--team',
+      'TJ',
+      '--assignee',
+      'GHOPPER',
+      '--json',
+    ],
+    opts,
+  );
+  assert.equal(
+    createByDisplayName.status,
+    0,
+    `stderr: ${createByDisplayName.stderr}`,
+  );
+
+  // 4. update --assignee matches email case-insensitively
+  const updateByEmail = runLinearCli(
+    ['update', 'TJ-42', '--assignee', 'GRACE@EXAMPLE.COM', '--json'],
+    opts,
+  );
+  assert.equal(updateByEmail.status, 0, `stderr: ${updateByEmail.stderr}`);
+
+  // 5. valid UUID passes straight through without querying users
+  const reqsBeforeUuid = (await server.getRequests()).length;
+  const validUuid = '123e4567-e89b-12d3-a456-426614174000';
+  const listByUuid = runLinearCli(
+    ['list', '--assignee', validUuid, '--json'],
+    opts,
+  );
+  assert.equal(listByUuid.status, 0, `stderr: ${listByUuid.stderr}`);
+
+  const allReqsAfterUuid = await server.getRequests();
+  const uuidReqs = allReqsAfterUuid.slice(reqsBeforeUuid);
+  assert.equal(
+    uuidReqs.some((r) => /\busers\b/.test(r.body?.query ?? '')),
+    false,
+    'Expected valid UUID assignee to skip users query',
+  );
+  const uuidIssueReq = uuidReqs.find((r) =>
+    /\bissues\b/.test(r.body?.query ?? ''),
+  );
+  assert.deepEqual(uuidIssueReq.body.variables.filter.assignee, {
+    id: { eq: validUuid },
+  });
+
+  // Verify resolved assignee IDs in earlier requests
+  const issuesReq = allReqsAfterUuid.find((r) =>
+    /\bissues\b/.test(r.body?.query ?? ''),
+  );
+  assert.deepEqual(issuesReq.body.variables.filter.assignee, {
+    id: { eq: 'user-grace' },
+  });
+
+  const createReq = allReqsAfterUuid.find((r) =>
+    /\bissueCreate\b/.test(r.body?.query ?? ''),
+  );
+  assert.equal(createReq.body.variables.input.assigneeId, 'user-grace');
+
+  const updateReq = allReqsAfterUuid.find((r) =>
+    /\bissueUpdate\b/.test(r.body?.query ?? ''),
+  );
+  assert.equal(updateReq.body.variables.input.assigneeId, 'user-grace');
+
+  // 6. unknown non-UUID string fails cleanly across issues, create, and update
+  for (const args of [
+    ['issues', '--assignee', 'Nonexistent Person'],
+    ['create', '--title', 'Bad assignee', '--team', 'TJ', '--assignee', 'Nonexistent Person'],
+    ['update', 'TJ-42', '--assignee', 'user-not-a-uuid'],
+  ]) {
+    const res = runLinearCli(args, opts);
+    assert.notEqual(res.status, 0, `Expected failure for ${args.join(' ')}`);
+    assert.match(res.stderr, /No Linear user found matching/);
+  }
+
+  // 7. ambiguous name matching multiple users fails with disambiguation guidance
+  const ambiguousRes = runLinearCli(
+    ['issues', '--assignee', 'Alex Smith'],
+    opts,
+  );
+  assert.notEqual(ambiguousRes.status, 0);
+  assert.match(ambiguousRes.stderr, /Multiple Linear users match "Alex Smith"/);
+  assert.match(ambiguousRes.stderr, /alex1@example\.com/);
+  assert.match(ambiguousRes.stderr, /alex2@example\.com/);
+
+  // 8. empty or whitespace-only assignee fails cleanly
+  const emptyRes = runLinearCli(['issues', '--assignee', '   '], opts);
+  assert.notEqual(emptyRes.status, 0);
+  assert.match(emptyRes.stderr, /Invalid --assignee: value cannot be empty\./);
+});
+
+test('TJ-2047: resolveAssigneeId paginates past 250 workspace users for displayName matching', async (t) => {
+  const appDataDir = createTempDir('linear-cli-many-users-');
+  const server = await startMockLinearServer('many-teams');
+  t.after(async () => {
+    await server.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  const opts = {
+    apiUrl: server.url,
+    appDataDir,
+    apiKey: 'lin_test_123',
+  };
+
+  const res = runLinearCli(
+    ['issues', '--assignee', 'eng260', '--json'],
+    opts,
+  );
+  assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+  const reqs = await server.getRequests();
+  const userReqs = reqs.filter((r) => /\busers\b/.test(r.body?.query ?? ''));
+  assert.ok(
+    userReqs.length >= 2,
+    `Expected paginated users requests, got ${userReqs.length}`,
+  );
+  const issuesReq = reqs.find((r) => /\bissues\b/.test(r.body?.query ?? ''));
+  assert.deepEqual(issuesReq.body.variables.filter.assignee, {
+    id: { eq: 'user-260' },
+  });
 });
 
 test('linear-cli.mjs and linear-cli.test.mjs contain zero em dashes, zero spaced hyphens, and zero real API key prefixes', () => {
