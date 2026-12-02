@@ -482,56 +482,94 @@ function parseLabelArgs(rawValues) {
   return tokens;
 }
 
-async function fetchLabels(ctx, teamId = null) {
-  const payload = await graphqlRequest({
-    ...ctx,
-    query: `query IssueLabels {
-      issueLabels(first: 250) {
-        nodes {
-          id
-          name
-          team {
-            id
-            key
-            name
-          }
-        }
-      }
-    }`,
-  });
-  const allLabels = payload.data?.issueLabels?.nodes ?? [];
-  if (!teamId) {
-    return allLabels;
-  }
-  return allLabels.filter((label) => !label.team || label.team.id === teamId);
+function normalizeTeamIdSet(teamIds) {
+  if (!teamIds) return null;
+  const arr = Array.isArray(teamIds) ? teamIds : [teamIds];
+  const filtered = arr.filter(Boolean);
+  return filtered.length > 0 ? new Set(filtered) : null;
 }
 
-async function resolveLabelIds(ctx, teamId, rawValues) {
+async function fetchLabels(ctx, teamIds = null) {
+  const MAX_PAGES = 20;
+  const allLabels = [];
+  let after = null;
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const variables = after ? { first: 250, after } : { first: 250 };
+    const payload = await graphqlRequest({
+      ...ctx,
+      query: `query IssueLabels($first: Int!, $after: String) {
+        issueLabels(first: $first, after: $after) {
+          nodes {
+            id
+            name
+            team {
+              id
+              key
+              name
+            }
+          }
+          pageInfo {
+            hasNextPage
+            endCursor
+          }
+        }
+      }`,
+      variables,
+    });
+    const connection = payload.data?.issueLabels;
+    const nodes = connection?.nodes ?? [];
+    allLabels.push(...nodes);
+    const pageInfo = connection?.pageInfo;
+    if (!pageInfo?.hasNextPage || !pageInfo?.endCursor) {
+      break;
+    }
+    after = pageInfo.endCursor;
+  }
+
+  const teamIdSet = normalizeTeamIdSet(teamIds);
+  if (!teamIdSet) {
+    return allLabels;
+  }
+  return allLabels.filter(
+    (label) => !label.team || teamIdSet.has(label.team.id),
+  );
+}
+
+async function resolveLabelIds(
+  ctx,
+  teamIds,
+  rawValues,
+  { matchAll = false } = {},
+) {
   const tokens = parseLabelArgs(rawValues);
   if (tokens.length === 0) {
     throw new Error('Expected at least one non-empty label name or ID.');
   }
-  const availableLabels = await fetchLabels(ctx, teamId);
+  const availableLabels = await fetchLabels(ctx, teamIds);
   const resolved = [];
   const seenIds = new Set();
 
   for (const token of tokens) {
     const target = token.toLowerCase();
-    const match = availableLabels.find(
+    const matches = availableLabels.filter(
       (label) =>
         label.id?.toLowerCase() === target ||
         label.name?.trim().toLowerCase() === target,
     );
-    if (!match) {
+    if (matches.length === 0) {
       const available =
         availableLabels.map((label) => label.name).join(', ') || 'none';
       throw new Error(
         `Label "${token}" not found. Available labels: ${available}`,
       );
     }
-    if (!seenIds.has(match.id)) {
-      seenIds.add(match.id);
-      resolved.push(match.id);
+    const chosen = matchAll ? matches : [matches[0]];
+    for (const match of chosen) {
+      if (!seenIds.has(match.id)) {
+        seenIds.add(match.id);
+        resolved.push(match.id);
+      }
     }
   }
 
@@ -546,12 +584,6 @@ async function resolveIssueWithTeam(ctx, issueRef) {
         id
         identifier
         title
-        labels(first: 20) {
-          nodes {
-            id
-            name
-          }
-        }
         team {
           id
           key
@@ -740,16 +772,21 @@ async function run() {
     }
 
     const filter = {};
-    let filterTeamId = null;
+    let filterTeamIds = null;
     if (flags.project !== undefined) {
       const project = await resolveProject(ctx, flags.project);
       filter.project = { id: { eq: project.id } };
-      filterTeamId = project.teams?.nodes?.[0]?.id ?? null;
+      const projectTeamIds = (project.teams?.nodes ?? [])
+        .map((t) => t.id)
+        .filter(Boolean);
+      if (projectTeamIds.length > 0) {
+        filterTeamIds = projectTeamIds;
+      }
     }
     if (flags.team !== undefined) {
       const team = await resolveTeam(ctx, flags.team);
       filter.team = { id: { eq: team.id } };
-      filterTeamId = team.id;
+      filterTeamIds = [team.id];
     }
     if (flags.state !== undefined) {
       filter.state = { name: { eqIgnoreCase: flags.state.trim() } };
@@ -763,7 +800,9 @@ async function run() {
       }
     }
     if (flags.label !== undefined) {
-      const labelIds = await resolveLabelIds(ctx, filterTeamId, flags.label);
+      const labelIds = await resolveLabelIds(ctx, filterTeamIds, flags.label, {
+        matchAll: true,
+      });
       filter.labels = { some: { id: { in: labelIds } } };
     }
 
@@ -1073,13 +1112,11 @@ async function run() {
       input.labelIds = await resolveLabelIds(ctx, issue.team.id, flags.label);
     }
     if (flags['add-label'] !== undefined) {
-      const addedIds = await resolveLabelIds(
+      input.addedLabelIds = await resolveLabelIds(
         ctx,
         issue.team.id,
         flags['add-label'],
       );
-      const existingIds = (issue.labels?.nodes ?? []).map((l) => l.id);
-      input.labelIds = [...new Set([...existingIds, ...addedIds])];
     }
 
     if (Object.keys(input).length === 0) {
