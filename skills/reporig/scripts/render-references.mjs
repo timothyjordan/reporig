@@ -161,6 +161,8 @@ function renderLinearCliShimMd(cfg) {
     '| `linear comment <ISSUE-ID> "<text>" [--json]` | Post a Markdown comment on an issue |',
     '| `linear graphql "<query>" [\'{"var":"val"}\']` | Run raw GraphQL query or mutation against Linear |',
     '',
+    'Accepted `--assignee` values: `me`, `none`, email address, display name, or user UUID.',
+    '',
   ];
 
   return lines.join('\n');
