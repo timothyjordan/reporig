@@ -43,11 +43,15 @@ function printUsage() {
     '  graphql "<query>" [\'{"var":"val"}\']          Execute raw GraphQL query or mutation',
     '',
     'API key resolution order:',
-    '  1. LINEAR_API_KEY environment variable',
-    '  2. LINEAR_API_KEY_FILE environment variable (path to a key file)',
+    '  1. LINEAR_CLI_API_KEY environment variable',
+    '  2. LINEAR_CLI_API_KEY_FILE environment variable (path to a key file)',
     '  3. <APP_DATA_DIR>/linear-token (saved by linear auth-key)',
     '  4. Mounted or staged key files: ~/upload/linear-key.txt, ~/upload/.linear-key,',
     '     ~/linear-key.txt, ~/.linear-key, ./linear-key.txt, ./.linear-key',
+    '  5. LINEAR_API_KEY / LINEAR_API_KEY_FILE (legacy fallback)',
+    '',
+    'Endpoint override:',
+    '  LINEAR_CLI_API_URL (default: https://api.linear.app/graphql; LINEAR_API_URL is ignored)',
   ];
   process.stdout.write(`${lines.join('\n')}\n`);
 }
@@ -102,12 +106,27 @@ function parseCliArgs(argv) {
 }
 
 function resolveEnvPaths() {
-  const apiUrl = (process.env.LINEAR_API_URL || DEFAULT_API_URL).trim();
+  const apiUrl = (process.env.LINEAR_CLI_API_URL || DEFAULT_API_URL).trim();
   const appDataDir =
     (process.env.ANTIGRAVITY_APP_DATA_DIR || '').trim() ||
     path.join(os.homedir(), '.gemini', 'jetski');
   const tokenPath = path.join(appDataDir, 'linear-token');
   return { apiUrl, appDataDir, tokenPath };
+}
+
+function readExplicitKeyFile(envVarName, filePath) {
+  let fileKey;
+  try {
+    fileKey = fs.readFileSync(filePath, 'utf8').trim();
+  } catch (err) {
+    throw new Error(
+      `Unable to read ${envVarName} (${filePath}): ${err.message}`,
+    );
+  }
+  if (fileKey.length === 0) {
+    throw new Error(`${envVarName} (${filePath}) is empty.`);
+  }
+  return fileKey;
 }
 
 function readOptionalKeyFile(filePath, { ignoreNonFile = false } = {}) {
@@ -139,25 +158,14 @@ function isGitTrackedFile(filePath, cwd) {
 }
 
 function resolveApiKey(tokenPath) {
-  const envKey = (process.env.LINEAR_API_KEY || '').trim();
-  if (envKey.length > 0) {
-    return envKey;
+  const cliEnvKey = (process.env.LINEAR_CLI_API_KEY || '').trim();
+  if (cliEnvKey.length > 0) {
+    return cliEnvKey;
   }
 
-  const keyFileEnv = (process.env.LINEAR_API_KEY_FILE || '').trim();
-  if (keyFileEnv.length > 0) {
-    let fileKey;
-    try {
-      fileKey = fs.readFileSync(keyFileEnv, 'utf8').trim();
-    } catch (err) {
-      throw new Error(
-        `Unable to read LINEAR_API_KEY_FILE (${keyFileEnv}): ${err.message}`,
-      );
-    }
-    if (fileKey.length === 0) {
-      throw new Error(`LINEAR_API_KEY_FILE (${keyFileEnv}) is empty.`);
-    }
-    return fileKey;
+  const cliKeyFileEnv = (process.env.LINEAR_CLI_API_KEY_FILE || '').trim();
+  if (cliKeyFileEnv.length > 0) {
+    return readExplicitKeyFile('LINEAR_CLI_API_KEY_FILE', cliKeyFileEnv);
   }
 
   const savedToken = readOptionalKeyFile(tokenPath);
@@ -203,8 +211,18 @@ function resolveApiKey(tokenPath) {
     }
   }
 
+  const legacyEnvKey = (process.env.LINEAR_API_KEY || '').trim();
+  if (legacyEnvKey.length > 0) {
+    return legacyEnvKey;
+  }
+
+  const legacyKeyFileEnv = (process.env.LINEAR_API_KEY_FILE || '').trim();
+  if (legacyKeyFileEnv.length > 0) {
+    return readExplicitKeyFile('LINEAR_API_KEY_FILE', legacyKeyFileEnv);
+  }
+
   throw new Error(
-    'No Linear API key found. Set LINEAR_API_KEY or LINEAR_API_KEY_FILE, mount linear-key.txt or .linear-key (in ~/upload/, ~/, or the current directory), or run: linear auth-key --from-file <path>',
+    'No Linear API key found. Set LINEAR_CLI_API_KEY or LINEAR_CLI_API_KEY_FILE, mount linear-key.txt or .linear-key (in ~/upload/, ~/, or the current directory), or run: linear auth-key --from-file <path>',
   );
 }
 

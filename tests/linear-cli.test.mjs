@@ -416,7 +416,18 @@ function startMockLinearServer(mode = 'default') {
 
 function runLinearCli(
   args,
-  { apiUrl, appDataDir, apiKey, apiKeyFile, homeDir, cwd, input } = {},
+  {
+    apiUrl,
+    legacyApiUrl,
+    appDataDir,
+    cliApiKey,
+    cliApiKeyFile,
+    apiKey,
+    apiKeyFile,
+    homeDir,
+    cwd,
+    input,
+  } = {},
 ) {
   const tempHome = homeDir === undefined ? createTempDir('linear-cli-home-') : null;
   const tempCwd = cwd === undefined ? createTempDir('linear-cli-cwd-') : null;
@@ -425,10 +436,29 @@ function runLinearCli(
 
   const env = {
     ...process.env,
-    LINEAR_API_URL: apiUrl,
     ANTIGRAVITY_APP_DATA_DIR: appDataDir,
     HOME: resolvedHome,
   };
+  if (apiUrl === undefined) {
+    delete env.LINEAR_CLI_API_URL;
+  } else {
+    env.LINEAR_CLI_API_URL = apiUrl;
+  }
+  if (legacyApiUrl === undefined) {
+    delete env.LINEAR_API_URL;
+  } else {
+    env.LINEAR_API_URL = legacyApiUrl;
+  }
+  if (cliApiKey === undefined) {
+    delete env.LINEAR_CLI_API_KEY;
+  } else {
+    env.LINEAR_CLI_API_KEY = cliApiKey;
+  }
+  if (cliApiKeyFile === undefined) {
+    delete env.LINEAR_CLI_API_KEY_FILE;
+  } else {
+    env.LINEAR_CLI_API_KEY_FILE = cliApiKeyFile;
+  }
   if (apiKey === undefined) {
     delete env.LINEAR_API_KEY;
   } else {
@@ -902,11 +932,12 @@ test('exits non-zero and prints GraphQL error message to stderr on HTTP 200 with
   assert.match(httpErrRes.stderr, /HTTP 502/);
 });
 
-test('resolveApiKey follows exact precedence across env, LINEAR_API_KEY_FILE, linear-token, ~/upload, ~/, and cwd key files', async (t) => {
+test('resolveApiKey follows Option B precedence across LINEAR_CLI_* env vars, linear-token, mounted files, and legacy LINEAR_API_* fallback', async (t) => {
   const appDataDir = createTempDir('linear-cli-prec-app-');
   const homeDir = createTempDir('linear-cli-prec-home-');
   const workDir = createTempDir('linear-cli-prec-cwd-');
-  const explicitKeyFile = path.join(workDir, 'explicit-key.txt');
+  const explicitCliKeyFile = path.join(workDir, 'explicit-cli-key.txt');
+  const explicitLegacyKeyFile = path.join(workDir, 'explicit-legacy-key.txt');
   const uploadDir = path.join(homeDir, 'upload');
   fs.mkdirSync(uploadDir, { recursive: true });
 
@@ -926,7 +957,8 @@ test('resolveApiKey follows exact precedence across env, LINEAR_API_KEY_FILE, li
   const cwdTxt = path.join(workDir, 'linear-key.txt');
   const cwdDot = path.join(workDir, '.linear-key');
 
-  fs.writeFileSync(explicitKeyFile, '  key-from-env-file \n', 'utf8');
+  fs.writeFileSync(explicitCliKeyFile, '  key-from-cli-env-file \n', 'utf8');
+  fs.writeFileSync(explicitLegacyKeyFile, '  key-from-legacy-env-file \n', 'utf8');
   fs.writeFileSync(tokenPath, 'key-from-token\n', 'utf8');
   fs.writeFileSync(uploadTxt, 'key-from-upload-txt\n', 'utf8');
   fs.writeFileSync(uploadDot, 'key-from-upload-dot\n', 'utf8');
@@ -948,24 +980,62 @@ test('resolveApiKey follows exact precedence across env, LINEAR_API_KEY_FILE, li
     return reqs.at(-1).headers.authorization;
   };
 
-  // 1. LINEAR_API_KEY wins over everything
+  // 1. LINEAR_CLI_API_KEY wins over everything
   assert.equal(
-    await callMe({ apiKey: 'key-from-env', apiKeyFile: explicitKeyFile }),
-    'key-from-env',
+    await callMe({
+      cliApiKey: 'key-from-cli-env',
+      cliApiKeyFile: explicitCliKeyFile,
+      apiKey: 'dummy-app-key',
+      apiKeyFile: explicitLegacyKeyFile,
+    }),
+    'key-from-cli-env',
   );
 
-  // 2. LINEAR_API_KEY_FILE wins over tokenPath and mounted files
+  // 2. LINEAR_CLI_API_KEY_FILE wins over tokenPath, mounted files, and legacy env vars
   assert.equal(
-    await callMe({ apiKeyFile: explicitKeyFile }),
-    'key-from-env-file',
+    await callMe({
+      cliApiKeyFile: explicitCliKeyFile,
+      apiKey: 'dummy-app-key',
+      apiKeyFile: explicitLegacyKeyFile,
+    }),
+    'key-from-cli-env-file',
   );
 
-  // 3. <APP_DATA_DIR>/linear-token wins over mounted files
-  assert.equal(await callMe(), 'key-from-token');
+  // Explicit LINEAR_CLI_API_KEY_FILE errors clearly if missing or empty
+  const missingCliKeyFileRes = runLinearCli(['me'], {
+    apiUrl: server.url,
+    appDataDir,
+    homeDir,
+    cwd: workDir,
+    cliApiKeyFile: path.join(workDir, 'does-not-exist-cli.txt'),
+  });
+  assert.notEqual(missingCliKeyFileRes.status, 0);
+  assert.match(missingCliKeyFileRes.stderr, /Unable to read LINEAR_CLI_API_KEY_FILE/);
 
-  // 4. ~/upload/linear-key.txt wins over ~/upload/.linear-key and lower
+  const emptyCliKeyFile = path.join(workDir, 'empty-cli-key.txt');
+  fs.writeFileSync(emptyCliKeyFile, '  \n', 'utf8');
+  const emptyCliKeyFileRes = runLinearCli(['me'], {
+    apiUrl: server.url,
+    appDataDir,
+    homeDir,
+    cwd: workDir,
+    cliApiKeyFile: emptyCliKeyFile,
+  });
+  assert.notEqual(emptyCliKeyFileRes.status, 0);
+  assert.match(emptyCliKeyFileRes.stderr, /LINEAR_CLI_API_KEY_FILE.*is empty/);
+
+  // 3. <APP_DATA_DIR>/linear-token wins over mounted files AND dummy legacy LINEAR_API_KEY
+  assert.equal(
+    await callMe({ apiKey: 'dummy-app-key', apiKeyFile: explicitLegacyKeyFile }),
+    'key-from-token',
+  );
+
+  // 4. ~/upload/linear-key.txt wins over ~/upload/.linear-key and legacy LINEAR_API_KEY
   fs.rmSync(tokenPath);
-  assert.equal(await callMe(), 'key-from-upload-txt');
+  assert.equal(
+    await callMe({ apiKey: 'dummy-app-key' }),
+    'key-from-upload-txt',
+  );
 
   // 5. ~/upload/.linear-key wins over ~/linear-key.txt and lower
   fs.rmSync(uploadTxt);
@@ -983,15 +1053,32 @@ test('resolveApiKey follows exact precedence across env, LINEAR_API_KEY_FILE, li
   fs.rmSync(homeDot);
   assert.equal(await callMe(), 'key-from-cwd-txt');
 
-  // 9. <cwd>/.linear-key is used when no higher-precedence file exists
+  // 9. <cwd>/.linear-key wins over legacy LINEAR_API_KEY
   fs.rmSync(cwdTxt);
-  assert.equal(await callMe(), 'key-from-cwd-dot');
+  assert.equal(await callMe({ apiKey: 'dummy-app-key' }), 'key-from-cwd-dot');
 
   // Empty optional file is skipped cleanly in favor of next candidate
   fs.writeFileSync(cwdTxt, '   \n', 'utf8');
   assert.equal(await callMe(), 'key-from-cwd-dot');
 
-  // Explicit LINEAR_API_KEY_FILE errors clearly if missing or empty
+  // 10. Legacy LINEAR_API_KEY works as fallback when no higher-precedence source exists
+  fs.rmSync(cwdTxt);
+  fs.rmSync(cwdDot);
+  assert.equal(
+    await callMe({
+      apiKey: 'key-from-legacy-env',
+      apiKeyFile: explicitLegacyKeyFile,
+    }),
+    'key-from-legacy-env',
+  );
+
+  // 11. Legacy LINEAR_API_KEY_FILE works as final fallback
+  assert.equal(
+    await callMe({ apiKeyFile: explicitLegacyKeyFile }),
+    'key-from-legacy-env-file',
+  );
+
+  // Explicit legacy LINEAR_API_KEY_FILE errors clearly if missing or empty
   const missingKeyFileRes = runLinearCli(['me'], {
     apiUrl: server.url,
     appDataDir,
@@ -1014,9 +1101,7 @@ test('resolveApiKey follows exact precedence across env, LINEAR_API_KEY_FILE, li
   assert.notEqual(emptyKeyFileRes.status, 0);
   assert.match(emptyKeyFileRes.stderr, /LINEAR_API_KEY_FILE.*is empty/);
 
-  // Missing key error documents all discovery methods
-  fs.rmSync(cwdTxt);
-  fs.rmSync(cwdDot);
+  // Missing key error documents namespaced env vars and discovery methods
   const missingAllRes = runLinearCli(['me'], {
     apiUrl: server.url,
     appDataDir,
@@ -1024,11 +1109,35 @@ test('resolveApiKey follows exact precedence across env, LINEAR_API_KEY_FILE, li
     cwd: workDir,
   });
   assert.notEqual(missingAllRes.status, 0);
-  assert.match(missingAllRes.stderr, /LINEAR_API_KEY/);
-  assert.match(missingAllRes.stderr, /LINEAR_API_KEY_FILE/);
+  assert.match(missingAllRes.stderr, /LINEAR_CLI_API_KEY/);
+  assert.match(missingAllRes.stderr, /LINEAR_CLI_API_KEY_FILE/);
   assert.match(missingAllRes.stderr, /linear-key\.txt/);
   assert.match(missingAllRes.stderr, /\.linear-key/);
   assert.match(missingAllRes.stderr, /linear auth-key --from-file/);
+});
+
+test('resolveEnvPaths uses LINEAR_CLI_API_URL and ignores generic LINEAR_API_URL', async (t) => {
+  const appDataDir = createTempDir('linear-cli-url-');
+  const cliServer = await startMockLinearServer('default');
+  const appMockServer = await startMockLinearServer('http-502');
+  t.after(async () => {
+    await cliServer.close();
+    await appMockServer.close();
+    fs.rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  // Setting LINEAR_API_URL alongside LINEAR_CLI_API_URL does not redirect requests
+  const res = runLinearCli(['me', '--json'], {
+    apiUrl: cliServer.url,
+    legacyApiUrl: appMockServer.url,
+    appDataDir,
+    cliApiKey: 'lin_test_url_isolation',
+  });
+  assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+  const appRequests = await appMockServer.getRequests();
+  assert.equal(appRequests.length, 0, 'Expected LINEAR_API_URL mock to receive zero requests');
+  const cliRequests = await cliServer.getRequests();
+  assert.equal(cliRequests.length, 1, 'Expected LINEAR_CLI_API_URL server to receive the request');
 });
 
 test('auth-key supports --from-file and --stdin, writes 0600 token without echoing key, and rejects invalid combinations', async (t) => {
