@@ -6,8 +6,11 @@ import path from 'node:path';
 import process from 'node:process';
 
 const DEFAULT_API_URL = 'https://api.linear.app/graphql';
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const BOOLEAN_FLAGS = new Set(['json', 'help', 'stdin']);
+const MULTI_VALUE_FLAGS = new Set(['label', 'add-label']);
 const VALUE_FLAGS = new Set([
   'team',
   'project',
@@ -34,13 +37,17 @@ function printUsage() {
     '  teams [--json]                               List workspace teams',
     '  projects [--json]                            List workspace projects',
     '  states [--team <KEY>] [--json]               List workflow states',
-    '  issues | list [filters] [--json]             List issues (--project, --team, --state, --assignee, --limit)',
+    '  labels [--team <KEY>] [--json]               List issue labels',
+    '  issues | list [filters] [--json]             List issues (--project, --team, --state, --assignee, --label, --limit)',
     '  view <ISSUE-ID> [--json]                     View full issue details and comments',
-    '  create --title <text> [options] [--json]     Create an issue (defaults: --state Todo, --assignee me)',
+    '  create --title <text> [options] [--json]     Create an issue (defaults: --state Todo, --assignee me; supports --label)',
     '  state <ISSUE-ID> "<state-name>" [--json]     Transition issue state on its team',
-    '  update <ISSUE-ID> [options] [--json]         Update issue fields',
+    '  update <ISSUE-ID> [options] [--json]         Update issue fields (supports --label, --add-label)',
     '  comment <ISSUE-ID> "<text>" [--json]         Add a comment to an issue',
     '  graphql "<query>" [\'{"var":"val"}\']          Execute raw GraphQL query or mutation',
+    '',
+    'Assignee values (--assignee):',
+    '  me, none, email address, display name, or user UUID',
     '',
     'API key resolution order:',
     '  1. LINEAR_API_KEY environment variable',
@@ -79,6 +86,23 @@ function parseCliArgs(argv) {
       if (BOOLEAN_FLAGS.has(rawName)) {
         flags[rawName] =
           inlineValue === undefined ? true : inlineValue !== 'false';
+        continue;
+      }
+      if (MULTI_VALUE_FLAGS.has(rawName)) {
+        let val;
+        if (inlineValue !== undefined) {
+          val = inlineValue;
+        } else {
+          if (i + 1 >= argv.length) {
+            throw new Error(`Missing value for flag --${rawName}.`);
+          }
+          i += 1;
+          val = argv[i];
+        }
+        if (!Array.isArray(flags[rawName])) {
+          flags[rawName] = [];
+        }
+        flags[rawName].push(val);
         continue;
       }
       if (VALUE_FLAGS.has(rawName)) {
@@ -275,12 +299,48 @@ async function fetchTeams(ctx) {
 }
 
 async function fetchProjects(ctx) {
-  const payload = await graphqlRequest({
-    ...ctx,
-    query:
-      'query Projects { projects(first: 250) { nodes { id name state slugId teams(first: 50) { nodes { id key name } } } } }',
-  });
-  return payload.data?.projects?.nodes ?? [];
+  const MAX_PAGES = 20;
+  const allProjects = [];
+  let after = null;
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const variables = after ? { first: 50, after } : { first: 50 };
+    const payload = await graphqlRequest({
+      ...ctx,
+      query: `query Projects($first: Int!, $after: String) {
+        projects(first: $first, after: $after) {
+          nodes {
+            id
+            name
+            state
+            slugId
+            teams(first: 10) {
+              nodes {
+                id
+                key
+                name
+              }
+            }
+          }
+          pageInfo {
+            hasNextPage
+            endCursor
+          }
+        }
+      }`,
+      variables,
+    });
+    const connection = payload.data?.projects;
+    const nodes = connection?.nodes ?? [];
+    allProjects.push(...nodes);
+    const pageInfo = connection?.pageInfo;
+    if (!pageInfo?.hasNextPage || !pageInfo?.endCursor) {
+      break;
+    }
+    after = pageInfo.endCursor;
+  }
+
+  return allProjects;
 }
 
 async function fetchWorkflowStates(ctx, teamId = null) {
@@ -356,8 +416,49 @@ async function resolveStateOnTeam(ctx, teamId, stateName, preloadedStates = null
   return match;
 }
 
+async function fetchUsers(ctx) {
+  const MAX_PAGES = 20;
+  const allUsers = [];
+  let after = null;
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const variables = after ? { first: 250, after } : { first: 250 };
+    const payload = await graphqlRequest({
+      ...ctx,
+      query: `query Users($first: Int!, $after: String) {
+        users(first: $first, after: $after) {
+          nodes {
+            id
+            name
+            displayName
+            email
+          }
+          pageInfo {
+            hasNextPage
+            endCursor
+          }
+        }
+      }`,
+      variables,
+    });
+    const connection = payload.data?.users;
+    const nodes = connection?.nodes ?? [];
+    allUsers.push(...nodes);
+    const pageInfo = connection?.pageInfo;
+    if (!pageInfo?.hasNextPage || !pageInfo?.endCursor) {
+      break;
+    }
+    after = pageInfo.endCursor;
+  }
+
+  return allUsers;
+}
+
 async function resolveAssigneeId(ctx, assigneeRef, { allowNullForNone = false } = {}) {
-  const trimmed = assigneeRef.trim();
+  const trimmed = String(assigneeRef ?? '').trim();
+  if (!trimmed) {
+    throw new Error('Invalid --assignee: value cannot be empty.');
+  }
   const lower = trimmed.toLowerCase();
   if (lower === 'none') {
     return allowNullForNone ? null : undefined;
@@ -366,19 +467,38 @@ async function resolveAssigneeId(ctx, assigneeRef, { allowNullForNone = false } 
     const viewer = await fetchViewer(ctx);
     return viewer.id;
   }
-  if (trimmed.includes('@')) {
-    const payload = await graphqlRequest({
-      ...ctx,
-      query: 'query Users { users(first: 250) { nodes { id name email } } }',
-    });
-    const users = payload.data?.users?.nodes ?? [];
-    const match = users.find((u) => u.email?.toLowerCase() === lower);
-    if (!match) {
-      throw new Error(`No Linear user found with email "${trimmed}".`);
-    }
-    return match.id;
+  if (UUID_RE.test(trimmed)) {
+    return trimmed;
   }
-  return trimmed;
+
+  const users = await fetchUsers(ctx);
+  const emailMatches = users.filter(
+    (u) => u.email?.trim().toLowerCase() === lower,
+  );
+  const matches =
+    emailMatches.length > 0
+      ? emailMatches
+      : users.filter(
+          (u) =>
+            u.name?.trim().toLowerCase() === lower ||
+            u.displayName?.trim().toLowerCase() === lower,
+        );
+
+  if (matches.length === 1) {
+    return matches[0].id;
+  }
+  if (matches.length > 1) {
+    const candidates = matches
+      .map((u) => {
+        const label = u.name || u.displayName || u.id;
+        return u.email ? `${label} <${u.email}>` : label;
+      })
+      .join(', ');
+    throw new Error(
+      `Multiple Linear users match "${trimmed}": ${candidates}. Pass an email address or user UUID instead.`,
+    );
+  }
+  throw new Error(`No Linear user found matching "${trimmed}".`);
 }
 
 function parsePriority(rawPriority) {
@@ -407,6 +527,118 @@ function readDescriptionFlag(flags) {
     return flags.description;
   }
   return undefined;
+}
+
+function parseLabelArgs(rawValues) {
+  const list = Array.isArray(rawValues) ? rawValues : [rawValues];
+  const seen = new Set();
+  const tokens = [];
+  for (const item of list) {
+    for (const part of String(item ?? '').split(',')) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        tokens.push(trimmed);
+      }
+    }
+  }
+  return tokens;
+}
+
+function normalizeTeamIdSet(teamIds) {
+  if (!teamIds) return null;
+  const arr = Array.isArray(teamIds) ? teamIds : [teamIds];
+  const filtered = arr.filter(Boolean);
+  return filtered.length > 0 ? new Set(filtered) : null;
+}
+
+async function fetchLabels(ctx, teamIds = null) {
+  const MAX_PAGES = 20;
+  const allLabels = [];
+  let after = null;
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const variables = after ? { first: 250, after } : { first: 250 };
+    const payload = await graphqlRequest({
+      ...ctx,
+      query: `query IssueLabels($first: Int!, $after: String) {
+        issueLabels(first: $first, after: $after) {
+          nodes {
+            id
+            name
+            team {
+              id
+              key
+              name
+            }
+          }
+          pageInfo {
+            hasNextPage
+            endCursor
+          }
+        }
+      }`,
+      variables,
+    });
+    const connection = payload.data?.issueLabels;
+    const nodes = connection?.nodes ?? [];
+    allLabels.push(...nodes);
+    const pageInfo = connection?.pageInfo;
+    if (!pageInfo?.hasNextPage || !pageInfo?.endCursor) {
+      break;
+    }
+    after = pageInfo.endCursor;
+  }
+
+  const teamIdSet = normalizeTeamIdSet(teamIds);
+  if (!teamIdSet) {
+    return allLabels;
+  }
+  return allLabels.filter(
+    (label) => !label.team || teamIdSet.has(label.team.id),
+  );
+}
+
+async function resolveLabelIds(
+  ctx,
+  teamIds,
+  rawValues,
+  { matchAll = false } = {},
+) {
+  const tokens = parseLabelArgs(rawValues);
+  if (tokens.length === 0) {
+    throw new Error('Expected at least one non-empty label name or ID.');
+  }
+  const availableLabels = await fetchLabels(ctx, teamIds);
+  const resolved = [];
+  const seenIds = new Set();
+
+  for (const token of tokens) {
+    const target = token.toLowerCase();
+    const matches = availableLabels.filter(
+      (label) =>
+        label.id?.toLowerCase() === target ||
+        label.name?.trim().toLowerCase() === target,
+    );
+    if (matches.length === 0) {
+      const available =
+        availableLabels.map((label) => label.name).join(', ') || 'none';
+      throw new Error(
+        `Label "${token}" not found. Available labels: ${available}`,
+      );
+    }
+    const chosen = matchAll ? matches : [matches[0]];
+    for (const match of chosen) {
+      if (!seenIds.has(match.id)) {
+        seenIds.add(match.id);
+        resolved.push(match.id);
+      }
+    }
+  }
+
+  return resolved;
 }
 
 async function resolveIssueWithTeam(ctx, issueRef) {
@@ -578,6 +810,24 @@ async function run() {
     return;
   }
 
+  if (command === 'labels') {
+    let teamFilterId = null;
+    if (flags.team !== undefined) {
+      const team = await resolveTeam(ctx, flags.team);
+      teamFilterId = team.id;
+    }
+    const labels = await fetchLabels(ctx, teamFilterId);
+    if (flags.json) {
+      writeJson(labels);
+    } else {
+      for (const label of labels) {
+        const scope = label.team ? label.team.key : 'workspace';
+        process.stdout.write(`${scope}\t${label.name}\t(${label.id})\n`);
+      }
+    }
+    return;
+  }
+
   if (command === 'issues' || command === 'list') {
     const first = flags.limit !== undefined ? Number(flags.limit) : 50;
     if (!Number.isInteger(first) || first < 1 || first > 250) {
@@ -587,13 +837,21 @@ async function run() {
     }
 
     const filter = {};
+    let filterTeamIds = null;
     if (flags.project !== undefined) {
       const project = await resolveProject(ctx, flags.project);
       filter.project = { id: { eq: project.id } };
+      const projectTeamIds = (project.teams?.nodes ?? [])
+        .map((t) => t.id)
+        .filter(Boolean);
+      if (projectTeamIds.length > 0) {
+        filterTeamIds = projectTeamIds;
+      }
     }
     if (flags.team !== undefined) {
       const team = await resolveTeam(ctx, flags.team);
       filter.team = { id: { eq: team.id } };
+      filterTeamIds = [team.id];
     }
     if (flags.state !== undefined) {
       filter.state = { name: { eqIgnoreCase: flags.state.trim() } };
@@ -605,6 +863,12 @@ async function run() {
         const assigneeId = await resolveAssigneeId(ctx, flags.assignee);
         filter.assignee = { id: { eq: assigneeId } };
       }
+    }
+    if (flags.label !== undefined) {
+      const labelIds = await resolveLabelIds(ctx, filterTeamIds, flags.label, {
+        matchAll: true,
+      });
+      filter.labels = { some: { id: { in: labelIds } } };
     }
 
     const variables =
@@ -623,6 +887,7 @@ async function run() {
             team { id key name }
             project { id name }
             assignee { id name email }
+            labels(first: 10) { nodes { id name } }
           }
         }
       }`,
@@ -661,6 +926,7 @@ async function run() {
           team { id key name }
           project { id name }
           assignee { id name email }
+          labels(first: 20) { nodes { id name } }
           comments {
             nodes {
               id
@@ -682,6 +948,7 @@ async function run() {
       return;
     }
 
+    const labelNames = (issue.labels?.nodes ?? []).map((l) => l.name);
     const lines = [
       `${issue.identifier}: ${issue.title}`,
       `URL: ${issue.url ?? ''}`,
@@ -689,6 +956,7 @@ async function run() {
       `Team: ${issue.team ? `${issue.team.name} (${issue.team.key})` : ''}`,
       `Project: ${issue.project?.name ?? 'none'}`,
       `Assignee: ${issue.assignee ? `${issue.assignee.name} <${issue.assignee.email}>` : 'unassigned'}`,
+      `Labels: ${labelNames.length > 0 ? labelNames.join(', ') : 'none'}`,
       `Branch: ${issue.branchName ?? ''}`,
       '',
       'Description:',
@@ -770,6 +1038,9 @@ async function run() {
       const parentIssue = await resolveIssueWithTeam(ctx, flags.parent);
       input.parentId = parentIssue.id;
     }
+    if (flags.label !== undefined) {
+      input.labelIds = await resolveLabelIds(ctx, teamId, flags.label);
+    }
 
     const payload = await graphqlRequest({
       ...ctx,
@@ -785,6 +1056,7 @@ async function run() {
             team { id key name }
             project { id name }
             assignee { id name email }
+            labels(first: 20) { nodes { id name } }
           }
         }
       }`,
@@ -859,6 +1131,9 @@ async function run() {
     if (!issueRef) {
       throw new Error('Usage: linear update <ISSUE-ID> [options] [--json]');
     }
+    if (flags.label !== undefined && flags['add-label'] !== undefined) {
+      throw new Error('Cannot combine --label and --add-label in the same update.');
+    }
     const description = readDescriptionFlag(flags);
     const issue = await resolveIssueWithTeam(ctx, issueRef);
     const input = {};
@@ -898,10 +1173,20 @@ async function run() {
     if (flags.priority !== undefined) {
       input.priority = parsePriority(flags.priority);
     }
+    if (flags.label !== undefined) {
+      input.labelIds = await resolveLabelIds(ctx, issue.team.id, flags.label);
+    }
+    if (flags['add-label'] !== undefined) {
+      input.addedLabelIds = await resolveLabelIds(
+        ctx,
+        issue.team.id,
+        flags['add-label'],
+      );
+    }
 
     if (Object.keys(input).length === 0) {
       throw new Error(
-        'No update fields provided. Pass --state, --title, --description, --project, --assignee, or --priority.',
+        'No update fields provided. Pass --state, --title, --description, --project, --assignee, --priority, --label, or --add-label.',
       );
     }
 
@@ -919,6 +1204,7 @@ async function run() {
             team { id key name }
             project { id name }
             assignee { id name email }
+            labels(first: 20) { nodes { id name } }
           }
         }
       }`,

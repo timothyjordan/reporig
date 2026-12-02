@@ -37,3 +37,5 @@ To authenticate automatically across every chat in a remote Antigravity project 
 | `linear update <ISSUE-ID> [options] [--json]` | Update `--state`, `--title`, `--description`, `--project`, `--assignee`, `--priority`, `--label`, or `--add-label` |
 | `linear comment <ISSUE-ID> "<text>" [--json]` | Post a Markdown comment on an issue |
 | `linear graphql "<query>" ['{"var":"val"}']` | Run raw GraphQL query or mutation against Linear |
+
+Accepted `--assignee` values: `me`, `none`, email address, display name, or user UUID.
