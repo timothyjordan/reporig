@@ -102,11 +102,11 @@ test('handles missing AGENTS.md and malformed reporig fences accurately', () => 
       fragmentedMissingReport.needsProgressiveDisclosureMigration,
       true,
     );
-    assert.ok(
-      fragmentedMissingReport.findings.some(
-        (f) => f.id === 'fragmented-always-on-files',
-      ),
+    const fragmentedFinding = fragmentedMissingReport.findings.find(
+      (f) => f.id === 'fragmented-always-on-files',
     );
+    assert.ok(fragmentedFinding);
+    assert.match(fragmentedFinding.recommendation, /claudeBridge:\s*false/);
 
     writeFiles(dir, {
       'AGENTS.md': '# Broken Fence\n<!-- reporig:start -->\nNo end marker\n',

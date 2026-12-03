@@ -126,7 +126,7 @@ Present the curated spine and craft/verification catalog using smart defaults fr
 
 ### Stage 3: SDLC Providers
 
-`/reporig` configures every repository universally across coding harnesses (`AGENTS.md`, `CLAUDE.md`, `.agents/skills/*`, and `.claude/skills -> ../.agents/skills`), so do not ask the user which coding agent they use. Confirm the 4 provider slots (every slot supports `custom` write-ins; when `brownfield.hasFootprint` is `true`, highlight issue trackers or spec paths already evidenced by existing repo instruction files):
+`/reporig` configures every repository universally across coding harnesses (`AGENTS.md`, `CLAUDE.md`, `.agents/skills/*`, and `.claude/skills -> ../.agents/skills`), so do not ask the user which coding agent they use. Root `CLAUDE.md` (`@AGENTS.md`) stays enabled by default (`"claudeBridge": true`) to protect older Claude Code versions (`< v2.1.277`), first-run ephemeral CI containers, and personal `CLAUDE.local.md` users; if a user explicitly wants an `AGENTS.md`-only root on Claude Code `v2.1.277+` (for example, to allow native on-demand loading of nested `<subdir>/AGENTS.md` files), set `"claudeBridge": false` in `.agents/reporig.json` (`.claude/skills` remains linked regardless). Confirm the 4 provider slots (every slot supports `custom` write-ins; when `brownfield.hasFootprint` is `true`, highlight issue trackers or spec paths already evidenced by existing repo instruction files):
 
 1. **Source Control (`providers.source`):** `github`, `gitlab`, `bitbucket`, `git-only`, or `custom` (`customName`, `notes`). Auto-default from `gitRemoteHost`.
 2. **Issue Tracker (`providers.issues`):** `linear` (ask optional `projectHint` team/project name), `github-issues`, `jira`, `local-markdown`, `none`, or `custom`.

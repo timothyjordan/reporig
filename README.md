@@ -47,7 +47,7 @@ npx reporig inspect
 
 | Harness | How `reporig` loads |
 |---|---|
-| **Claude Code** | Install via `.claude-plugin/plugin.json` or `~/.claude/skills/reporig`. Every rigged repository receives `CLAUDE.md` (`@AGENTS.md`) and `.claude/skills -> ../.agents/skills` so rules and included repo skills load natively. |
+| **Claude Code** | Install via `.claude-plugin/plugin.json` or `~/.claude/skills/reporig`. Every rigged repository receives `CLAUDE.md` (`@AGENTS.md`) by default (opt out via `"claudeBridge": false` in `.agents/reporig.json` on Claude Code `v2.1.277+` if you rely on native `AGENTS.md` and nested `<subdir>/AGENTS.md` loading) and `.claude/skills -> ../.agents/skills` so rules and included repo skills load natively. |
 | **Antigravity** | Install via `plugin.json` or `~/.gemini/config/skills/reporig`. Target repos load `AGENTS.md` and `.agents/skills/` natively, plus optional `.agents/references/linear-cli-shim.md` and `.agents/references/linear-cli.mjs` when Linear CLI fallback is enabled. |
 | **Codex / Cursor / GitHub Copilot** | Reads `AGENTS.md` and `.agents/skills/` directly from the repository or `~/.agents/skills/reporig`. |
 
