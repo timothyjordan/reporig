@@ -174,6 +174,9 @@ test('writes all 4 reference files for full config with clean prose, zero key le
   assert.match(shimMd, /ANTIGRAVITY_APP_DATA_DIR:-\$HOME\/\.gemini\/jetski/);
   assert.match(shimMd, /~\/\.bashrc/);
   assert.match(shimMd, /linear-token/);
+  assert.match(shimMd, /LINEAR_CLI_API_KEY/);
+  assert.match(shimMd, /LINEAR_CLI_API_KEY_FILE/);
+  assert.match(shimMd, /LINEAR_CLI_API_URL/);
   assert.match(shimMd, /LINEAR_API_KEY/);
   assert.match(shimMd, /LINEAR_API_KEY_FILE/);
   assert.match(shimMd, /linear-key\.txt/);
@@ -182,8 +185,10 @@ test('writes all 4 reference files for full config with clean prose, zero key le
   assert.match(shimMd, /~\/upload\//);
   assert.match(shimMd, /linear auth-key --from-file <path>/);
   assert.match(shimMd, /linear auth-key --stdin/);
+  assert.match(shimMd, /`linear auth-key -`/);
+  assert.match(shimMd, /own terminal/i);
   assert.match(shimMd, /<YOUR_LINEAR_API_KEY>/);
-  assert.match(shimMd, /linear auth-key/);
+  assert.doesNotMatch(shimMd, /supply their personal API key/i);
   assert.match(shimMd, /private project file resource/i);
   assert.match(shimMd, /Never print key contents, copy key files into tracked repository paths, or commit them/);
   assert.match(shimMd, /save_skill/);
