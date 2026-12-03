@@ -114,7 +114,7 @@ function buildMaximalConfig() {
           source: 'addyosmani/agent-skills',
           url: CURATED_SPINES['addyosmani/agent-skills'].url,
           kind: 'spine',
-          installedDirs: ['code-review-and-quality', 'security-hardening'],
+          installedDirs: ['code-review-and-quality', 'security-and-hardening'],
           commitSha: '3333333',
           installedAt: '2026-11-12T12:00:00.000Z',
         },
@@ -578,6 +578,12 @@ test('renders all 4 SDLC presets, all PR gates, and optional writingStyle toggle
         /Never use em dashes/,
         `Fresh ${presetId} preset must not emit em-dash rule by default`,
       );
+      if (prGate === 'custom') {
+        assert.match(
+          managed.markdown,
+          /before marking ready\. (?:Never merge without explicit user approval|Always ask before merging or pushing to `main`)\./,
+        );
+      }
       assertCleanStyle(managed.markdown, `${presetId} + ${prGate}`);
     }
   }
@@ -902,7 +908,14 @@ test('trims trailing periods on custom commitCadence and mergeGate prose across 
       markdown,
       /6\. \*\*Commit and push cadence:\*\* Commit after every verified vertical slice; push once integration checks pass\./,
     );
-    assert.match(markdown, /require two maintainer approvals before merge\./);
+    if (prGate === 'custom') {
+      assert.match(
+        markdown,
+        /Open a draft PR with architecture notes\. Require two maintainer approvals before merge\./,
+      );
+    } else {
+      assert.match(markdown, /require two maintainer approvals before merge\./);
+    }
   }
 });
 

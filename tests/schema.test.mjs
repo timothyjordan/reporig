@@ -62,6 +62,39 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     /portable Markdown-only/i,
   );
   assert.deepEqual(CURATED_SPINES['garrytan/gstack'].stageSkills.implementation, []);
+  assert.equal(
+    CURATED_SPINES['garrytan/gstack'].includePaths.includes('cso/**'),
+    false,
+  );
+  assert.equal(
+    CURATED_SPINES['garrytan/gstack'].stageSkills.codeReview.includes('cso'),
+    false,
+  );
+  assert.equal(
+    CURATED_SPINES['addyosmani/agent-skills'].stageSkills.codeReview.includes(
+      'security-hardening',
+    ),
+    false,
+  );
+  assert.equal(
+    CURATED_SPINES['addyosmani/agent-skills'].stageSkills.codeReview.includes(
+      'security-and-hardening',
+    ),
+    true,
+  );
+  for (const [stage, skill] of [
+    ['discoverySpec', 'constraint-driven-development'],
+    ['codeReview', 'accessibility-engineering'],
+    ['utility', 'git-workflow-and-versioning'],
+    ['utility', 'deprecation-and-migration'],
+    ['utility', 'documentation-and-adrs'],
+  ]) {
+    assert.equal(
+      CURATED_SPINES['addyosmani/agent-skills'].stageSkills[stage].includes(skill),
+      true,
+      `Expected addyosmani/agent-skills stageSkills.${stage} to include ${skill}`,
+    );
+  }
 
   for (const [source, spine] of Object.entries(CURATED_SPINES)) {
     assert.equal(spine.source, source);
@@ -104,6 +137,10 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     'callstackincubator/agent-skills',
     'AvdLee/SwiftUI-Agent-Skill',
   ]);
+  assert.equal(
+    CURATED_SKILLS['emilkowalski/skills'].skillNames.includes('fix-layout-shift'),
+    true,
+  );
   assert.deepEqual(CURATED_SKILLS['pbakaus/impeccable'].includePaths, [
     '.agents/skills/impeccable/**',
     '.claude/skills/impeccable/**',
