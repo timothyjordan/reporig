@@ -954,6 +954,51 @@ test('computeGitignoreUpdate handles includeCliFallback true vs false idempotent
   }
 });
 
+test('upgrades drift detection skips CLAUDE.md when claudeBridge is false', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-claude-bridge-drift-'));
+  try {
+    const config = buildConfigFromPreset('lightweight', {
+      project: { name: 'native-agents-drift', description: 'demo', packageManager: 'npm' },
+      harnesses: [],
+      claudeBridge: false,
+      evaluatedUpgrades: collectBaselineEvaluatedIds(tmp, {}),
+    });
+    const agents = applyAgentsMd({ existingContent: null, config });
+    fs.writeFileSync(path.join(tmp, 'AGENTS.md'), agents.content, 'utf8');
+
+    // 1. Missing CLAUDE.md produces zero CLAUDE.md drift
+    const evalMissing = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: config,
+      config,
+      inspection: {},
+    });
+    const driftMissing = evalMissing.vetoItems.find((i) => i.id === 'drift:managed-files');
+    assert.equal(
+      driftMissing?.driftedPaths?.includes('CLAUDE.md') ?? false,
+      false,
+      `Did not expect CLAUDE.md drift when claudeBridge is false, got: ${JSON.stringify(driftMissing)}`,
+    );
+
+    // 2. Existing lowercase claude.md also produces zero CLAUDE.md drift
+    fs.writeFileSync(path.join(tmp, 'claude.md'), '# custom prose\n', 'utf8');
+    const evalLower = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: config,
+      config,
+      inspection: {},
+    });
+    const driftLower = evalLower.vetoItems.find((i) => i.id === 'drift:managed-files');
+    assert.equal(
+      driftLower?.driftedPaths?.includes('CLAUDE.md') ?? false,
+      false,
+      `Did not expect CLAUDE.md case-rename drift when claudeBridge is false, got: ${JSON.stringify(driftLower)}`,
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('upgrades.mjs and upgrades.test.mjs obey prose hygiene (no em dashes or spaced hyphens)', () => {
   const files = [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'upgrades.mjs'),

@@ -2911,6 +2911,98 @@ test('TJ-1960: E2E three-tier progressive disclosure migration, dry-run preview,
   assert.equal(fs.readFileSync(outsideSecretFile, 'utf8'), 'DO NOT OVERWRITE\n');
 });
 
+test('cli apply honors claudeBridge: false across greenfield, existing CLAUDE.md, replace-claude-md, and pointer checks', (t) => {
+  const scratchDir = createTempDir(t, 'reporig-claude-bridge-scratch-');
+  const greenfieldRepo = createTempDir(t, 'reporig-claude-bridge-green-');
+
+  const cfg = buildConfigFromPreset('lightweight', {
+    project: { name: 'native-agents-app', packageManager: 'npm' },
+    claudeBridge: false,
+  });
+  const cfgPath = path.join(scratchDir, 'draft.json');
+  fs.writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), 'utf8');
+
+  // 1. Greenfield apply skips CLAUDE.md while still creating AGENTS.md and .claude/skills
+  const dryRun = runCli(['apply', '--cwd', greenfieldRepo, '--config', cfgPath, '--dry-run']);
+  assert.equal(dryRun.status, 0);
+  assert.equal(dryRun.json?.claudeMdWouldWrite, false);
+  assert.equal(dryRun.json?.claudeMd?.wouldWrite, false);
+
+  const greenApply = runCli(['apply', '--cwd', greenfieldRepo, '--config', cfgPath]);
+  assert.equal(greenApply.status, 0);
+  assert.equal(greenApply.json?.claudeMd?.written, false);
+  assert.equal(fs.existsSync(path.join(greenfieldRepo, 'AGENTS.md')), true);
+  assert.equal(fs.existsSync(path.join(greenfieldRepo, 'CLAUDE.md')), false);
+  assert.equal(fs.lstatSync(path.join(greenfieldRepo, '.claude', 'skills')).isSymbolicLink() || fs.existsSync(path.join(greenfieldRepo, '.claude', 'skills')), true);
+
+  // 2. Pointer check flags reference to missing CLAUDE.md when claudeBridge is false
+  const badHeaderPath = path.join(scratchDir, 'bad-header.md');
+  fs.writeFileSync(
+    badHeaderPath,
+    '# AGENTS.md\n\n## Context map\n\n- See [CLAUDE.md](CLAUDE.md) for details.\n',
+    'utf8',
+  );
+  const brokenPointerDry = runCli([
+    'apply',
+    '--cwd',
+    greenfieldRepo,
+    '--config',
+    cfgPath,
+    '--non-managed-header',
+    badHeaderPath,
+    '--dry-run',
+  ]);
+  assert.equal(brokenPointerDry.status, 0);
+  assert.ok(
+    brokenPointerDry.json?.warnings?.some((w) => w.includes('CLAUDE.md')),
+    `Expected broken pointer warning for CLAUDE.md, got: ${JSON.stringify(brokenPointerDry.json?.warnings)}`,
+  );
+
+  // 3. --replace-claude-md fails cleanly when claudeBridge is false
+  const replaceErr = runCli([
+    'apply',
+    '--cwd',
+    greenfieldRepo,
+    '--config',
+    cfgPath,
+    '--replace-claude-md',
+    '--skip-skills',
+  ]);
+  assert.equal(replaceErr.status, 1);
+  assert.match(replaceErr.json?.error ?? '', /replace-claude-md|claudeBridge/i);
+  assert.equal(fs.existsSync(path.join(greenfieldRepo, 'CLAUDE.md')), false);
+
+  // 4. Existing lowercase claude.md is preserved untouched (no delete, no overwrite, no case rename) with warning
+  const brownfieldRepo = createTempDir(t, 'reporig-claude-bridge-brown-');
+  const originalClaudeContent = '# Custom local instructions\nKeep me intact.\n';
+  fs.writeFileSync(path.join(brownfieldRepo, 'claude.md'), originalClaudeContent, 'utf8');
+
+  const brownApply = runCli([
+    'apply',
+    '--cwd',
+    brownfieldRepo,
+    '--config',
+    cfgPath,
+    '--skip-skills',
+  ]);
+  assert.equal(brownApply.status, 0);
+  assert.equal(brownApply.json?.claudeMd?.written, false);
+  assert.ok(
+    fs.readdirSync(brownfieldRepo).includes('claude.md'),
+    'Expected lowercase claude.md to remain unrenamed when claudeBridge is false',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(brownfieldRepo, 'claude.md'), 'utf8'),
+    originalClaudeContent,
+  );
+  assert.ok(
+    brownApply.json?.warnings?.some(
+      (w) => /claudeBridge is false/i.test(w) && /claude\.md/i.test(w) && /AGENTS\.md/.test(w),
+    ),
+    `Expected warning about existing claude.md suppressing AGENTS.md, got: ${JSON.stringify(brownApply.json?.warnings)}`,
+  );
+});
+
 test('cli.mjs and cli-e2e.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     CLI_PATH,
