@@ -114,7 +114,7 @@ function buildMaximalConfig() {
           source: 'addyosmani/agent-skills',
           url: CURATED_SPINES['addyosmani/agent-skills'].url,
           kind: 'spine',
-          installedDirs: ['code-review-and-quality', 'security-hardening'],
+          installedDirs: ['code-review-and-quality', 'security-and-hardening'],
           commitSha: '3333333',
           installedAt: '2026-11-12T12:00:00.000Z',
         },
