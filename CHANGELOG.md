@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.1.4](https://github.com/timothyjordan/reporig/compare/v0.1.3...v0.1.4) (2026-12-03)
+
+
+### Features
+
+* **linear-cli:** support project resource key files and /reporig update rollout ([#18](https://github.com/timothyjordan/reporig/issues/18)) ([c173821](https://github.com/timothyjordan/reporig/commit/c173821c22c79c975a02ce3d9d9284a972389111))
+* **reporig:** add claudeBridge opt-out for native Claude Code AGENTS.md (TJ-2064) ([#25](https://github.com/timothyjordan/reporig/issues/25)) ([4b2637c](https://github.com/timothyjordan/reporig/commit/4b2637cb89a1ef2d9432bc50d1011f358cc9a846))
+* **site:** add pre-launch edge password gate and update hero headline (TJ-2015) ([#16](https://github.com/timothyjordan/reporig/issues/16)) ([44aa5df](https://github.com/timothyjordan/reporig/commit/44aa5dff72245a8a31088bb434d5a92d7cfc1928))
+* **skill:** self-update vendored reporig and reload SKILL.md before Step 2 ([#19](https://github.com/timothyjordan/reporig/issues/19)) ([bc2f79d](https://github.com/timothyjordan/reporig/commit/bc2f79dc8b1b0086c89ddcde1fc016efb2d6ee7c))
+
+
+### Bug Fixes
+
+* **linear-cli:** match display names and validate UUIDs in resolveAssigneeId (TJ-2047) ([#22](https://github.com/timothyjordan/reporig/issues/22)) ([5b8cc37](https://github.com/timothyjordan/reporig/commit/5b8cc37376370d3f2a7c3cf09807a3553961a900))
+* **linear-cli:** paginate projects query and add issue label support (TJ-1969) ([#21](https://github.com/timothyjordan/reporig/issues/21)) ([7e0928d](https://github.com/timothyjordan/reporig/commit/7e0928dfabc76783db9fdc5575ac9511db9a2fac))
+* **linear-cli:** require --team on multi-team projects and namespace env vars (TJ-2019) ([#23](https://github.com/timothyjordan/reporig/issues/23)) ([2f5d3eb](https://github.com/timothyjordan/reporig/commit/2f5d3eba8f08dfe8d0bdfc50e407ce45a0be04c1))
+
 ## [0.1.3](https://github.com/timothyjordan/reporig/compare/v0.1.2...v0.1.3) (2026-11-20)
 
 

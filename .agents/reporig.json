@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "reporigVersion": "0.1.3",
+  "reporigVersion": "0.1.4",
   "updatedAt": "2026-12-02T17:56:43.040Z",
   "evaluatedUpgrades": [
     "2026-11-13-decouple-testbotpro",

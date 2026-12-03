@@ -1,6 +1,6 @@
 {
   "name": "reporig",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Rig any software repository with a portable, zero-trust workflow, curated skills, and deterministic AGENTS.md rules across AI coding agents.",
   "homepage": "https://reporig.dev",
   "repository": "https://github.com/timothyjordan/reporig"
