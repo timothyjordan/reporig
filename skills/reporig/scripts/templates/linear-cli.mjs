@@ -107,7 +107,8 @@ function parseCliArgs(argv) {
 }
 
 function resolveEnvPaths() {
-  const apiUrl = (process.env.LINEAR_CLI_API_URL || DEFAULT_API_URL).trim();
+  const apiUrl =
+    (process.env.LINEAR_CLI_API_URL || '').trim() || DEFAULT_API_URL;
   const appDataDir =
     (process.env.ANTIGRAVITY_APP_DATA_DIR || '').trim() ||
     path.join(os.homedir(), '.gemini', 'jetski');

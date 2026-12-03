@@ -1134,10 +1134,44 @@ test('resolveEnvPaths uses LINEAR_CLI_API_URL and ignores generic LINEAR_API_URL
     cliApiKey: 'lin_test_url_isolation',
   });
   assert.equal(res.status, 0, `stderr: ${res.stderr}`);
-  const appRequests = await appMockServer.getRequests();
+  let appRequests = await appMockServer.getRequests();
   assert.equal(appRequests.length, 0, 'Expected LINEAR_API_URL mock to receive zero requests');
   const cliRequests = await cliServer.getRequests();
   assert.equal(cliRequests.length, 1, 'Expected LINEAR_CLI_API_URL server to receive the request');
+
+  // Unset LINEAR_CLI_API_URL with LINEAR_API_URL set must not hit LINEAR_API_URL
+  const unsetRes = runLinearCli(['me', '--json'], {
+    legacyApiUrl: appMockServer.url,
+    appDataDir,
+    cliApiKey: 'lin_test_url_isolation',
+  });
+  assert.notEqual(unsetRes.status, 0);
+  appRequests = await appMockServer.getRequests();
+  assert.equal(
+    appRequests.length,
+    0,
+    'Expected LINEAR_API_URL mock to receive zero requests when LINEAR_CLI_API_URL is unset',
+  );
+
+  // Whitespace-only LINEAR_CLI_API_URL must fall back to DEFAULT_API_URL (not empty string)
+  const whitespaceRes = runLinearCli(['me', '--json'], {
+    apiUrl: '   ',
+    legacyApiUrl: appMockServer.url,
+    appDataDir,
+    cliApiKey: 'lin_test_url_isolation',
+  });
+  assert.notEqual(whitespaceRes.status, 0);
+  assert.doesNotMatch(
+    whitespaceRes.stderr,
+    /Failed to parse URL/i,
+    `Expected whitespace LINEAR_CLI_API_URL to fall back to DEFAULT_API_URL, got: ${whitespaceRes.stderr}`,
+  );
+  appRequests = await appMockServer.getRequests();
+  assert.equal(
+    appRequests.length,
+    0,
+    'Expected LINEAR_API_URL mock to receive zero requests when LINEAR_CLI_API_URL is whitespace',
+  );
 });
 
 test('auth-key supports --from-file and --stdin, writes 0600 token without echoing key, and rejects invalid combinations', async (t) => {
