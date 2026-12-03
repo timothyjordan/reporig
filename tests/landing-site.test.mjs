@@ -52,6 +52,9 @@ test('site/ package, lockfile, Astro config, and Cloudflare _headers are configu
     assert.equal(cfg.assets?.run_worker_first, undefined);
     assert.deepEqual(cfg.previews, {});
   }
+
+  const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  assert.equal(rootPkg.scripts?.build, 'npm --prefix site ci && npm --prefix site run build');
 });
 
 test('getReporigVersion reads root package.json and falls back safely when missing', async () => {
