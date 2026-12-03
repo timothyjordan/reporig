@@ -1,6 +1,6 @@
 # reporig
 
-Rig your repo for agent and contributor success: zero-trust workflow rules, curated skills included directly in the repository, and tiered `AGENTS.md` context across AI coding harnesses.
+Rig your repo for agents and contributors: zero-trust workflow rules, curated skills included directly in the repository, and tiered `AGENTS.md` context across AI coding harnesses.
 
 - Website: https://reporig.dev
 - Repository: https://github.com/timothyjordan/reporig
