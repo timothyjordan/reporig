@@ -79,7 +79,7 @@ Present the curated spine and craft/verification catalog using smart defaults fr
   2. `mattpocock/skills`: Design grilling (`grill-me`, `grill-with-docs`), `/to-spec`, vertical-slice `/to-tickets`, TDD `/implement`, and `/code-review`.
   3. `addyosmani/agent-skills`: Define, plan, incremental build, verification, security and performance review, and ship gates.
   4. `EveryInc/compound-engineering-plugin`: Brainstorm, plan, work, review, and institutional knowledge compounding in `docs/solutions/`.
-  5. `garrytan/gstack` (**Callout: filtered to the portable Markdown-only subset**; excludes Bun and compiled browser-binary skills `browse`, `qa`, `setup`, and `ship`): Founder scope review (`office-hours`, `plan-ceo-review`), `plan-eng-review`, `review`, `cso`, and `retro`.
+  5. `garrytan/gstack` (**Callout: filtered to the portable Markdown-only subset**; excludes Bun and compiled browser-binary skills `browse`, `qa`, `setup`, and `ship`): Founder scope review (`office-hours`, `plan-ceo-review`), `plan-eng-review`, `review`, and `retro`.
   6. Custom GitHub `<owner>/<repo>` or git URL write-in (`kind: "spine"`).
 - **Multi-spine conflict resolution (REQUIRED whenever 2 or more `spine` packs are selected):** Compute which lifecycle stages have 2 or more selected spines with active checked skills (honoring `selectedSkills` cherry-picks via `computeSpineStageConflicts`). Prompt the user to choose the stage owner for every conflicting stage (defaulting to `obra/superpowers` where present), auto-assign uncontested stages to the sole spine with checked skills in that stage, and record all 4 keys in `skills.spinePrecedence`:
   1. `discoverySpec`: Discovery and Spec Authoring

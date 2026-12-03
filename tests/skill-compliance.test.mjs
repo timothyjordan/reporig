@@ -240,6 +240,11 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
     /garrytan\/gstack[\s\S]{0,160}Markdown-only/i,
     'Expected SKILL.md to call out garrytan/gstack as a portable Markdown-only subset',
   );
+  assert.doesNotMatch(
+    content,
+    /garrytan\/gstack[^\n]*`cso`/i,
+    'Expected SKILL.md not to list removed cso skill under garrytan/gstack',
+  );
   for (const skill of Object.keys(CURATED_SKILLS)) {
     assert.ok(content.includes(skill), `Expected Stage 1 skill ${skill}`);
   }
