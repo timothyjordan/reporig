@@ -372,20 +372,23 @@ function detectManagedFilesDrift(cwd, config) {
   }
 
   // 2. CLAUDE.md
-  const foundClaude = findCaseInsensitiveRootFile(cwd, 'CLAUDE.md');
-  foundClaude.needsCaseRename = Boolean(
-    foundClaude.exists && foundClaude.filename !== 'CLAUDE.md',
-  );
-  const existingClaude =
-    foundClaude.exists && foundClaude.fullPath
-      ? fs.readFileSync(foundClaude.fullPath, 'utf8')
-      : null;
-  const claudeResult = applyClaudeMd({
-    existingContent: existingClaude,
-    includeClaudeBridge: true,
-  });
-  if (foundClaude.needsCaseRename || claudeResult.shouldWrite) {
-    driftedPaths.push('CLAUDE.md');
+  const includeClaudeBridge = config.claudeBridge !== false;
+  if (includeClaudeBridge) {
+    const foundClaude = findCaseInsensitiveRootFile(cwd, 'CLAUDE.md');
+    foundClaude.needsCaseRename = Boolean(
+      foundClaude.exists && foundClaude.filename !== 'CLAUDE.md',
+    );
+    const existingClaude =
+      foundClaude.exists && foundClaude.fullPath
+        ? fs.readFileSync(foundClaude.fullPath, 'utf8')
+        : null;
+    const claudeResult = applyClaudeMd({
+      existingContent: existingClaude,
+      includeClaudeBridge: true,
+    });
+    if (foundClaude.needsCaseRename || claudeResult.shouldWrite) {
+      driftedPaths.push('CLAUDE.md');
+    }
   }
 
   // 3. .gitignore

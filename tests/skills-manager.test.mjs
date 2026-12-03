@@ -1762,8 +1762,23 @@ test('syncClaudeSkillsBridge manages relative symlink, non-dangling empty state,
     selfRepoUrl: null,
   });
   assert.equal(updateCheck.harnessNotes.length, 1);
+  assert.match(updateCheck.harnessNotes[0], /CLAUDE\.md/);
   assert.match(updateCheck.harnessNotes[0], /\.agents\/skills\//);
   assert.match(updateCheck.harnessNotes[0], /\.claude\/skills\//);
+
+  const updateCheckNoBridge = await checkPackUpdates({
+    cwd: symlinkRepo,
+    config: {
+      ...symlinkCfg,
+      claudeBridge: false,
+      skills: { ...symlinkCfg.skills, packs: synced.packs },
+    },
+    selfRepoUrl: null,
+  });
+  assert.equal(updateCheckNoBridge.harnessNotes.length, 1);
+  assert.doesNotMatch(updateCheckNoBridge.harnessNotes[0], /CLAUDE\.md/);
+  assert.match(updateCheckNoBridge.harnessNotes[0], /AGENTS\.md/);
+  assert.match(updateCheckNoBridge.harnessNotes[0], /\.claude\/skills\//);
 
   // 3. Custom user symlink pointing elsewhere is preserved untouched
   const customTarget = createTempDir(t, 'reporig-custom-claude-target-');

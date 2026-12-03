@@ -1312,6 +1312,13 @@ async function handleApply(restArgs) {
         })
       : [];
 
+  const includeClaudeBridge = config.claudeBridge !== false;
+  if (replaceClaudeMd && !includeClaudeBridge) {
+    throw new CliError(
+      '--replace-claude-md cannot be used when claudeBridge is false.',
+    );
+  }
+
   let agentsMdResult;
   let claudeMdResult;
   let skillPreview;
@@ -1324,7 +1331,7 @@ async function handleApply(restArgs) {
     });
     claudeMdResult = applyClaudeMd({
       existingContent: existingClaudeMd,
-      includeClaudeBridge: true,
+      includeClaudeBridge,
       replaceExisting: replaceClaudeMd,
     });
     skillPreview = previewBrownfieldSkillOps({
@@ -1345,11 +1352,14 @@ async function handleApply(restArgs) {
       : null;
 
   const claudeWouldNormalizeCaseFrom =
-    existingClaudeFilename && existingClaudeFilename !== 'CLAUDE.md'
+    includeClaudeBridge &&
+    existingClaudeFilename &&
+    existingClaudeFilename !== 'CLAUDE.md'
       ? existingClaudeFilename
       : null;
   const shouldWriteClaude = Boolean(
-    claudeMdResult.shouldWrite || claudeWouldNormalizeCaseFrom !== null,
+    includeClaudeBridge &&
+      (claudeMdResult.shouldWrite || claudeWouldNormalizeCaseFrom !== null),
   );
   const claudeTargetContent = shouldWriteClaude
     ? (claudeMdResult.content ?? existingClaudeMd)
@@ -1357,6 +1367,10 @@ async function handleApply(restArgs) {
   const claudeReplacedExisting = Boolean(
     replaceClaudeMd && existingClaudeMd !== null && claudeMdResult.shouldWrite,
   );
+  const claudeBridgeDisabledWarning =
+    !includeClaudeBridge && existingClaudeMd !== null
+      ? `claudeBridge is false, but ${existingClaudeFilename} still exists at the repository root. Claude Code ignores AGENTS.md (and nested subdirectory AGENTS.md files) when a root CLAUDE.md is present unless Project instructions is set to claude-md-and-agents-md; remove ${existingClaudeFilename} once its rules are in AGENTS.md.`
+      : null;
 
   const legacyFilesWouldRemove = legacyFilesToRemove.filter((relPath) =>
     pathExistsOrSymlink(path.join(cwd, relPath)),
@@ -1378,7 +1392,7 @@ async function handleApply(restArgs) {
     cwd,
     {
       additionalValidPaths: [
-        'CLAUDE.md',
+        ...(includeClaudeBridge ? ['CLAUDE.md'] : []),
         ...plannedReferenceFiles.map((f) => `.agents/references/${f}`),
         ...referencesWouldWriteCustom.map((f) => `.agents/references/${f}`),
         ...scopedAgentsWouldWrite,
@@ -1400,6 +1414,7 @@ async function handleApply(restArgs) {
   ];
   const warnings = [
     ...agentsMdWarnings,
+    ...(claudeBridgeDisabledWarning ? [claudeBridgeDisabledWarning] : []),
     ...(eslintWarning ? [eslintWarning] : []),
   ];
 

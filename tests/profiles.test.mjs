@@ -269,6 +269,7 @@ test('extractPortablePreferences strips repo-specific fields, preserves multi-sp
   assert.deepEqual(summary, {
     preset: 'adversarial-zero-trust',
     prGate: 'local-test-before-pr',
+    claudeBridge: true,
     harnesses: ['claude-code', 'antigravity'],
     providers: {
       source: 'github',
@@ -728,6 +729,80 @@ test('profiles preserve pack.selectedSkills across save, match, and draft', (t) 
     profilesPath,
   });
   assert.deepEqual(drafted.config.skills.packs[1].selectedSkills, ['grill-me']);
+});
+
+test('profiles preserve claudeBridge, default legacy profiles to true, and distinguish true vs false', (t) => {
+  const dir = createTempDir(t);
+  const profilesPath = path.join(dir, 'profiles.json');
+  const optedOutConfig = buildConfigFromPreset('lightweight', {
+    project: { name: 'app-one', packageManager: 'npm' },
+    claudeBridge: false,
+  });
+
+  const extracted = extractPortablePreferences(optedOutConfig);
+  assert.equal(extracted.claudeBridge, false);
+
+  saveNamedProfile({ name: 'native-agents', config: optedOutConfig, profilesPath });
+
+  const sameMatch = matchSavedProfiles({ config: optedOutConfig, profilesPath });
+  assert.equal(sameMatch.matched, true);
+  assert.equal(sameMatch.matchedProfile, 'native-agents');
+
+  const bridgedConfig = buildConfigFromPreset('lightweight', {
+    project: { name: 'app-one', packageManager: 'npm' },
+    claudeBridge: true,
+  });
+  const diffMatch = matchSavedProfiles({ config: bridgedConfig, profilesPath });
+  assert.equal(diffMatch.matched, false);
+
+  const drafted = draftNamedProfile({
+    name: 'native-agents',
+    inspection: {
+      projectName: 'app-two',
+      packageManager: 'npm',
+      commands: {},
+      hasFrontendUi: false,
+      hasPlaywright: false,
+    },
+    profilesPath,
+  });
+  assert.equal(drafted.config.claudeBridge, false);
+
+  const legacyProfile = {
+    preferences: structuredClone(extracted),
+  };
+  delete legacyProfile.preferences.claudeBridge;
+  const draftedLegacy = draftConfigFromProfile({
+    profile: legacyProfile,
+    inspection: {
+      projectName: 'app-legacy',
+      packageManager: 'npm',
+      commands: {},
+      hasFrontendUi: false,
+      hasPlaywright: false,
+    },
+  });
+  assert.equal(draftedLegacy.config.claudeBridge, true);
+
+  assert.throws(
+    () =>
+      draftConfigFromProfile({
+        profile: {
+          preferences: {
+            ...structuredClone(extracted),
+            claudeBridge: 'no',
+          },
+        },
+        inspection: {
+          projectName: 'app-bad',
+          packageManager: 'npm',
+          commands: {},
+          hasFrontendUi: false,
+          hasPlaywright: false,
+        },
+      }),
+    (err) => err instanceof ProfileError,
+  );
 });
 
 test('profiles.mjs and profiles.test.mjs contain zero em dashes and zero spaced hyphens', () => {

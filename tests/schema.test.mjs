@@ -957,4 +957,30 @@ test('getSpineSelectableSkills, computeSpineStageConflicts, and matchesCatalogCo
   assert.equal(catalogMod.matchesCatalogCondition('hasRust', sampleInspection), true);
 });
 
+test('schema supports top-level claudeBridge boolean defaulting to true', () => {
+  const defaultConfig = buildConfigFromPreset('lightweight');
+  assert.equal(defaultConfig.claudeBridge, true);
 
+  const optedOut = buildConfigFromPreset('lightweight', { claudeBridge: false });
+  assert.equal(optedOut.claudeBridge, false);
+
+  const omittedRaw = structuredClone(defaultConfig);
+  delete omittedRaw.claudeBridge;
+  const omittedResult = validateConfig(omittedRaw);
+  assert.equal(omittedResult.valid, true);
+  assert.equal(omittedResult.value.claudeBridge, true);
+
+  const falseResult = validateConfig(optedOut);
+  assert.equal(falseResult.valid, true);
+  assert.equal(falseResult.value.claudeBridge, false);
+
+  const invalidResult = validateConfig({
+    ...defaultConfig,
+    claudeBridge: 'false',
+  });
+  assert.equal(invalidResult.valid, false);
+  assert.ok(
+    invalidResult.errors.some((err) => /claudeBridge/i.test(err)),
+    `Expected claudeBridge validation error, got: ${JSON.stringify(invalidResult.errors)}`,
+  );
+});

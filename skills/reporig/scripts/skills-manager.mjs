@@ -1832,6 +1832,11 @@ function buildHarnessNotes(config) {
     : [];
 
   if (harnesses.length === 0 && customHarnesses.length === 0) {
+    if (config?.claudeBridge === false) {
+      return [
+        'Universal repo layout: rules load natively from `AGENTS.md` and skills load from `.agents/skills/` (linked at `.claude/skills/`).',
+      ];
+    }
     return [
       'Universal repo layout: rules load from `AGENTS.md` (bridged via `CLAUDE.md`) and skills load from `.agents/skills/` (linked at `.claude/skills/`).',
     ];
