@@ -133,7 +133,7 @@ test('hero renders updated headline, top quickstart window with npx reporig insp
   if (!html) return;
 
   assert.ok(
-    html.includes('Rig your repo for agent and contributor success.'),
+    html.includes('Rig your repo for agents and contributors.'),
     'Missing updated hero headline',
   );
   assert.equal(
