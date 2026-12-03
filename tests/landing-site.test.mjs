@@ -127,7 +127,7 @@ test('global.css enforces reduced motion and keyboard focus-visible styles', () 
   assert.match(css, /:focus-visible/);
 });
 
-test('hero renders updated headline, top quickstart window with npx reporig inspect, looping video bezel, and valid SVG poster', (t) => {
+test('hero renders updated headline, top quickstart window with npx reporig inspect, static screenshot bezel, and valid SVG poster', (t) => {
   const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   const html = readBuiltHtml(t);
   if (!html) return;
@@ -156,11 +156,10 @@ test('hero renders updated headline, top quickstart window with npx reporig insp
   assert.equal(html.includes('npx reporig inspect --cwd .'), false, 'Expected --cwd . to be omitted from CLI command');
   assert.match(html, /aria-label="Copy install command"/);
 
-  assert.match(html, /<video\b[^>]*autoplay[^>]*loop[^>]*muted[^>]*playsinline[^>]*poster="\/media\/demo-poster\.svg"/s);
-  assert.ok(html.includes('src="/media/demo.webm"'), 'Missing demo.webm video source');
-  assert.ok(html.includes('src="/media/demo.mp4"'), 'Missing demo.mp4 video source');
-  assert.match(html, /data-video-toggle/);
-  assert.match(html, /data-video-restart/);
+  assert.match(html, /<img\b[^>]*src="\/media\/demo-poster\.svg"/);
+  assert.equal(/<video\b/i.test(html), false, 'Expected hero to use static screenshot instead of <video>');
+  assert.equal(html.includes('data-video-toggle'), false, 'Expected video pause toggle to be removed');
+  assert.equal(html.includes('data-video-restart'), false, 'Expected video restart button to be removed');
 
   const posterSvg = fs.readFileSync(path.join(SITE_DIR, 'public', 'media', 'demo-poster.svg'), 'utf8');
   assert.match(posterSvg, /^<svg\b/i);
@@ -305,12 +304,12 @@ test('Tier 3 landing-page-demo runbook, AGENTS.md pointer, and CI site job are w
   assert.match(ciYaml, /REQUIRE_SITE_DIST=1/);
 });
 
-test('Hero.astro guards against pre-hydration video 404 race and removes autoplay under prefers-reduced-motion', () => {
+test('Hero.astro renders static screenshot without video player or playback controls', () => {
   const heroSource = fs.readFileSync(path.join(SITE_DIR, 'src', 'components', 'Hero.astro'), 'utf8');
-  assert.match(heroSource, /NETWORK_NO_SOURCE/);
-  assert.match(heroSource, /video\.error/);
-  assert.match(heroSource, /video\.autoplay\s*=\s*false/);
-  assert.match(heroSource, /removeAttribute\(['"]autoplay['"]\)/);
+  assert.match(heroSource, /src="\/media\/demo-poster\.svg"/);
+  assert.equal(/<video\b/i.test(heroSource), false, 'Expected Hero.astro not to include <video>');
+  assert.equal(heroSource.includes('data-video-toggle'), false, 'Expected Hero.astro not to include pause toggle');
+  assert.equal(heroSource.includes('data-video-restart'), false, 'Expected Hero.astro not to include restart button');
 });
 
 test('L1 Clean Rig logo and C1 NOAA/Admiralty INT-1 chart design system are applied', (t) => {
