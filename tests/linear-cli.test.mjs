@@ -427,6 +427,7 @@ function runLinearCli(
     homeDir,
     cwd,
     input,
+    nodeArgs = [],
   } = {},
 ) {
   const tempHome = homeDir === undefined ? createTempDir('linear-cli-home-') : null;
@@ -471,11 +472,12 @@ function runLinearCli(
   }
 
   try {
-    const stdout = execFileSync(process.execPath, [CLI_PATH, ...args], {
+    const stdout = execFileSync(process.execPath, [...nodeArgs, CLI_PATH, ...args], {
       env,
       cwd: resolvedCwd,
       input,
       encoding: 'utf8',
+      timeout: 15000,
       stdio: [input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
     });
     return { status: 0, stdout, stderr: '' };
@@ -1139,13 +1141,33 @@ test('resolveEnvPaths uses LINEAR_CLI_API_URL and ignores generic LINEAR_API_URL
   const cliRequests = await cliServer.getRequests();
   assert.equal(cliRequests.length, 1, 'Expected LINEAR_CLI_API_URL server to receive the request');
 
-  // Unset LINEAR_CLI_API_URL with LINEAR_API_URL set must not hit LINEAR_API_URL
+  // Intercept fetch in child process so fallback checks never touch the real network
+  const interceptPath = path.join(appDataDir, 'intercept-fetch.mjs');
+  fs.writeFileSync(
+    interceptPath,
+    [
+      'globalThis.fetch = async (url) => {',
+      '  process.stderr.write(`INTERCEPTED_FETCH_URL=${url}\\n`);',
+      "  throw new Error('blocked outbound fetch in test');",
+      '};',
+      '',
+    ].join('\n'),
+    'utf8',
+  );
+  const interceptArgs = ['--import', interceptPath];
+
+  // Unset LINEAR_CLI_API_URL with LINEAR_API_URL set must resolve DEFAULT_API_URL and not hit LINEAR_API_URL
   const unsetRes = runLinearCli(['me', '--json'], {
     legacyApiUrl: appMockServer.url,
     appDataDir,
     cliApiKey: 'lin_test_url_isolation',
+    nodeArgs: interceptArgs,
   });
   assert.notEqual(unsetRes.status, 0);
+  assert.match(
+    unsetRes.stderr,
+    /INTERCEPTED_FETCH_URL=https:\/\/api\.linear\.app\/graphql/,
+  );
   appRequests = await appMockServer.getRequests();
   assert.equal(
     appRequests.length,
@@ -1159,12 +1181,12 @@ test('resolveEnvPaths uses LINEAR_CLI_API_URL and ignores generic LINEAR_API_URL
     legacyApiUrl: appMockServer.url,
     appDataDir,
     cliApiKey: 'lin_test_url_isolation',
+    nodeArgs: interceptArgs,
   });
   assert.notEqual(whitespaceRes.status, 0);
-  assert.doesNotMatch(
+  assert.match(
     whitespaceRes.stderr,
-    /Failed to parse URL/i,
-    `Expected whitespace LINEAR_CLI_API_URL to fall back to DEFAULT_API_URL, got: ${whitespaceRes.stderr}`,
+    /INTERCEPTED_FETCH_URL=https:\/\/api\.linear\.app\/graphql/,
   );
   appRequests = await appMockServer.getRequests();
   assert.equal(
