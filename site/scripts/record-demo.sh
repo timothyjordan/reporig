@@ -13,8 +13,10 @@ usage() {
   cat <<'EOF'
 Usage: ./site/scripts/record-demo.sh [options]
 
-Record or regenerate the looping hero terminal video for reporig.dev.
+Optional helper to record a local terminal video for reporig.dev.
 Outputs demo.webm, demo.mp4, and demo-poster.png into site/public/media/.
+Note: Hero.astro renders demo-poster.svg by default; do not commit video files
+unless video playback is re-enabled (see .agents/references/landing-page-demo.md).
 
 Options:
   --mode live      Interactive recording in a disposable temp repo (default).
@@ -171,4 +173,4 @@ fi
 
 echo "Demo media updated in ${MEDIA_DIR}:"
 ls -lh "${MEDIA_DIR}/demo.webm" "${MEDIA_DIR}/demo.mp4" "${MEDIA_DIR}/demo-poster.png"
-echo "Commit and push these files to trigger a Cloudflare Pages rebuild."
+echo "Commit and push updated media to trigger a Cloudflare Workers Static Assets rebuild (see .agents/references/landing-page-demo.md before committing video files)."
