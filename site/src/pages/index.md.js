@@ -123,7 +123,8 @@ export function GET() {
     '| Subcommand | Invocation | Purpose |',
     '|---|---|---|',
     ...CLI_SUBCOMMANDS.map(
-      (cmd) => `| \`${cmd.name}\` | \`${cmd.usage}\` | ${cmd.purpose} |`,
+      (cmd) =>
+        `| \`${cmd.name}\` | \`${cmd.usage.replaceAll('|', '\\|')}\` | ${cmd.purpose} |`,
     ),
     '',
   ];

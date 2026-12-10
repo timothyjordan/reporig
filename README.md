@@ -85,7 +85,7 @@ Run `/reporig-audit` (or `/reporig audit`) on any rigged or unrigged repository 
 
 1. Checks upstream skill updates and refreshes the included `timothyjordan/reporig` copy first when outdated so the latest engine rules run.
 2. Runs `check-upgrades` to detect version changes, new options, and advisories, presenting recommendation changes as a line-item veto list and new choices in questionnaire format.
-3. Asks whether to modify any workflow rules, gates, providers, or selected packs. Builds draft configurations via `draft-upgrades` to a scratch file outside `.agents/reporig.json`, previews with `apply --dry-run`, and runs `apply --skip-skills` on workflow-only edits (or full `apply` when packs change) to update `AGENTS.md`, `CLAUDE.md`, `.claude/skills`, and `.agents/references/`. If all recommendations are vetoed with zero manual edits, runs `ack-upgrades` to persist evaluated IDs without modifying files.
+3. Asks whether to modify any workflow rules, gates, providers, or selected packs. Builds draft configurations via `draft-upgrades` to a scratch file outside `.agents/reporig.json`, previews with `apply --dry-run`, and runs `apply --skip-skills` on workflow-only edits (or full `apply` when packs change) to update `AGENTS.md`, `CLAUDE.md` (when `claudeBridge` is enabled), `.claude/skills`, and `.agents/references/`. If all recommendations are vetoed with zero manual edits, runs `ack-upgrades` to persist evaluated IDs without modifying files.
 4. Updates remaining outdated skill packs via `update-skills`.
 
 ## Deterministic engine CLI reference

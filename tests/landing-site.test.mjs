@@ -261,6 +261,21 @@ test('built site includes ALG /llms.txt and /index.md mirrors with full catalog 
   for (const skill of Object.keys(catalog.CURATED_SKILLS)) {
     assert.ok(indexMd.includes(skill), `Expected index.md to list curated pack ${skill}`);
   }
+
+  // Verify GFM CLI table rows escape literal pipes so every row has exactly 3 cells.
+  const cliSection = indexMd.split('## Deterministic CLI subcommands')[1] ?? '';
+  const cliTableRows = cliSection
+    .split('\n')
+    .filter((line) => line.startsWith('| `'));
+  assert.equal(cliTableRows.length, 11, 'Expected 11 CLI subcommand rows in index.md');
+  for (const row of cliTableRows) {
+    const unescapedPipes = row.match(/(?<!\\)\|/g) ?? [];
+    assert.equal(
+      unescapedPipes.length,
+      4,
+      `Expected exactly 4 unescaped pipes (3 GFM cells) in row: ${row}`,
+    );
+  }
 });
 
 test('landing page unifies How it works and renders Compatibility and Curated skills with plain-English prose', (t) => {
