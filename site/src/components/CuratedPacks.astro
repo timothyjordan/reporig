@@ -34,11 +34,11 @@ import { SPINES, CRAFT_PACKS } from '../data/reporig-meta.mjs';
 
       <div class="craft-column">
         <div class="column-head">
-          <h3>Two-tier verification and craft packs</h3>
+          <h3>Core and stack verification and craft packs</h3>
           <p>
             Every included pack records its upstream <code>commitSha</code> in <code>.agents/reporig.json</code>.
-            Run <code>/reporig</code> later to check upstream updates, preview diffs with <code>--dry-run</code>,
-            and refresh cleanly.
+            Run <code>/reporig</code> later to check upstream updates, preview config and rule changes with
+            <code>--dry-run</code>, and refresh outdated packs cleanly.
           </p>
         </div>
 
@@ -46,7 +46,7 @@ import { SPINES, CRAFT_PACKS } from '../data/reporig-meta.mjs';
           {CRAFT_PACKS.map((group) => (
             <div class="craft-group">
               <div class="craft-group-head">
-                <span class="craft-tier mono">{group.tier}</span>
+                <span class="craft-tier mono">{group.group}</span>
                 <h4>{group.category}</h4>
               </div>
               <div class="pack-pills">

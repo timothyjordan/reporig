@@ -31,6 +31,17 @@ test('site/ package, lockfile, Astro config, and Cloudflare _headers are configu
   const headers = fs.readFileSync(path.join(SITE_DIR, 'public', '_headers'), 'utf8');
   assert.match(headers, /X-Content-Type-Options:\s*nosniff/);
   assert.match(headers, /Referrer-Policy:/);
+  assert.match(headers, /\/llms\.txt[\s\S]*Content-Type:\s*text\/plain;\s*charset=utf-8/);
+  assert.match(headers, /\/index\.md[\s\S]*Content-Type:\s*text\/markdown;\s*charset=utf-8/);
+
+  const ogPngPath = path.join(SITE_DIR, 'public', 'media', 'og-card.png');
+  assert.equal(fs.existsSync(ogPngPath), true, 'Missing site/public/media/og-card.png');
+  const ogBytes = fs.readFileSync(ogPngPath);
+  assert.deepEqual(
+    [...ogBytes.subarray(0, 8)],
+    [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+    'Expected site/public/media/og-card.png to be a valid PNG file',
+  );
 
   assert.equal(fs.existsSync(path.join(SITE_DIR, 'worker.js')), false, 'Expected pre-launch site/worker.js to be removed');
   assert.equal(
@@ -64,6 +75,27 @@ test('getReporigVersion reads root package.json and falls back safely when missi
 
   const fallback = mod.getReporigVersion('/nonexistent/reporig-package.json');
   assert.equal(fallback, rootPkg.version);
+});
+
+test('reporig-meta.mjs stays synced with catalog.mjs spines and all 18 curated packs under Core/Stack labels', async () => {
+  const catalog = await import('../skills/reporig/scripts/catalog.mjs');
+  const meta = await import('../site/src/data/reporig-meta.mjs');
+
+  assert.deepEqual(
+    meta.SPINES.map((s) => s.source),
+    Object.keys(catalog.CURATED_SPINES),
+  );
+
+  const metaPackSources = meta.CRAFT_PACKS.flatMap((group) => group.packs).sort();
+  const catalogSkillSources = Object.keys(catalog.CURATED_SKILLS).sort();
+  assert.deepEqual(metaPackSources, catalogSkillSources);
+
+  for (const group of meta.CRAFT_PACKS) {
+    assert.ok(
+      group.group === 'Core' || group.group === 'Stack',
+      `Expected Core or Stack group label, got ${group.group}`,
+    );
+  }
 });
 
 test('npm pack excludes all site/ files from the published npm tarball', () => {
@@ -149,15 +181,39 @@ test('hero renders updated headline, top quickstart window with npx reporig insp
   assert.ok(html.includes('id="quickstart"'), 'Expected top quickstart box to carry id="quickstart"');
   assert.match(html, />\s*Skill\s*<\/button>/);
   assert.match(html, />\s*CLI\s*<\/button>/);
-  assert.match(
-    html,
-    /Run the skill or the CLI, answer a few questions, commit the changes, and you(?:'|&#39;)re done\./,
-    'Missing updated quickstart copy in hero window',
+  assert.ok(
+    html.includes(
+      'Install /reporig and /reporig-audit, then run /reporig in your coding agent, answer a few questions, and commit.',
+    ),
+    'Missing per-tab Skill quickstart hint in hero window',
+  );
+  assert.ok(
+    html.includes(
+      'Inspect any repo read-only as JSON, or script audit, preset, validate, and apply directly.',
+    ),
+    'Missing per-tab CLI quickstart hint in hero window',
+  );
+  assert.equal(
+    html.includes('sr-only" aria-hidden="true"'),
+    false,
+    'Expected Hero.astro not to use sr-only combined with aria-hidden="true"',
   );
   assert.ok(html.includes('npx skills add timothyjordan/reporig'), 'Missing skill install command');
   assert.ok(html.includes('npx reporig inspect'), 'Missing CLI command');
   assert.equal(html.includes('npx reporig inspect --cwd .'), false, 'Expected --cwd . to be omitted from CLI command');
   assert.match(html, /aria-label="Copy install command"/);
+  assert.ok(
+    html.includes('property="og:image" content="https://reporig.dev/media/og-card.png"'),
+    'Missing og:image meta tag',
+  );
+  assert.ok(
+    html.includes('rel="alternate" type="text/markdown" href="https://reporig.dev/index.md"'),
+    'Missing Markdown alternate link in head',
+  );
+  assert.ok(
+    html.includes('rel="alternate" type="text/plain" href="https://reporig.dev/llms.txt"'),
+    'Missing llms.txt alternate link in head',
+  );
 
   assert.match(html, /<img\b[^>]*src="\/media\/demo-poster\.svg"/);
   assert.equal(/<video\b/i.test(html), false, 'Expected hero to use static screenshot instead of <video>');
@@ -167,6 +223,44 @@ test('hero renders updated headline, top quickstart window with npx reporig insp
   const posterSvg = fs.readFileSync(path.join(SITE_DIR, 'public', 'media', 'demo-poster.svg'), 'utf8');
   assert.match(posterSvg, /^<svg\b/i);
   assert.ok(posterSvg.includes('/reporig'), 'Expected demo-poster.svg to preview /reporig');
+  assert.ok(posterSvg.includes('Stage 3  SDLC Providers'), 'Expected demo-poster.svg to label Stage 3 as SDLC Providers');
+  assert.ok(posterSvg.includes('Stage 4  Apply'), 'Expected demo-poster.svg to label Stage 4 as Apply');
+  assert.ok(posterSvg.includes('/reporig-audit'), 'Expected demo-poster.svg to include /reporig-audit');
+});
+
+test('built site includes ALG /llms.txt and /index.md mirrors with full catalog parity and zero em dashes', async (t) => {
+  const html = readBuiltHtml(t);
+  if (!html) return;
+
+  const catalog = await import('../skills/reporig/scripts/catalog.mjs');
+  const llmsPath = path.join(SITE_DIR, 'dist', 'llms.txt');
+  const indexMdPath = path.join(SITE_DIR, 'dist', 'index.md');
+  assert.equal(fs.existsSync(llmsPath), true, 'Missing built site/dist/llms.txt');
+  assert.equal(fs.existsSync(indexMdPath), true, 'Missing built site/dist/index.md');
+
+  const llmsTxt = fs.readFileSync(llmsPath, 'utf8');
+  const indexMd = fs.readFileSync(indexMdPath, 'utf8');
+
+  for (const [label, body] of [
+    ['llms.txt', llmsTxt],
+    ['index.md', indexMd],
+  ]) {
+    assert.ok(body.includes('npx skills add timothyjordan/reporig'), `Missing Skill command in ${label}`);
+    assert.ok(body.includes('npx reporig inspect'), `Missing CLI command in ${label}`);
+    assert.ok(body.includes('/reporig-audit'), `Missing /reporig-audit in ${label}`);
+    assert.equal(body.includes('\u2014'), false, `Found forbidden em dash in ${label}`);
+    assert.equal(/\x20-\x20/.test(body), false, `Found forbidden spaced hyphen in ${label}`);
+  }
+
+  assert.ok(llmsTxt.includes('https://reporig.dev/index.md'), 'Expected llms.txt to link to /index.md');
+  assert.ok(indexMd.includes('canonical: "https://reporig.dev/"'), 'Expected canonical frontmatter in index.md');
+  assert.match(indexMd, /last_updated:\s*"\d{4}-\d{2}-\d{2}"/, 'Expected last_updated frontmatter in index.md');
+  for (const spine of Object.keys(catalog.CURATED_SPINES)) {
+    assert.ok(indexMd.includes(spine), `Expected index.md to list spine ${spine}`);
+  }
+  for (const skill of Object.keys(catalog.CURATED_SKILLS)) {
+    assert.ok(indexMd.includes(skill), `Expected index.md to list curated pack ${skill}`);
+  }
 });
 
 test('landing page unifies How it works and renders Compatibility and Curated skills with plain-English prose', (t) => {
@@ -279,6 +373,17 @@ test('record-demo.sh passes bash syntax check, documents flags, fails fast on mi
   const tape = fs.readFileSync(tapePath, 'utf8');
   assert.match(tape, /#0B2239|#0E1D2F/i, 'Expected demo.tape to use Admiralty hull-navy background');
   assert.ok(tape.includes('demo.webm') || tape.includes('demo.mp4'), 'Expected demo.tape to output demo media');
+
+  const recordScript = fs.readFileSync(scriptPath, 'utf8');
+  assert.equal(
+    recordScript.includes('Cloudflare Pages'),
+    false,
+    'Expected record-demo.sh to reference Cloudflare Workers Static Assets rather than Cloudflare Pages',
+  );
+  assert.ok(
+    recordScript.includes('Cloudflare Workers Static Assets'),
+    'Expected record-demo.sh to mention Cloudflare Workers Static Assets',
+  );
 });
 
 test('Tier 3 landing-page-demo runbook, AGENTS.md pointer, and CI site job are wired cleanly', () => {

@@ -30,20 +30,23 @@
     <text x="54" y="214" fill="#A7BACF">Inspecting repository stack, git remote, CI, and existing rules...</text>
     <text x="54" y="240" fill="#F4F1E8">Detected: Node.js + TypeScript (npm), GitHub Actions, greenfield AGENTS.md</text>
 
-    <text x="54" y="278" fill="#D49B35">Stage 1  Curated Spines and Craft Packs</text>
-    <text x="72" y="302" fill="#5FC3A7">[x] obra/superpowers  (workflow spine)</text>
-    <text x="72" y="324" fill="#5FC3A7">[x] cloudflare/security-audit-skill, trailofbits/skills#appsec, blader/humanizer</text>
+    <text x="54" y="268" fill="#D49B35">Stage 1  Curated Spines and Craft Packs</text>
+    <text x="72" y="290" fill="#5FC3A7">[x] obra/superpowers  (workflow spine)</text>
+    <text x="72" y="312" fill="#5FC3A7">[x] cloudflare/security-audit-skill, trailofbits/skills#appsec, blader/humanizer</text>
 
-    <text x="54" y="362" fill="#D49B35">Stage 2  SDLC Preset and Human Verification Gate</text>
-    <text x="72" y="386" fill="#5FC3A7">[x] adversarial-zero-trust   Gate: local-test-before-pr</text>
+    <text x="54" y="346" fill="#D49B35">Stage 2  SDLC Preset and Human Verification Gate</text>
+    <text x="72" y="368" fill="#5FC3A7">[x] adversarial-zero-trust   Gate: local-test-before-pr</text>
 
-    <text x="54" y="424" fill="#D49B35">Stage 3  Included in repository (universal across harnesses)</text>
-    <text x="72" y="450" fill="#F4F1E8">AGENTS.md              (Tier 1 routing map: 74 lines / 100 target)</text>
-    <text x="72" y="472" fill="#F4F1E8">CLAUDE.md              (@AGENTS.md bridge)</text>
-    <text x="72" y="494" fill="#F4F1E8">.agents/reporig.json   (canonical manifest, commit SHAs recorded)</text>
-    <text x="72" y="516" fill="#F4F1E8">.agents/skills/        (included packs + /reporig)</text>
-    <text x="72" y="538" fill="#F4F1E8">.claude/skills         (-&gt; ../.agents/skills)</text>
+    <text x="54" y="398" fill="#D49B35">Stage 3  SDLC Providers</text>
+    <text x="72" y="420" fill="#5FC3A7">[x] GitHub, GitHub Actions, in-repo specs and plans</text>
 
-    <text x="54" y="574" fill="#5FC3A7" font-weight="600">Ready to commit. Every teammate and coding agent inherits this rig on clone.</text>
+    <text x="54" y="450" fill="#D49B35">Stage 4  Apply (included in repository across harnesses)</text>
+    <text x="72" y="472" fill="#F4F1E8">AGENTS.md              (Tier 1 routing map: 74 lines / 100 target)</text>
+    <text x="72" y="492" fill="#F4F1E8">CLAUDE.md              (@AGENTS.md bridge, optional)</text>
+    <text x="72" y="512" fill="#F4F1E8">.agents/reporig.json   (canonical manifest, commit SHAs recorded)</text>
+    <text x="72" y="532" fill="#F4F1E8">.agents/skills/        (included packs + /reporig + /reporig-audit)</text>
+    <text x="72" y="552" fill="#F4F1E8">.claude/skills         (-&gt; ../.agents/skills)</text>
+
+    <text x="54" y="582" fill="#5FC3A7" font-weight="600">Ready to commit. Every teammate and coding agent inherits this rig on clone.</text>
   </g>
 </svg>
