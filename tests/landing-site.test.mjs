@@ -162,14 +162,25 @@ test('global.css enforces reduced motion and keyboard focus-visible styles', () 
   assert.match(css, /:focus-visible/);
 });
 
-test('hero renders updated headline, top quickstart window with npx reporig inspect, static screenshot bezel, and valid SVG poster', (t) => {
+test('hero renders updated headline, top quickstart window with npx reporig inspect, static screenshot bezel, and valid SVG poster', async (t) => {
   const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  const meta = await import('../site/src/data/reporig-meta.mjs');
   const html = readBuiltHtml(t);
   if (!html) return;
 
   assert.ok(
-    html.includes('Rig your repo for agents and contributors.'),
-    'Missing updated hero headline',
+    html.includes(meta.HERO_COPY.title),
+    'Missing updated hero headline from HERO_COPY',
+  );
+  const heroSubtitlePlain = html
+    .match(/<p class="hero-subtitle"[\s\S]*?<\/p>/)?.[0]
+    ?.replace(/<[^>]+>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  assert.equal(
+    heroSubtitlePlain,
+    `${meta.HERO_COPY.subtitleLead} ${meta.HERO_COPY.subtitleBody}`,
+    'Expected Hero.astro subtitle to match HERO_COPY in reporig-meta.mjs',
   );
   assert.equal(
     html.includes('0 runtime deps'),

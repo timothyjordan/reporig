@@ -1,5 +1,16 @@
 ---
-import { INSTALL_COMMANDS, REPO_URL } from '../data/reporig-meta.mjs';
+import { HERO_COPY, INSTALL_COMMANDS, REPO_URL } from '../data/reporig-meta.mjs';
+
+const HERO_CODE_RE = /(AGENTS\.md|\/reporig|\breporig\b|\.agents\/)/g;
+
+function splitCodeTokens(text: string) {
+  return text.split(HERO_CODE_RE).filter(Boolean).map((segment) => ({
+    text: segment,
+    isCode: /^(?:AGENTS\.md|\/reporig|reporig|\.agents\/)$/.test(segment),
+  }));
+}
+
+const subtitleSegments = splitCodeTokens(`${HERO_COPY.subtitleLead} ${HERO_COPY.subtitleBody}`);
 ---
 <section class="hero chart-grid" aria-labelledby="hero-heading">
   <!-- NOAA / Admiralty INT-1 bathymetric shoal contours, soundings, and chart-magenta compass rose -->
@@ -79,12 +90,10 @@ import { INSTALL_COMMANDS, REPO_URL } from '../data/reporig-meta.mjs';
   <div class="container hero-grid">
     <div class="hero-copy">
       <h1 id="hero-heading" class="hero-title">
-        Rig your repo for agents and contributors.
+        {HERO_COPY.title}
       </h1>
       <p class="hero-subtitle">
-        Stop spending weekends researching <code>AGENTS.md</code> patterns, context budgets, and harness quirks.
-        <code>reporig</code> checks zero-trust workflow rules, tiered <code>AGENTS.md</code> context, and curated skills into
-        <code>.agents/</code> through one <code>/reporig</code> command, so every teammate and coding agent inherits the same rig on clone.
+        {subtitleSegments.map((seg) => (seg.isCode ? <code>{seg.text}</code> : seg.text))}
       </p>
 
       <div id="quickstart" class="install-box" data-install-widget>
