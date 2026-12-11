@@ -542,6 +542,64 @@ test('ignores oversized SKILL.md bodies for upstream vendored pack skills while 
   });
 });
 
+test('TJ-2277: auditRepo reports license compatibility status and missing third-party notices in read-only scorecard', () => {
+  withTempDir('reporig-audit-license-', (dir) => {
+    const config = buildConfigFromPreset('lightweight', {
+      skills: {
+        thirdPartyNotices: 'none',
+        packs: [
+          {
+            source: 'trailofbits/skills#appsec',
+            url: 'https://github.com/trailofbits/skills.git',
+            kind: 'verification',
+            installedDirs: ['differential-review'],
+            commitSha: '149d7b2',
+            installedAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            source: 'vercel-labs/agent-skills#writing-guidelines',
+            url: 'https://github.com/vercel-labs/agent-skills.git',
+            kind: 'craft',
+            installedDirs: ['writing-guidelines'],
+            commitSha: '5a37a63',
+            installedAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            source: 'acme/mystery',
+            url: 'https://github.com/acme/mystery.git',
+            kind: 'custom',
+            installedDirs: ['mystery'],
+            commitSha: 'abcdef1',
+            installedAt: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+        spinePrecedence: null,
+      },
+    });
+    const scaffolded = applyAgentsMd({ existingContent: null, config });
+    writeFiles(dir, {
+      LICENSE: 'Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n',
+      '.agents/reporig.json': JSON.stringify(config, null, 2),
+      'AGENTS.md': scaffolded.content,
+      'CLAUDE.md': '@AGENTS.md\n',
+    });
+
+    const report = auditRepo(dir);
+    assert.equal(report.status, 'needs-recommendations');
+    assert.equal(report.needsProgressiveDisclosureMigration, false);
+    assert.equal(report.licensing.hostLicense.spdx, 'Apache-2.0');
+    assert.equal(report.licensing.hostLicense.isOpenSource, true);
+    assert.equal(report.licensing.thirdPartyNoticesMode, 'none');
+    assert.equal(report.licensing.noticesPresent, false);
+
+    const findingIds = report.findings.map((f) => f.id);
+    assert.ok(findingIds.includes('incompatible-pack-license'));
+    assert.ok(findingIds.includes('readme-only-pack-license'));
+    assert.ok(findingIds.includes('missing-pack-license'));
+    assert.ok(findingIds.includes('missing-third-party-notices'));
+  });
+});
+
 test('cli.mjs audit succeeds with healthy status on reporig repository itself and obeys prose style rules', () => {
   const stdout = execFileSync(
     process.execPath,

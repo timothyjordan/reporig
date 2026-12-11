@@ -1123,6 +1123,147 @@ test('TJ-2245: evaluateRepoUpgrades detects unmarked vendored skills and draftUp
   }
 });
 
+test('TJ-2277: evaluateRepoUpgrades surfaces incompatible pack, missing license, notice setup, and drift:third-party-notices advisories', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-upgrades-lic-'));
+  try {
+    fs.writeFileSync(
+      path.join(tmp, 'LICENSE'),
+      'Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n',
+      'utf8',
+    );
+    fs.writeFileSync(path.join(tmp, 'CLAUDE.md'), '@AGENTS.md\n', 'utf8');
+    fs.writeFileSync(path.join(tmp, '.gitignore'), '.env*\n!.env.example\n', 'utf8');
+
+    const config = validateConfig(
+      buildConfigFromPreset('lightweight', {
+        reporigVersion: REPORIG_VERSION,
+        evaluatedUpgrades: [
+          '2026-11-13-decouple-testbotpro',
+          '2026-11-13-neutral-no-em-dashes',
+          '2026-11-13-universal-harnesses',
+          'signal:curated-skill:cloudflare/security-audit-skill',
+          'signal:curated-skill:blader/humanizer',
+          'signal:curated-skill:vercel-labs/agent-skills#writing-guidelines',
+        ],
+        skills: {
+          thirdPartyNotices: 'none',
+          packs: [
+            {
+              source: 'trailofbits/skills#appsec',
+              url: 'https://github.com/trailofbits/skills.git',
+              kind: 'verification',
+              installedDirs: ['differential-review'],
+              commitSha: '149d7b21f4067765b82e67029730b42d228ef4b4',
+              installedAt: '2026-12-01T00:00:00.000Z',
+              license: {
+                spdx: 'CC-BY-SA-4.0',
+                licenseFile: 'LICENSE',
+                noticeFile: null,
+                copyright: null,
+              },
+            },
+            {
+              source: 'acme/unlicensed-pack',
+              url: 'https://github.com/acme/unlicensed-pack.git',
+              kind: 'custom',
+              installedDirs: ['mystery'],
+              commitSha: 'abcdef1234567890abcdef1234567890abcdef12',
+              installedAt: '2026-12-01T00:00:00.000Z',
+              license: {
+                spdx: 'unknown',
+                licenseFile: null,
+                noticeFile: null,
+                copyright: null,
+              },
+            },
+          ],
+          spinePrecedence: null,
+        },
+      }),
+    ).value;
+
+    const agents = applyAgentsMd({ existingContent: null, config });
+    fs.writeFileSync(path.join(tmp, 'AGENTS.md'), agents.content, 'utf8');
+
+    const inspection = {
+      license: { spdx: 'Apache-2.0', source: 'LICENSE', isOpenSource: true },
+      languages: ['python'],
+      commands: {},
+    };
+
+    const eval1 = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: config,
+      config,
+      inspection,
+    });
+    assert.equal(eval1.hasRecommendations, true);
+
+    // Incompatible pack veto item
+    const incompatVeto = eval1.vetoItems.find(
+      (i) => i.id === 'license:incompatible:trailofbits/skills#appsec',
+    );
+    assert.ok(incompatVeto, 'Expected license:incompatible veto item');
+    assert.match(incompatVeto.rationale, /CC-BY-SA-4\.0/);
+    assert.match(incompatVeto.rationale, /metadata\.internal: true/);
+
+    // Incompatible Python curated skill (trailofbits/skills#modern-python) must NOT be recommended
+    assert.equal(
+      eval1.vetoItems.some(
+        (i) => i.id === 'signal:curated-skill:trailofbits/skills#modern-python',
+      ),
+      false,
+    );
+
+    // Questionnaire items for third-party notices setup and unlicensed pack
+    const noticesQ = eval1.questionnaireItems.find(
+      (q) => q.id === '2026-12-11-third-party-notices',
+    );
+    assert.ok(noticesQ, 'Expected 2026-12-11-third-party-notices questionnaire');
+    const missingLicQ = eval1.questionnaireItems.find(
+      (q) => q.id === 'license:missing:acme/unlicensed-pack',
+    );
+    assert.ok(missingLicQ, 'Expected license:missing questionnaire');
+
+    // Drafting removes trailofbits/skills#appsec, keeps acknowledged unlicensed pack, and enables file notices
+    const drafted = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: config,
+      config,
+      inspection,
+      accept: 'all',
+      answers: {
+        '2026-12-11-third-party-notices': 'file',
+        'license:missing:acme/unlicensed-pack': 'keep-acknowledged',
+      },
+    });
+    assert.equal(drafted.requiresApply, true);
+    assert.equal(drafted.requiresSkillSync, true);
+    assert.equal(drafted.config.skills.thirdPartyNotices, 'file');
+    assert.deepEqual(
+      drafted.config.skills.packs.map((p) => p.source),
+      ['acme/unlicensed-pack'],
+    );
+
+    // Now when thirdPartyNotices is "file" without .agents/THIRD_PARTY_NOTICES.md on disk, drift:third-party-notices fires
+    const evalDrift = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: drafted.config,
+      config: drafted.config,
+      inspection,
+    });
+    const driftItem = evalDrift.vetoItems.find(
+      (i) => i.id === 'drift:third-party-notices',
+    );
+    assert.ok(driftItem, 'Expected drift:third-party-notices veto item');
+    assert.equal(driftItem.requiresApply, true);
+    assert.equal(driftItem.requiresSkillSync, true);
+    assert.equal(driftItem.trackInEvaluated, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('upgrades.mjs and upgrades.test.mjs obey prose hygiene (no em dashes or spaced hyphens)', () => {
   const files = [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'upgrades.mjs'),
