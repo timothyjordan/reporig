@@ -27,6 +27,8 @@ const EXPECTED_TOP_KEYS = [
   'commands',
   'gitRemoteHost',
   'ciProvider',
+  'license',
+  'catalogLicenseAdvisories',
   'existingFiles',
   'installedSkills',
   'brownfield',
@@ -1202,6 +1204,41 @@ test('TJ-1960: excludes both reporig and reporig-audit from brownfield customSki
     assert.equal(withoutLock.brownfield.hasFootprint, false);
     assert.deepEqual(withoutLock.brownfield.skills.customSkills, []);
     assert.deepEqual(withoutLock.installedSkills, ['reporig', 'reporig-audit']);
+  });
+});
+
+test('TJ-2277: inspectRepo detects host repository license and computes catalogLicenseAdvisories', async () => {
+  await withTempDir('reporig-inspect-license-', async (dir) => {
+    writeFiles(dir, {
+      LICENSE: [
+        'Apache License',
+        'Version 2.0, January 2004',
+        'http://www.apache.org/licenses/',
+      ].join('\n'),
+      'package.json': JSON.stringify({ name: 'oss-app', license: 'Apache-2.0' }),
+    });
+
+    const res = await inspectRepo(dir);
+    assert.deepEqual(res.license, {
+      spdx: 'Apache-2.0',
+      source: 'LICENSE',
+      isOpenSource: true,
+    });
+    const trailAdvisory = res.catalogLicenseAdvisories.find(
+      (a) => a.source === 'trailofbits/skills#appsec',
+    );
+    assert.ok(trailAdvisory, 'Expected CC-BY-SA-4.0 advisory for trailofbits/skills#appsec');
+    assert.equal(trailAdvisory.status, 'incompatible');
+    assert.equal(trailAdvisory.excludeFromDefaults, true);
+    assert.match(trailAdvisory.message, /metadata\.internal: true/);
+
+    const vercelAdvisory = res.catalogLicenseAdvisories.find(
+      (a) => a.source === 'vercel-labs/agent-skills#writing-guidelines',
+    );
+    assert.ok(vercelAdvisory, 'Expected README-only license warning for vercel-labs/agent-skills');
+    assert.equal(vercelAdvisory.status, 'warning');
+    assert.equal(vercelAdvisory.code, 'readme-only-license');
+    assert.equal(vercelAdvisory.excludeFromDefaults, false);
   });
 });
 
