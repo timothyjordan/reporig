@@ -45,6 +45,8 @@ import {
 } from './schema.mjs';
 import {
   checkPackUpdates,
+  listUnmarkedManagedSkills,
+  markManagedSkillsInternal,
   previewBrownfieldSkillOps,
   syncClaudeSkillsBridge,
   syncSkillPacks,
@@ -1030,6 +1032,7 @@ function capturePreApplySnapshot(
     customReferences,
     scopedAgents,
     legacyFiles,
+    stampedSkillSnapshots: new Map(),
   };
 }
 
@@ -1140,6 +1143,11 @@ function restorePreApplySnapshot(cwd, snapshot, mutationFlags) {
       fs.readdirSync(agentsDir).length === 0
     ) {
       fs.rmdirSync(agentsDir);
+    }
+  }
+  if (mutationFlags.vendoredSkillsStamped) {
+    for (const [filePath, prevContent] of snapshot.stampedSkillSnapshots.entries()) {
+      restoreOptionalTextFile(filePath, prevContent);
     }
   }
   if (mutationFlags.claudeBridgeSynced) {
@@ -1408,6 +1416,7 @@ async function handleApply(restArgs) {
 
   const gitignoreCheck = computeGitignoreUpdate(existingGitignore, config);
   const eslintWarning = checkEslintIgnoreHygiene(cwd);
+  const wouldMarkInternalDirs = listUnmarkedManagedSkills(cwd, config);
   const agentsMdWarnings = [
     ...agentsMdResult.warnings,
     ...(brokenPointerWarning ? [brokenPointerWarning] : []),
@@ -1465,6 +1474,7 @@ async function handleApply(restArgs) {
           wouldAdoptDirs: skillPreview.wouldAdoptDirs,
           wouldMigrateClaudeDirs: skillPreview.wouldMigrateClaudeDirs,
           wouldPruneDirs: skillPreview.wouldPruneDirs,
+          wouldMarkInternalDirs,
         },
         legacyFilesWouldRemove,
         gitignoreUpdated: false,
@@ -1495,6 +1505,7 @@ async function handleApply(restArgs) {
     customReferencesWritten: false,
     scopedAgentsWritten: false,
     gitignoreWritten: false,
+    vendoredSkillsStamped: false,
     claudeBridgeSynced: false,
     legacyFilesRemoved: false,
     reporigJsonWritten: false,
@@ -1572,6 +1583,33 @@ async function handleApply(restArgs) {
           skipPackClone: true,
         });
         nextPacks = syncResult.packs;
+        const stampResult = markManagedSkillsInternal({
+          cwd,
+          config: {
+            ...config,
+            skills: { ...config.skills, packs: syncResult.packs },
+          },
+          dryRun: false,
+        });
+        if (stampResult.markedDirs.length > 0) {
+          for (const [filePath, prevContent] of stampResult.snapshots.entries()) {
+            preApplySnapshot.stampedSkillSnapshots.set(filePath, prevContent);
+          }
+          mutationFlags.vendoredSkillsStamped = true;
+          const refreshedManaged = syncResult.packs.flatMap((p) =>
+            Array.isArray(p.installedDirs) ? p.installedDirs : [],
+          );
+          for (const selfName of SELF_SKILL_NAMES) {
+            if (isDirectory(path.join(cwd, '.agents', 'skills', selfName))) {
+              refreshedManaged.push(selfName);
+            }
+          }
+          syncClaudeSkillsBridge({
+            cwd,
+            managedDirs: refreshedManaged,
+            removedDirs: syncResult.removedDirs,
+          });
+        }
         skillsSummary = {
           skipped: true,
           packs: syncResult.packs,
@@ -1579,8 +1617,20 @@ async function handleApply(restArgs) {
           removedDirs: syncResult.removedDirs,
           adoptedDirs: syncResult.adoptedDirs,
           migratedClaudeDirs: syncResult.migratedClaudeDirs,
+          markedInternalDirs: stampResult.markedDirs,
         };
       } else {
+        const stampResult = markManagedSkillsInternal({
+          cwd,
+          config,
+          dryRun: false,
+        });
+        if (stampResult.markedDirs.length > 0) {
+          for (const [filePath, prevContent] of stampResult.snapshots.entries()) {
+            preApplySnapshot.stampedSkillSnapshots.set(filePath, prevContent);
+          }
+          mutationFlags.vendoredSkillsStamped = true;
+        }
         const existingManaged = config.skills.packs.flatMap((p) =>
           Array.isArray(p.installedDirs) ? p.installedDirs : [],
         );
@@ -1600,6 +1650,7 @@ async function handleApply(restArgs) {
           removedDirs: [],
           adoptedDirs: [],
           migratedClaudeDirs: [],
+          markedInternalDirs: stampResult.markedDirs,
         };
       }
     } else {
@@ -1613,6 +1664,33 @@ async function handleApply(restArgs) {
         pruneSkills,
       });
       nextPacks = syncResult.packs;
+      const stampResult = markManagedSkillsInternal({
+        cwd,
+        config: {
+          ...config,
+          skills: { ...config.skills, packs: syncResult.packs },
+        },
+        dryRun: false,
+      });
+      if (stampResult.markedDirs.length > 0) {
+        for (const [filePath, prevContent] of stampResult.snapshots.entries()) {
+          preApplySnapshot.stampedSkillSnapshots.set(filePath, prevContent);
+        }
+        mutationFlags.vendoredSkillsStamped = true;
+        const refreshedManaged = syncResult.packs.flatMap((p) =>
+          Array.isArray(p.installedDirs) ? p.installedDirs : [],
+        );
+        for (const selfName of SELF_SKILL_NAMES) {
+          if (isDirectory(path.join(cwd, '.agents', 'skills', selfName))) {
+            refreshedManaged.push(selfName);
+          }
+        }
+        syncClaudeSkillsBridge({
+          cwd,
+          managedDirs: refreshedManaged,
+          removedDirs: syncResult.removedDirs,
+        });
+      }
       skillsSummary = {
         skipped: false,
         packs: syncResult.packs,
@@ -1620,6 +1698,7 @@ async function handleApply(restArgs) {
         removedDirs: syncResult.removedDirs,
         adoptedDirs: syncResult.adoptedDirs,
         migratedClaudeDirs: syncResult.migratedClaudeDirs,
+        markedInternalDirs: stampResult.markedDirs,
       };
     }
 

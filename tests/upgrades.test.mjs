@@ -999,6 +999,130 @@ test('upgrades drift detection skips CLAUDE.md when claudeBridge is false', () =
   }
 });
 
+test('TJ-2245: evaluateRepoUpgrades detects unmarked vendored skills and draftUpgradedConfig sets requiresApply without forcing skill sync', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-internal-drift-'));
+  try {
+    const config = buildConfigFromPreset('lightweight', {
+      project: { name: 'vendored-drift-demo', description: 'demo', packageManager: 'npm' },
+      harnesses: [],
+      skills: {
+        packs: [
+          {
+            source: 'blader/humanizer',
+            url: 'https://github.com/blader/humanizer.git',
+            kind: 'craft',
+            installedDirs: ['humanizer'],
+            commitSha: '1111111111111111111111111111111111111111',
+            installedAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        spinePrecedence: null,
+      },
+      evaluatedUpgrades: collectBaselineEvaluatedIds(tmp, {}),
+    });
+
+    const agents = applyAgentsMd({ existingContent: null, config });
+    fs.writeFileSync(path.join(tmp, 'AGENTS.md'), agents.content, 'utf8');
+    fs.writeFileSync(path.join(tmp, 'CLAUDE.md'), '@AGENTS.md\n', 'utf8');
+    fs.writeFileSync(path.join(tmp, '.gitignore'), '.env*\n!.env.example\n', 'utf8');
+
+    const skillsDir = path.join(tmp, '.agents', 'skills');
+    fs.mkdirSync(path.join(skillsDir, 'humanizer'), { recursive: true });
+    fs.mkdirSync(path.join(skillsDir, 'reporig'), { recursive: true });
+    fs.mkdirSync(path.join(skillsDir, 'custom-local'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, '.claude'), { recursive: true });
+    fs.symlinkSync('../.agents/skills', path.join(tmp, '.claude', 'skills'), 'dir');
+
+    fs.writeFileSync(
+      path.join(skillsDir, 'humanizer', 'SKILL.md'),
+      '---\nname: humanizer\ndescription: Prose\nmetadata:\n  version: "4.0.0"\n---\n# Humanizer\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(skillsDir, 'reporig', 'SKILL.md'),
+      '---\nname: reporig\ndescription: Reporig\n---\n# Reporig\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(skillsDir, 'custom-local', 'SKILL.md'),
+      '---\nname: custom-local\ndescription: Custom\n---\n# Custom\n',
+      'utf8',
+    );
+
+    const evalUnmarked = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: config,
+      config,
+      inspection: {},
+    });
+    assert.equal(evalUnmarked.hasRecommendations, true);
+    const item = evalUnmarked.vetoItems.find(
+      (i) => i.id === 'drift:internal-vendored-skills',
+    );
+    assert.ok(item, 'Expected drift:internal-vendored-skills veto item');
+    assert.equal(item.kind, 'veto');
+    assert.equal(item.category, 'drift');
+    assert.equal(item.changesConfig, false);
+    assert.equal(item.requiresApply, true);
+    assert.equal(item.requiresSkillSync, false);
+    assert.equal(item.trackInEvaluated, false);
+    assert.deepEqual(item.unmarkedSkillDirs, ['humanizer', 'reporig']);
+    assert.equal(
+      evalUnmarked.pendingEvaluatedIds.includes('drift:internal-vendored-skills'),
+      false,
+    );
+
+    // Accepting drift:internal-vendored-skills sets requiresApply without requiresSkillSync
+    const acceptedDraft = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: config,
+      config,
+      inspection: {},
+      accept: 'all',
+    });
+    assert.ok(acceptedDraft.acceptedVetoIds.includes('drift:internal-vendored-skills'));
+    assert.equal(acceptedDraft.requiresApply, true);
+    assert.equal(acceptedDraft.requiresSkillSync, false);
+    assert.deepEqual(acceptedDraft.config.skills.packs, config.skills.packs);
+
+    // Vetoing all items sets requiresApply false
+    const vetoedDraft = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: config,
+      config,
+      inspection: {},
+      accept: 'none',
+    });
+    assert.equal(vetoedDraft.requiresApply, false);
+    assert.equal(vetoedDraft.requiresSkillSync, false);
+
+    // Once managed skills have metadata.internal: true, drift disappears even if custom-local lacks it
+    fs.writeFileSync(
+      path.join(skillsDir, 'humanizer', 'SKILL.md'),
+      '---\nname: humanizer\ndescription: Prose\nmetadata:\n  version: "4.0.0"\n  internal: true\n---\n# Humanizer\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(skillsDir, 'reporig', 'SKILL.md'),
+      '---\nname: reporig\ndescription: Reporig\nmetadata:\n  internal: true\n---\n# Reporig\n',
+      'utf8',
+    );
+    const evalClean = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: config,
+      config,
+      inspection: {},
+    });
+    assert.equal(
+      evalClean.vetoItems.some((i) => i.id === 'drift:internal-vendored-skills'),
+      false,
+    );
+    assert.equal(evalClean.hasRecommendations, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('upgrades.mjs and upgrades.test.mjs obey prose hygiene (no em dashes or spaced hyphens)', () => {
   const files = [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'upgrades.mjs'),
