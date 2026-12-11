@@ -3205,6 +3205,9 @@ test('TJ-2245: check-upgrades, draft-upgrades, apply --dry-run, apply --skip-ski
     'CLAUDE.md': '@AGENTS.md\n',
     '.agents/skills/humanizer/SKILL.md': legacyHumanizerMd,
     '.agents/skills/reporig/SKILL.md': legacyReporigMd,
+    '.claude/skills/.reporig-mirror': 'reporig-managed-mirror\n',
+    '.claude/skills/humanizer/.reporig-mirror': 'reporig-managed-mirror\n',
+    '.claude/skills/humanizer/SKILL.md': legacyHumanizerMd,
   });
   // Make .agents/reporig.json an unwritable directory so writeFileSync throws EISDIR after stamping
   fs.mkdirSync(path.join(rollbackRepo, '.agents', 'reporig.json'), { recursive: true });
@@ -3222,6 +3225,11 @@ test('TJ-2245: check-upgrades, draft-upgrades, apply --dry-run, apply --skip-ski
     fs.readFileSync(path.join(rollbackRepo, '.agents', 'skills', 'humanizer', 'SKILL.md'), 'utf8'),
     legacyHumanizerMd,
     'Expected humanizer/SKILL.md rolled back byte-for-byte',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(rollbackRepo, '.claude', 'skills', 'humanizer', 'SKILL.md'), 'utf8'),
+    legacyHumanizerMd,
+    'Expected mirrored .claude/skills/humanizer/SKILL.md rolled back byte-for-byte',
   );
   assert.equal(
     fs.readFileSync(path.join(rollbackRepo, '.agents', 'skills', 'reporig', 'SKILL.md'), 'utf8'),

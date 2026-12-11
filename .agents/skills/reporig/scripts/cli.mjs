@@ -48,6 +48,7 @@ import {
   listUnmarkedManagedSkills,
   markManagedSkillsInternal,
   previewBrownfieldSkillOps,
+  restoreStampedSkillSnapshots,
   syncClaudeSkillsBridge,
   syncSkillPacks,
   updateInstalledPacks,
@@ -1146,9 +1147,7 @@ function restorePreApplySnapshot(cwd, snapshot, mutationFlags) {
     }
   }
   if (mutationFlags.vendoredSkillsStamped) {
-    for (const [filePath, prevContent] of snapshot.stampedSkillSnapshots.entries()) {
-      restoreOptionalTextFile(filePath, prevContent);
-    }
+    restoreStampedSkillSnapshots(cwd, snapshot.stampedSkillSnapshots);
   }
   if (mutationFlags.claudeBridgeSynced) {
     const claudeDir = path.join(cwd, '.claude');

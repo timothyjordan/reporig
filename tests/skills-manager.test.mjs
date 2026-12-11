@@ -15,6 +15,7 @@ import {
   ensureMetadataInternal,
   listUnmarkedManagedSkills,
   markManagedSkillsInternal,
+  restoreStampedSkillSnapshots,
   syncClaudeSkillsBridge,
   syncSkillPacks,
   checkPackUpdates,
@@ -2707,6 +2708,74 @@ test('TJ-2245 review fixes: flow-mapping quotes/empty/multiline, quoted inline c
     fs.readFileSync(path.join(tmpRepo, '.agents', 'skills', 'alpha', 'SKILL.md'), 'utf8'),
     alphaOrig,
     'Expected alpha/SKILL.md rolled back when writing beta/SKILL.md failed',
+  );
+
+  // 7. Copy-mirror refresh under EPERM symlink fallback + rollback via restoreStampedSkillSnapshots
+  const mirrorRepo = createTempDir(t, 'reporig-mirror-rollback-');
+  const humanizerOrig =
+    '---\nname: humanizer\ndescription: Prose\nmetadata:\n  version: "4.0.0"\n---\n# Humanizer\n';
+  const unmanagedClaudeOrig = '---\nname: custom\ndescription: Custom\n---\n# Custom\n';
+  writeFiles(mirrorRepo, {
+    '.agents/skills/humanizer/SKILL.md': humanizerOrig,
+    '.claude/skills/.reporig-mirror': 'reporig-managed-mirror\n',
+    '.claude/skills/humanizer/.reporig-mirror': 'reporig-managed-mirror\n',
+    '.claude/skills/humanizer/SKILL.md': humanizerOrig,
+    '.claude/skills/custom/SKILL.md': unmanagedClaudeOrig,
+  });
+  const mirrorCfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'blader/humanizer',
+            url: 'https://github.com/blader/humanizer.git',
+            kind: 'craft',
+            installedDirs: ['humanizer'],
+            commitSha: '1111111111111111111111111111111111111111',
+            installedAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        spinePrecedence: null,
+      },
+    }),
+  ).value;
+
+  const stampRes = markManagedSkillsInternal({
+    cwd: mirrorRepo,
+    config: mirrorCfg,
+    dryRun: false,
+  });
+  assert.deepEqual(stampRes.markedDirs, ['humanizer']);
+  syncClaudeSkillsBridge({
+    cwd: mirrorRepo,
+    managedDirs: ['humanizer'],
+    symlinkImpl: () => {
+      const err = new Error('operation not permitted');
+      err.code = 'EPERM';
+      throw err;
+    },
+  });
+  assert.match(
+    fs.readFileSync(path.join(mirrorRepo, '.claude', 'skills', 'humanizer', 'SKILL.md'), 'utf8'),
+    /internal: true/,
+    'Expected EPERM copy mirror to receive stamped SKILL.md',
+  );
+
+  restoreStampedSkillSnapshots(mirrorRepo, stampRes.snapshots);
+  assert.equal(
+    fs.readFileSync(path.join(mirrorRepo, '.agents', 'skills', 'humanizer', 'SKILL.md'), 'utf8'),
+    humanizerOrig,
+    'Expected .agents/skills/humanizer/SKILL.md restored byte-for-byte',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(mirrorRepo, '.claude', 'skills', 'humanizer', 'SKILL.md'), 'utf8'),
+    humanizerOrig,
+    'Expected copied .claude/skills/humanizer/SKILL.md mirror restored byte-for-byte',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(mirrorRepo, '.claude', 'skills', 'custom', 'SKILL.md'), 'utf8'),
+    unmanagedClaudeOrig,
+    'Expected unmanaged .claude/skills/custom/SKILL.md left untouched',
   );
 });
 

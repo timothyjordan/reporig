@@ -951,6 +951,61 @@ export function markManagedSkillsInternal({ cwd, config, dryRun = false } = {}) 
   return { markedDirs, snapshots };
 }
 
+export function restoreStampedSkillSnapshots(cwd, snapshots) {
+  if (!snapshots || snapshots.size === 0) {
+    return;
+  }
+  const repoRoot = path.resolve(cwd);
+  const agentsSkillsDir = path.join(repoRoot, '.agents', 'skills');
+  const claudeSkillsPath = path.join(repoRoot, '.claude', 'skills');
+  const claudeStat = safeLstat(claudeSkillsPath);
+  const hasClaudeDir = Boolean(
+    claudeStat && !claudeStat.isSymbolicLink() && claudeStat.isDirectory(),
+  );
+  const hasWholeClaudeMirror =
+    hasClaudeDir && isFile(path.join(claudeSkillsPath, REPORIG_MIRROR_MARKER));
+
+  for (const [filePath, prevContent] of snapshots.entries()) {
+    if (prevContent === null || prevContent === undefined) {
+      fs.rmSync(filePath, { force: true });
+    } else {
+      fs.writeFileSync(filePath, prevContent, 'utf8');
+    }
+
+    if (!hasClaudeDir || prevContent === null || prevContent === undefined) {
+      continue;
+    }
+    const relFromAgents = path.relative(agentsSkillsDir, filePath);
+    const parts = relFromAgents.split(path.sep);
+    if (
+      parts.length !== 2 ||
+      parts[1] !== 'SKILL.md' ||
+      !SAFE_SKILL_NAME_RE.test(parts[0])
+    ) {
+      continue;
+    }
+    const mirroredDir = path.join(claudeSkillsPath, parts[0]);
+    const mirroredDirStat = safeLstat(mirroredDir);
+    if (
+      mirroredDirStat &&
+      !mirroredDirStat.isSymbolicLink() &&
+      mirroredDirStat.isDirectory() &&
+      (hasWholeClaudeMirror ||
+        isFile(path.join(mirroredDir, REPORIG_MIRROR_MARKER)))
+    ) {
+      const mirroredSkillMd = path.join(mirroredDir, 'SKILL.md');
+      const mirroredMdStat = safeLstat(mirroredSkillMd);
+      if (
+        mirroredMdStat &&
+        !mirroredMdStat.isSymbolicLink() &&
+        mirroredMdStat.isFile()
+      ) {
+        fs.writeFileSync(mirroredSkillMd, prevContent, 'utf8');
+      }
+    }
+  }
+}
+
 function rewriteFrontmatterName(markdown, newName) {
   const fmMatch = markdown.match(
     /^(\uFEFF?---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))/,
