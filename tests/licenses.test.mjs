@@ -1,0 +1,521 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+  THIRD_PARTY_NOTICES_MARKER,
+  THIRD_PARTY_NOTICES_REL_PATH,
+  checkThirdPartyNoticesDrift,
+  classifyLicenseFamily,
+  detectReadmeLicense,
+  detectRepoLicense,
+  evaluateLicenseCompatibility,
+  extractCopyrightLines,
+  filterRelevantNoticeContent,
+  identifyLicenseFromText,
+  inspectUpstreamPackLicense,
+  isOpenSourceSpdx,
+  isPackCompatibleForDefault,
+  normalizeSpdxId,
+  parseThirdPartyNoticesFile,
+  renderThirdPartyNotices,
+  writePerSkillLicenseFiles,
+} from '../skills/reporig/scripts/licenses.mjs';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const LICENSES_MODULE_PATH = path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'licenses.mjs');
+const SELF_PATH = fileURLToPath(import.meta.url);
+
+function withTempDir(prefix, fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  try {
+    return fn(dir);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function writeFiles(rootDir, files) {
+  for (const [relPath, content] of Object.entries(files)) {
+    const fullPath = path.join(rootDir, relPath);
+    fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+    fs.writeFileSync(fullPath, content, 'utf8');
+  }
+}
+
+const MIT_TEXT = [
+  'MIT License',
+  '',
+  'Copyright (c) 2026 Example Contributors',
+  '',
+  'Permission is hereby granted, free of charge, to any person obtaining a copy',
+  'of this software and associated documentation files (the "Software"), to deal',
+  'in the Software without restriction, including without limitation the rights',
+  'to use, copy, modify, merge, publish, distribute, sublicense, and/or sell',
+  'copies of the Software.',
+].join('\n');
+
+const APACHE_TEXT = [
+  '                                 Apache License',
+  '                           Version 2.0, January 2004',
+  '                        http://www.apache.org/licenses/',
+  '',
+  '   APPENDIX: How to apply the Apache License to your work.',
+  '   Copyright [yyyy] [name of copyright owner]',
+  '',
+  '   Copyright 2026 Paul Bakaus',
+].join('\n');
+
+const BSD3_TEXT = [
+  'Copyright (c) 2026 Acme Corp.',
+  'Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:',
+  '3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.',
+].join('\n');
+
+const BSD2_TEXT = [
+  'Copyright (c) 2026 Acme Corp.',
+  'Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:',
+  '1. Redistributions of source code must retain the above copyright notice.',
+].join('\n');
+
+const GPL3_TEXT = [
+  'GNU GENERAL PUBLIC LICENSE',
+  'Version 3, 29 June 2007',
+  'Copyright (C) 2007 Free Software Foundation, Inc.',
+].join('\n');
+
+const CC_BY_SA_TEXT = [
+  'Creative Commons Attribution-ShareAlike 4.0 International Public License',
+  'https://creativecommons.org/licenses/by-sa/4.0/',
+].join('\n');
+
+test('normalizes SPDX identifiers, classifies families, identifies license texts, and extracts real copyright lines', () => {
+  assert.equal(normalizeSpdxId('Apache 2.0'), 'Apache-2.0');
+  assert.equal(normalizeSpdxId('MIT License'), 'MIT');
+  assert.equal(normalizeSpdxId('GPLv3'), 'GPL-3.0-only');
+  assert.equal(normalizeSpdxId('GPL-3.0+'), 'GPL-3.0-or-later');
+  assert.equal(normalizeSpdxId('CC BY-SA 4.0'), 'CC-BY-SA-4.0');
+  assert.equal(normalizeSpdxId('UNLICENSED'), 'proprietary');
+  assert.equal(normalizeSpdxId('SEE LICENSE IN LICENSE.md'), null);
+  assert.equal(normalizeSpdxId('MIT OR Apache-2.0'), 'MIT OR Apache-2.0');
+
+  assert.equal(classifyLicenseFamily('Apache-2.0'), 'permissive');
+  assert.equal(classifyLicenseFamily('MPL-2.0'), 'weak-copyleft');
+  assert.equal(classifyLicenseFamily('GPL-3.0-only'), 'strong-copyleft');
+  assert.equal(classifyLicenseFamily('CC-BY-SA-4.0'), 'share-alike');
+  assert.equal(classifyLicenseFamily('CC-BY-NC-4.0'), 'non-commercial');
+  assert.equal(classifyLicenseFamily('proprietary'), 'non-oss');
+
+  assert.equal(isOpenSourceSpdx('Apache-2.0'), true);
+  assert.equal(isOpenSourceSpdx('MIT OR Apache-2.0'), true);
+  assert.equal(isOpenSourceSpdx('CC-BY-SA-4.0'), true);
+  assert.equal(isOpenSourceSpdx('CC-BY-NC-4.0'), false);
+  assert.equal(isOpenSourceSpdx('proprietary'), false);
+  assert.equal(isOpenSourceSpdx('unlicensed'), false);
+  assert.equal(isOpenSourceSpdx('unknown'), false);
+
+  assert.equal(identifyLicenseFromText(MIT_TEXT), 'MIT');
+  assert.equal(identifyLicenseFromText(APACHE_TEXT), 'Apache-2.0');
+  assert.equal(identifyLicenseFromText(BSD3_TEXT), 'BSD-3-Clause');
+  assert.equal(identifyLicenseFromText(BSD2_TEXT), 'BSD-2-Clause');
+  assert.equal(identifyLicenseFromText(GPL3_TEXT), 'GPL-3.0-only');
+  assert.equal(identifyLicenseFromText(CC_BY_SA_TEXT), 'CC-BY-SA-4.0');
+  assert.equal(
+    identifyLicenseFromText('Copyright 2026 Corp. All rights reserved.'),
+    'proprietary',
+  );
+
+  assert.equal(extractCopyrightLines(APACHE_TEXT), 'Copyright 2026 Paul Bakaus');
+  assert.equal(extractCopyrightLines(MIT_TEXT), 'Copyright (c) 2026 Example Contributors');
+});
+
+test('detectRepoLicense inspects root LICENSE/COPYING files and package manifests with deterministic precedence', () => {
+  withTempDir('reporig-lic-apache-', (dir) => {
+    writeFiles(dir, {
+      LICENSE: APACHE_TEXT,
+      'package.json': JSON.stringify({ name: 'demo', license: 'MIT' }),
+    });
+    assert.deepEqual(detectRepoLicense(dir), {
+      spdx: 'Apache-2.0',
+      source: 'LICENSE',
+      isOpenSource: true,
+    });
+  });
+
+  withTempDir('reporig-lic-copying-', (dir) => {
+    writeFiles(dir, {
+      'COPYING.txt': GPL3_TEXT,
+    });
+    assert.deepEqual(detectRepoLicense(dir), {
+      spdx: 'GPL-3.0-only',
+      source: 'COPYING.txt',
+      isOpenSource: true,
+    });
+  });
+
+  withTempDir('reporig-lic-pkg-', (dir) => {
+    writeFiles(dir, {
+      'package.json': JSON.stringify({ name: 'demo', license: 'BSD-3-Clause' }),
+    });
+    assert.deepEqual(detectRepoLicense(dir), {
+      spdx: 'BSD-3-Clause',
+      source: 'package.json',
+      isOpenSource: true,
+    });
+  });
+
+  withTempDir('reporig-lic-pyproject-', (dir) => {
+    writeFiles(dir, {
+      'pyproject.toml': '[project]\nname = "demo"\nlicense = { text = "MIT" }\n',
+    });
+    assert.deepEqual(detectRepoLicense(dir), {
+      spdx: 'MIT',
+      source: 'pyproject.toml',
+      isOpenSource: true,
+    });
+  });
+
+  withTempDir('reporig-lic-cargo-', (dir) => {
+    writeFiles(dir, {
+      'Cargo.toml': '[package]\nname = "demo"\nlicense = "MIT OR Apache-2.0"\n',
+    });
+    assert.deepEqual(detectRepoLicense(dir), {
+      spdx: 'MIT OR Apache-2.0',
+      source: 'Cargo.toml',
+      isOpenSource: true,
+    });
+  });
+
+  withTempDir('reporig-lic-proprietary-', (dir) => {
+    writeFiles(dir, {
+      'package.json': JSON.stringify({ name: 'priv', license: 'UNLICENSED' }),
+    });
+    assert.deepEqual(detectRepoLicense(dir), {
+      spdx: 'proprietary',
+      source: 'package.json',
+      isOpenSource: false,
+    });
+  });
+
+  withTempDir('reporig-lic-unknown-', (dir) => {
+    writeFiles(dir, {
+      LICENSE: 'Custom bespoke legal wording without standard SPDX clauses.',
+    });
+    assert.deepEqual(detectRepoLicense(dir), {
+      spdx: 'unknown',
+      source: 'LICENSE',
+      isOpenSource: false,
+    });
+  });
+
+  withTempDir('reporig-lic-unlicensed-', (dir) => {
+    assert.deepEqual(detectRepoLicense(dir), {
+      spdx: 'unlicensed',
+      source: 'none',
+      isOpenSource: false,
+    });
+  });
+});
+
+test('inspectUpstreamPackLicense extracts pack-local licenses, README fallbacks, unlicensed repos, and filters relevant NOTICE sections', () => {
+  // 1. Pack-local LICENSE.txt (anthropics/skills#frontend-design style)
+  withTempDir('reporig-upstream-local-', (dir) => {
+    writeFiles(dir, {
+      'skills/frontend-design/SKILL.md': '---\nname: frontend-design\n---\n',
+      'skills/frontend-design/LICENSE.txt': APACHE_TEXT,
+    });
+    const result = inspectUpstreamPackLicense(dir, {
+      skillSourceDirs: ['skills/frontend-design'],
+    });
+    assert.deepEqual(result.metadata, {
+      spdx: 'Apache-2.0',
+      licenseFile: 'skills/frontend-design/LICENSE.txt',
+      noticeFile: null,
+      copyright: 'Copyright 2026 Paul Bakaus',
+    });
+    assert.ok(result.licenseText.includes('Apache License'));
+  });
+
+  // 2. README-only MIT declaration (vercel-labs/agent-skills style)
+  withTempDir('reporig-upstream-readme-', (dir) => {
+    writeFiles(dir, {
+      'README.md': '# Agent Skills\n\n## License\n\nMIT\n',
+      'skills/writing-guidelines/SKILL.md': '---\nname: writing-guidelines\n---\n',
+    });
+    const result = inspectUpstreamPackLicense(dir, {
+      skillSourceDirs: ['skills/writing-guidelines'],
+    });
+    assert.deepEqual(result.metadata, {
+      spdx: 'MIT',
+      licenseFile: null,
+      noticeFile: null,
+      copyright: null,
+    });
+    assert.equal(result.licenseText, null);
+    assert.equal(detectReadmeLicense('Licensed under the Apache 2.0 License.'), 'Apache-2.0');
+  });
+
+  // 3. Truly unlicensed upstream repo
+  withTempDir('reporig-upstream-none-', (dir) => {
+    writeFiles(dir, {
+      'README.md': '# Mystery Skills\n\nJust some prompts.\n',
+      'skills/mystery/SKILL.md': '---\nname: mystery\n---\n',
+    });
+    const result = inspectUpstreamPackLicense(dir, {
+      skillSourceDirs: ['skills/mystery'],
+    });
+    assert.deepEqual(result.metadata, {
+      spdx: 'unknown',
+      licenseFile: null,
+      noticeFile: null,
+      copyright: null,
+    });
+  });
+
+  // 4. Upstream Apache-2.0 with NOTICE.md path relevance filtering (pbakaus/impeccable style)
+  withTempDir('reporig-upstream-notice-', (dir) => {
+    const noticeMd = [
+      '# Third-Party Notices',
+      '',
+      'This project includes content derived from third-party work.',
+      '',
+      '## Platform Design Skills',
+      '',
+      'The `skill/reference/ios.md` and `skill/reference/android.md` files are distilled from platform-design-skills (MIT).',
+      '',
+      '## Fonts in the browser extension',
+      '',
+      'The browser extension ships fonts under `extension/fonts/`.',
+      '',
+      '## Consent rules in the browser extension',
+      '',
+      'Ships in `extension/walks/consent-rules.js` under MPL-2.0.',
+    ].join('\n');
+
+    writeFiles(dir, {
+      LICENSE: APACHE_TEXT,
+      'NOTICE.md': noticeMd,
+      '.agents/skills/impeccable/SKILL.md': '---\nname: impeccable\n---\n',
+      '.agents/skills/impeccable/reference/ios.md': '# iOS\n',
+      '.agents/skills/impeccable/reference/android.md': '# Android\n',
+      'extension/fonts/albertsans.ttf': 'font',
+      'extension/walks/consent-rules.js': '// rules',
+    });
+
+    const result = inspectUpstreamPackLicense(dir, {
+      skillSourceDirs: ['.agents/skills/impeccable'],
+    });
+    assert.equal(result.metadata.spdx, 'Apache-2.0');
+    assert.equal(result.metadata.licenseFile, 'LICENSE');
+    assert.equal(result.metadata.noticeFile, 'NOTICE.md');
+    assert.ok(result.noticeText.includes('Platform Design Skills'));
+    assert.equal(result.noticeText.includes('Fonts in the browser extension'), false);
+    assert.equal(result.noticeText.includes('Consent rules in the browser extension'), false);
+
+    // Fallback preserves full text if nothing matches
+    const fallback = filterRelevantNoticeContent('Single section notice without headings.', dir, ['.agents/skills/impeccable']);
+    assert.equal(fallback, 'Single section notice without headings.');
+  });
+});
+
+test('evaluateLicenseCompatibility enforces copyleft/ShareAlike, missing/README-only, and permissive attribution rules', () => {
+  const apacheHost = { spdx: 'Apache-2.0', source: 'LICENSE', isOpenSource: true };
+  const mitHost = { spdx: 'MIT', source: 'LICENSE', isOpenSource: true };
+  const privateHost = { spdx: 'unlicensed', source: 'none', isOpenSource: false };
+
+  // Copyleft / ShareAlike / Non-Commercial in permissive hosts
+  for (const host of [apacheHost, mitHost]) {
+    for (const spdx of ['CC-BY-SA-4.0', 'GPL-3.0-only', 'AGPL-3.0-only', 'CC-BY-NC-4.0']) {
+      const res = evaluateLicenseCompatibility(
+        host,
+        { spdx, licenseFile: 'LICENSE', noticeFile: null, copyright: null },
+        'example/pack',
+      );
+      assert.equal(res.status, 'incompatible', `Expected ${spdx} to be incompatible with ${host.spdx}`);
+      assert.equal(res.severity, 'high');
+      if (spdx !== 'CC-BY-NC-4.0') {
+        assert.match(res.message, /metadata\.internal: true/);
+      }
+      assert.equal(
+        isPackCompatibleForDefault(host, {
+          source: 'example/pack',
+          license: { spdx, hasLicenseFile: true },
+        }),
+        false,
+      );
+    }
+  }
+
+  // README-only MIT vs truly unlicensed
+  const readmeOnly = evaluateLicenseCompatibility(
+    apacheHost,
+    { spdx: 'MIT', licenseFile: null, noticeFile: null, copyright: null },
+    'vercel-labs/agent-skills#writing-guidelines',
+  );
+  assert.equal(readmeOnly.status, 'warning');
+  assert.equal(readmeOnly.code, 'readme-only-license');
+  assert.equal(readmeOnly.severity, 'low');
+
+  const trulyUnlicensed = evaluateLicenseCompatibility(
+    apacheHost,
+    { spdx: 'unknown', licenseFile: null, noticeFile: null, copyright: null },
+    'mystery/skills',
+  );
+  assert.equal(trulyUnlicensed.status, 'warning');
+  assert.equal(trulyUnlicensed.code, 'missing-license');
+  assert.equal(trulyUnlicensed.severity, 'medium');
+
+  // Permissive attribution notices
+  const mitInApache = evaluateLicenseCompatibility(
+    apacheHost,
+    { spdx: 'MIT', licenseFile: 'LICENSE', noticeFile: null, copyright: 'Copyright 2026' },
+    'obra/superpowers',
+  );
+  assert.equal(mitInApache.status, 'notice');
+  assert.equal(mitInApache.code, 'permissive-attribution');
+
+  const apacheWithNotice = evaluateLicenseCompatibility(
+    mitHost,
+    { spdx: 'Apache-2.0', licenseFile: 'LICENSE', noticeFile: 'NOTICE.md', copyright: 'Copyright 2026' },
+    'pbakaus/impeccable',
+  );
+  assert.equal(apacheWithNotice.status, 'notice');
+  assert.equal(apacheWithNotice.code, 'apache-attribution');
+  assert.match(apacheWithNotice.message, /NOTICE/);
+  assert.match(apacheWithNotice.message, /metadata\.internal: true/);
+
+  // Unlicensed private host does not exclude CC-BY-SA from defaults
+  assert.equal(
+    isPackCompatibleForDefault(privateHost, {
+      source: 'trailofbits/skills#appsec',
+      license: { spdx: 'CC-BY-SA-4.0', hasLicenseFile: true },
+    }),
+    true,
+  );
+});
+
+test('renderThirdPartyNotices, parseThirdPartyNoticesFile, and checkThirdPartyNoticesDrift handle file, per-skill, and none modes deterministically', () => {
+  const entries = [
+    {
+      source: 'pbakaus/impeccable',
+      url: 'https://github.com/pbakaus/impeccable.git',
+      commitSha: 'e6337ac1b950fffdc5df80c4fe818a2a7b28ae29',
+      installedDirs: ['impeccable'],
+      license: {
+        spdx: 'Apache-2.0',
+        licenseFile: 'LICENSE',
+        noticeFile: 'NOTICE.md',
+        copyright: 'Copyright 2026 Paul Bakaus',
+      },
+      licenseText: APACHE_TEXT,
+      noticeText: '# Third-Party Notices\n\n## Platform Design Skills\nDistilled from ehmo.',
+    },
+    {
+      source: 'obra/superpowers',
+      url: 'https://github.com/obra/superpowers.git',
+      commitSha: '22f0b463e7a5e579904dd6211a520321035526f7',
+      installedDirs: ['brainstorming', 'writing-plans'],
+      license: {
+        spdx: 'MIT',
+        licenseFile: 'LICENSE',
+        noticeFile: null,
+        copyright: 'Copyright (c) 2026 Example Contributors',
+      },
+      licenseText: MIT_TEXT,
+      noticeText: null,
+    },
+  ];
+
+  const renderedA = renderThirdPartyNotices({ entries });
+  const renderedB = renderThirdPartyNotices({ entries: [...entries].reverse() });
+  assert.equal(renderedA, renderedB, 'Rendering must be deterministic regardless of input order');
+  assert.ok(renderedA.startsWith(THIRD_PARTY_NOTICES_MARKER));
+  assert.ok(renderedA.includes('metadata.internal: true'));
+  assert.ok(renderedA.includes('| `obra/superpowers` | `22f0b46` | `brainstorming`, `writing-plans` | MIT |'));
+  assert.ok(renderedA.includes('### Upstream NOTICE (NOTICE.md)'));
+
+  const parsed = parseThirdPartyNoticesFile(renderedA);
+  assert.equal(parsed.isManaged, true);
+  assert.equal(parsed.hasModificationDisclosure, true);
+  assert.equal(parsed.summaryRows.get('obra/superpowers')?.shortSha, '22f0b46');
+  assert.ok(parsed.packSections.get('pbakaus/impeccable')?.noticeText.includes('Platform Design Skills'));
+
+  // Drift detection in file, per-skill, and none modes
+  withTempDir('reporig-notices-drift-', (dir) => {
+    const baseConfig = {
+      skills: {
+        thirdPartyNotices: 'file',
+        packs: entries.map((e) => ({
+          source: e.source,
+          url: e.url,
+          kind: 'craft',
+          installedDirs: e.installedDirs,
+          commitSha: e.commitSha,
+          installedAt: '2026-12-11T00:00:00.000Z',
+          license: e.license,
+        })),
+      },
+    };
+
+    // Missing file
+    const missingCheck = checkThirdPartyNoticesDrift(dir, baseConfig);
+    assert.equal(missingCheck.drifted, true);
+    assert.equal(missingCheck.missing, true);
+    assert.equal(missingCheck.requiresSkillSync, true);
+
+    // Matching file
+    writeFiles(dir, { [THIRD_PARTY_NOTICES_REL_PATH]: renderedA });
+    const cleanCheck = checkThirdPartyNoticesDrift(dir, baseConfig);
+    assert.equal(cleanCheck.drifted, false);
+    assert.deepEqual(cleanCheck.reasons, []);
+
+    // Pruned pack still in file triggers drift
+    const prunedConfig = {
+      skills: {
+        thirdPartyNotices: 'file',
+        packs: [baseConfig.skills.packs[0]],
+      },
+    };
+    const prunedCheck = checkThirdPartyNoticesDrift(dir, prunedConfig);
+    assert.equal(prunedCheck.drifted, true);
+    assert.ok(prunedCheck.reasons.some((r) => r.includes('Stale notice entry')));
+
+    // Switching to none flags leftover managed notice file
+    const noneCheck = checkThirdPartyNoticesDrift(dir, {
+      skills: { thirdPartyNotices: 'none', packs: baseConfig.skills.packs },
+    });
+    assert.equal(noneCheck.drifted, true);
+    assert.equal(noneCheck.requiresSkillSync, false);
+
+    // Per-skill mode checks per-skill LICENSE/NOTICE files
+    fs.rmSync(path.join(dir, THIRD_PARTY_NOTICES_REL_PATH));
+    writeFiles(dir, {
+      '.agents/skills/impeccable/SKILL.md': '---\nname: impeccable\n---\n',
+      '.agents/skills/brainstorming/SKILL.md': '---\nname: brainstorming\n---\n',
+      '.agents/skills/writing-plans/SKILL.md': '---\nname: writing-plans\n---\n',
+    });
+    const perSkillConfig = {
+      skills: { thirdPartyNotices: 'per-skill', packs: baseConfig.skills.packs },
+    };
+    const perSkillMissing = checkThirdPartyNoticesDrift(dir, perSkillConfig);
+    assert.equal(perSkillMissing.drifted, true);
+    assert.equal(perSkillMissing.missing, true);
+
+    writePerSkillLicenseFiles(path.join(dir, '.agents/skills/impeccable'), entries[0]);
+    writePerSkillLicenseFiles(path.join(dir, '.agents/skills/brainstorming'), entries[1]);
+    writePerSkillLicenseFiles(path.join(dir, '.agents/skills/writing-plans'), entries[1]);
+    const perSkillClean = checkThirdPartyNoticesDrift(dir, perSkillConfig);
+    assert.equal(perSkillClean.drifted, false);
+  });
+});
+
+test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {
+  for (const filePath of [LICENSES_MODULE_PATH, SELF_PATH]) {
+    const text = fs.readFileSync(filePath, 'utf8');
+    assert.equal(text.includes('\u2014'), false, `Found em dash in ${filePath}`);
+    assert.equal(/\x20--?\x20/.test(text), false, `Found spaced hyphen in ${filePath}`);
+  }
+});

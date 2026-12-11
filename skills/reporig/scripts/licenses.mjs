@@ -1,0 +1,1812 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { SELF_SKILL_NAMES } from './catalog.mjs';
+
+export const THIRD_PARTY_NOTICES_REL_PATH = '.agents/THIRD_PARTY_NOTICES.md';
+export const THIRD_PARTY_NOTICES_MARKER =
+  '<!-- Managed by /reporig (.agents/reporig.json). Do not hand-edit; run /reporig apply or update-skills to refresh. -->';
+
+const PERMISSIVE_SPDX = new Set([
+  'MIT',
+  'Apache-2.0',
+  'BSD-3-Clause',
+  'BSD-2-Clause',
+  'BSD-3-Clause-Clear',
+  'ISC',
+  '0BSD',
+  'Unlicense',
+  'CC0-1.0',
+  'CC-BY-4.0',
+  'CC-BY-3.0',
+  'BlueOak-1.0.0',
+  'Zlib',
+  'WTFPL',
+  'BSL-1.0',
+  'MIT-0',
+]);
+
+const WEAK_COPYLEFT_SPDX = new Set([
+  'MPL-2.0',
+  'LGPL-2.1-only',
+  'LGPL-2.1-or-later',
+  'LGPL-3.0-only',
+  'LGPL-3.0-or-later',
+  'EPL-2.0',
+  'EPL-1.0',
+]);
+
+const STRONG_COPYLEFT_SPDX = new Set([
+  'GPL-2.0-only',
+  'GPL-2.0-or-later',
+  'GPL-3.0-only',
+  'GPL-3.0-or-later',
+  'AGPL-3.0-only',
+  'AGPL-3.0-or-later',
+  'EUPL-1.2',
+]);
+
+const SHARE_ALIKE_SPDX = new Set([
+  'CC-BY-SA-4.0',
+  'CC-BY-SA-3.0',
+  'CC-BY-SA-2.0',
+]);
+
+const NON_COMMERCIAL_SPDX = new Set([
+  'CC-BY-NC-4.0',
+  'CC-BY-NC-SA-4.0',
+  'CC-BY-NC-3.0',
+  'CC-BY-NC-SA-3.0',
+  'BUSL-1.1',
+]);
+
+const SPDX_ALIASES = new Map([
+  ['mit', 'MIT'],
+  ['mit license', 'MIT'],
+  ['the mit license', 'MIT'],
+  ['expat', 'MIT'],
+  ['mit-0', 'MIT-0'],
+  ['apache-2.0', 'Apache-2.0'],
+  ['apache 2.0', 'Apache-2.0'],
+  ['apache-2', 'Apache-2.0'],
+  ['apache 2', 'Apache-2.0'],
+  ['apache license 2.0', 'Apache-2.0'],
+  ['apache license, version 2.0', 'Apache-2.0'],
+  ['apache-2.0 license', 'Apache-2.0'],
+  ['isc', 'ISC'],
+  ['isc license', 'ISC'],
+  ['bsd-3-clause', 'BSD-3-Clause'],
+  ['bsd 3-clause', 'BSD-3-Clause'],
+  ['bsd-3', 'BSD-3-Clause'],
+  ['new bsd', 'BSD-3-Clause'],
+  ['bsd-2-clause', 'BSD-2-Clause'],
+  ['bsd 2-clause', 'BSD-2-Clause'],
+  ['bsd-2', 'BSD-2-Clause'],
+  ['simplified bsd', 'BSD-2-Clause'],
+  ['0bsd', '0BSD'],
+  ['unlicense', 'Unlicense'],
+  ['the unlicense', 'Unlicense'],
+  ['cc0-1.0', 'CC0-1.0'],
+  ['cc0', 'CC0-1.0'],
+  ['cc-by-4.0', 'CC-BY-4.0'],
+  ['cc by 4.0', 'CC-BY-4.0'],
+  ['cc-by-3.0', 'CC-BY-3.0'],
+  ['cc by 3.0', 'CC-BY-3.0'],
+  ['cc-by-sa-4.0', 'CC-BY-SA-4.0'],
+  ['cc by-sa 4.0', 'CC-BY-SA-4.0'],
+  ['cc-by-sa-3.0', 'CC-BY-SA-3.0'],
+  ['cc by-sa 3.0', 'CC-BY-SA-3.0'],
+  ['cc-by-sa-2.0', 'CC-BY-SA-2.0'],
+  ['cc-by-nc-4.0', 'CC-BY-NC-4.0'],
+  ['cc by-nc 4.0', 'CC-BY-NC-4.0'],
+  ['cc-by-nc-sa-4.0', 'CC-BY-NC-SA-4.0'],
+  ['cc by-nc-sa 4.0', 'CC-BY-NC-SA-4.0'],
+  ['cc-by-nc-3.0', 'CC-BY-NC-3.0'],
+  ['cc-by-nc-sa-3.0', 'CC-BY-NC-SA-3.0'],
+  ['mpl-2.0', 'MPL-2.0'],
+  ['mpl 2.0', 'MPL-2.0'],
+  ['mozilla public license 2.0', 'MPL-2.0'],
+  ['gpl-3.0', 'GPL-3.0-only'],
+  ['gpl-3.0-only', 'GPL-3.0-only'],
+  ['gplv3', 'GPL-3.0-only'],
+  ['gpl 3.0', 'GPL-3.0-only'],
+  ['gpl-3.0+', 'GPL-3.0-or-later'],
+  ['gpl-3.0-or-later', 'GPL-3.0-or-later'],
+  ['gpl-2.0', 'GPL-2.0-only'],
+  ['gpl-2.0-only', 'GPL-2.0-only'],
+  ['gplv2', 'GPL-2.0-only'],
+  ['gpl 2.0', 'GPL-2.0-only'],
+  ['gpl-2.0+', 'GPL-2.0-or-later'],
+  ['gpl-2.0-or-later', 'GPL-2.0-or-later'],
+  ['agpl-3.0', 'AGPL-3.0-only'],
+  ['agpl-3.0-only', 'AGPL-3.0-only'],
+  ['agplv3', 'AGPL-3.0-only'],
+  ['agpl-3.0+', 'AGPL-3.0-or-later'],
+  ['agpl-3.0-or-later', 'AGPL-3.0-or-later'],
+  ['lgpl-3.0', 'LGPL-3.0-only'],
+  ['lgpl-3.0-only', 'LGPL-3.0-only'],
+  ['lgpl-3.0+', 'LGPL-3.0-or-later'],
+  ['lgpl-3.0-or-later', 'LGPL-3.0-or-later'],
+  ['lgpl-2.1', 'LGPL-2.1-only'],
+  ['lgpl-2.1-only', 'LGPL-2.1-only'],
+  ['lgpl-2.1+', 'LGPL-2.1-or-later'],
+  ['lgpl-2.1-or-later', 'LGPL-2.1-or-later'],
+  ['epl-2.0', 'EPL-2.0'],
+  ['epl-1.0', 'EPL-1.0'],
+  ['eupl-1.2', 'EUPL-1.2'],
+  ['zlib', 'Zlib'],
+  ['bsl-1.0', 'BSL-1.0'],
+  ['blueoak-1.0.0', 'BlueOak-1.0.0'],
+  ['wtfpl', 'WTFPL'],
+  ['busl-1.1', 'BUSL-1.1'],
+  ['unlicensed', 'proprietary'],
+  ['proprietary', 'proprietary'],
+  ['commercial', 'proprietary'],
+  ['all rights reserved', 'proprietary'],
+  ['none', 'unlicensed'],
+  ['unknown', 'unknown'],
+]);
+
+const LICENSE_FILE_RE = /^(?:license|licence|copying|unlicense)(?:\.[A-Za-z0-9_-]+)?$/i;
+const NOTICE_FILE_RE = /^notice(?:\.[A-Za-z0-9_-]+)?$/i;
+const README_FILE_RE = /^readme(?:\.(?:md|markdown|txt|rst))?$/i;
+
+function lexCompare(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function isFile(filePath) {
+  try {
+    return fs.statSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function isDirectory(dirPath) {
+  try {
+    return fs.statSync(dirPath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function readTextIfExists(filePath) {
+  try {
+    return fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+function readJsonIfExists(filePath) {
+  const raw = readTextIfExists(filePath);
+  if (raw === null) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function toPosixPath(inputPath) {
+  return String(inputPath ?? '')
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/^\/+|\/+$/g, '');
+}
+
+export function normalizeSpdxId(raw) {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw
+    .trim()
+    .replace(/^\(+|\)+$/g, '')
+    .replace(/\s+/g, ' ');
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (/^see\s+license\s+in\b/i.test(trimmed)) {
+    return null;
+  }
+
+  // Handle compound SPDX expressions like "MIT OR Apache-2.0" or "MIT/Apache-2.0"
+  if (/\s+(?:OR|AND)\s+/i.test(trimmed)) {
+    const tokens = trimmed.split(/(\s+(?:OR|AND)\s+)/i);
+    const rebuilt = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (i % 2 === 1) {
+        rebuilt.push(tokens[i].trim().toUpperCase());
+      } else {
+        const part = normalizeSpdxId(tokens[i]);
+        if (!part) {
+          return null;
+        }
+        rebuilt.push(part);
+      }
+    }
+    return rebuilt.join(' ');
+  }
+
+  if (trimmed.includes('/') && !trimmed.includes(' ')) {
+    const parts = trimmed.split('/').map((part) => normalizeSpdxId(part));
+    if (parts.length >= 2 && parts.every(Boolean)) {
+      return parts.join(' OR ');
+    }
+  }
+
+  const lower = trimmed.toLowerCase();
+  if (SPDX_ALIASES.has(lower)) {
+    return SPDX_ALIASES.get(lower);
+  }
+
+  return null;
+}
+
+function classifySingleSpdx(spdx) {
+  if (!spdx || typeof spdx !== 'string') {
+    return 'non-oss';
+  }
+  if (PERMISSIVE_SPDX.has(spdx)) {
+    return 'permissive';
+  }
+  if (WEAK_COPYLEFT_SPDX.has(spdx)) {
+    return 'weak-copyleft';
+  }
+  if (STRONG_COPYLEFT_SPDX.has(spdx)) {
+    return 'strong-copyleft';
+  }
+  if (SHARE_ALIKE_SPDX.has(spdx)) {
+    return 'share-alike';
+  }
+  if (NON_COMMERCIAL_SPDX.has(spdx)) {
+    return 'non-commercial';
+  }
+  return 'non-oss';
+}
+
+const FAMILY_STRICTNESS = {
+  permissive: 1,
+  'weak-copyleft': 2,
+  'strong-copyleft': 3,
+  'share-alike': 4,
+  'non-commercial': 5,
+  'non-oss': 6,
+};
+
+export function classifyLicenseFamily(spdx) {
+  if (typeof spdx !== 'string' || spdx.trim().length === 0) {
+    return 'non-oss';
+  }
+  const normalized = normalizeSpdxId(spdx) ?? spdx.trim();
+
+  if (normalized.includes(' OR ')) {
+    const families = normalized
+      .split(/\s+OR\s+/)
+      .map((part) => classifySingleSpdx(part.trim()));
+    families.sort((a, b) =>
+      FAMILY_STRICTNESS[a] < FAMILY_STRICTNESS[b]
+        ? -1
+        : FAMILY_STRICTNESS[a] > FAMILY_STRICTNESS[b]
+          ? 1
+          : 0,
+    );
+    return families[0] ?? 'non-oss';
+  }
+
+  if (normalized.includes(' AND ')) {
+    const families = normalized
+      .split(/\s+AND\s+/)
+      .map((part) => classifySingleSpdx(part.trim()));
+    families.sort((a, b) =>
+      FAMILY_STRICTNESS[b] < FAMILY_STRICTNESS[a]
+        ? -1
+        : FAMILY_STRICTNESS[b] > FAMILY_STRICTNESS[a]
+          ? 1
+          : 0,
+    );
+    return families[0] ?? 'non-oss';
+  }
+
+  return classifySingleSpdx(normalized);
+}
+
+export function isOpenSourceSpdx(spdx) {
+  if (typeof spdx !== 'string' || spdx.trim().length === 0) {
+    return false;
+  }
+  const normalized = normalizeSpdxId(spdx) ?? spdx.trim();
+  if (normalized.includes(' OR ')) {
+    return normalized
+      .split(/\s+OR\s+/)
+      .some((part) => isOpenSourceSpdx(part.trim()));
+  }
+  if (normalized.includes(' AND ')) {
+    return normalized
+      .split(/\s+AND\s+/)
+      .every((part) => isOpenSourceSpdx(part.trim()));
+  }
+  const family = classifySingleSpdx(normalized);
+  return (
+    family === 'permissive' ||
+    family === 'weak-copyleft' ||
+    family === 'strong-copyleft' ||
+    family === 'share-alike'
+  );
+}
+
+export function identifyLicenseFromText(text) {
+  if (typeof text !== 'string' || text.trim().length === 0) {
+    return 'unknown';
+  }
+
+  const normalized = text.replace(/\r\n/g, '\n');
+
+  // Apache-2.0
+  if (
+    /apache\s+license[\s\S]{0,80}version\s+2\.0/i.test(normalized) ||
+    /http:\/\/www\.apache\.org\/licenses\/LICENSE-2\.0/i.test(normalized)
+  ) {
+    return 'Apache-2.0';
+  }
+
+  // Creative Commons variants (most specific first)
+  if (/creative\s+commons/i.test(normalized) || /creativecommons\.org\/licenses\//i.test(normalized)) {
+    if (
+      /attribution-noncommercial-sharealike\s+4\.0/i.test(normalized) ||
+      /creativecommons\.org\/licenses\/by-nc-sa\/4\.0/i.test(normalized)
+    ) {
+      return 'CC-BY-NC-SA-4.0';
+    }
+    if (
+      /attribution-noncommercial\s+4\.0/i.test(normalized) ||
+      /creativecommons\.org\/licenses\/by-nc\/4\.0/i.test(normalized)
+    ) {
+      return 'CC-BY-NC-4.0';
+    }
+    if (
+      /attribution-sharealike\s+4\.0/i.test(normalized) ||
+      /creativecommons\.org\/licenses\/by-sa\/4\.0/i.test(normalized)
+    ) {
+      return 'CC-BY-SA-4.0';
+    }
+    if (
+      /attribution-sharealike\s+3\.0/i.test(normalized) ||
+      /creativecommons\.org\/licenses\/by-sa\/3\.0/i.test(normalized)
+    ) {
+      return 'CC-BY-SA-3.0';
+    }
+    if (
+      /attribution\s+4\.0/i.test(normalized) ||
+      /creativecommons\.org\/licenses\/by\/4\.0/i.test(normalized)
+    ) {
+      return 'CC-BY-4.0';
+    }
+    if (/cc0\s+1\.0\s+universal/i.test(normalized) || /creativecommons\.org\/publicdomain\/zero\/1\.0/i.test(normalized)) {
+      return 'CC0-1.0';
+    }
+  }
+
+  // GNU AGPL, LGPL, GPL (check AGPL and LGPL before GPL)
+  const hasOrLater = /or\s+\(at\s+your\s+option\)\s+any\s+later\s+version/i.test(normalized);
+  if (/gnu\s+affero\s+general\s+public\s+license/i.test(normalized)) {
+    if (/version\s+3\b/i.test(normalized)) {
+      return hasOrLater ? 'AGPL-3.0-or-later' : 'AGPL-3.0-only';
+    }
+  }
+  if (/gnu\s+lesser\s+general\s+public\s+license/i.test(normalized)) {
+    if (/version\s+3\b/i.test(normalized)) {
+      return hasOrLater ? 'LGPL-3.0-or-later' : 'LGPL-3.0-only';
+    }
+    if (/version\s+2\.1\b/i.test(normalized)) {
+      return hasOrLater ? 'LGPL-2.1-or-later' : 'LGPL-2.1-only';
+    }
+  }
+  if (/gnu\s+general\s+public\s+license/i.test(normalized)) {
+    if (/version\s+3\b/i.test(normalized)) {
+      return hasOrLater ? 'GPL-3.0-or-later' : 'GPL-3.0-only';
+    }
+    if (/version\s+2\b/i.test(normalized)) {
+      return hasOrLater ? 'GPL-2.0-or-later' : 'GPL-2.0-only';
+    }
+  }
+
+  // MPL-2.0
+  if (/mozilla\s+public\s+license[\s\S]{0,60}version\s+2\.0/i.test(normalized)) {
+    return 'MPL-2.0';
+  }
+
+  // MIT
+  if (
+    /permission\s+is\s+hereby\s+granted,\s+free\s+of\s+charge,\s+to\s+any\s+person\s+obtaining\s+a\s+copy/i.test(
+      normalized,
+    ) ||
+    /^\s*(?:the\s+)?mit\s+license\b/im.test(normalized)
+  ) {
+    if (
+      /without\s+restriction,\s+including\s+without\s+limitation\s+the\s+rights/i.test(
+        normalized,
+      ) ||
+      /^\s*(?:the\s+)?mit\s+license\b/im.test(normalized)
+    ) {
+      return 'MIT';
+    }
+  }
+
+  // 0BSD
+  if (
+    /permission\s+to\s+use,\s+copy,\s+modify,\s+and\/or\s+distribute\s+this\s+software\s+for\s+any\s+purpose\s+with\s+or\s+without\s+fee\s+is\s+hereby\s+granted\./i.test(
+      normalized,
+    ) &&
+    !/provided\s+that\s+the\s+above\s+copyright\s+notice/i.test(normalized)
+  ) {
+    return '0BSD';
+  }
+
+  // ISC
+  if (
+    /permission\s+to\s+use,\s+copy,\s+modify,\s+and\/or\s+distribute\s+this\s+software\s+for\s+any\s+purpose\s+with\s+or\s+without\s+fee\s+is\s+hereby\s+granted/i.test(
+      normalized,
+    ) ||
+    /^\s*isc\s+license\b/im.test(normalized)
+  ) {
+    return 'ISC';
+  }
+
+  // BSD 3-Clause vs 2-Clause
+  if (
+    /redistribution\s+and\s+use\s+in\s+source\s+and\s+binary\s+forms,\s+with\s+or\s+without\s+modification,\s+are\s+permitted/i.test(
+      normalized,
+    )
+  ) {
+    if (
+      /neither\s+the\s+name\s+of/i.test(normalized) ||
+      /endorse\s+or\s+promote\s+products\s+derived\s+from\s+this\s+software/i.test(
+        normalized,
+      )
+    ) {
+      return 'BSD-3-Clause';
+    }
+    return 'BSD-2-Clause';
+  }
+
+  // The Unlicense
+  if (
+    /this\s+is\s+free\s+and\s+unencumbered\s+software\s+released\s+into\s+the\s+public\s+domain/i.test(
+      normalized,
+    )
+  ) {
+    return 'Unlicense';
+  }
+
+  // Boost Software License 1.0
+  if (/boost\s+software\s+license[\s\S]{0,40}version\s+1\.0/i.test(normalized)) {
+    return 'BSL-1.0';
+  }
+
+  // Blue Oak Model License
+  if (/blue\s+oak\s+model\s+license\s+1\.0\.0/i.test(normalized)) {
+    return 'BlueOak-1.0.0';
+  }
+
+  // Proprietary / All Rights Reserved without permissive grant
+  if (
+    /\b(?:all\s+rights\s+reserved|proprietary\s+(?:and\s+confidential|software|license))\b/i.test(
+      normalized,
+    ) &&
+    !/permission\s+is\s+hereby\s+granted/i.test(normalized) &&
+    !/redistribution\s+and\s+use/i.test(normalized)
+  ) {
+    return 'proprietary';
+  }
+
+  // Short single-line SPDX declaration inside a LICENSE file
+  const firstNonEmpty = normalized
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+  if (firstNonEmpty && firstNonEmpty.length <= 60) {
+    const spdxFromLine = normalizeSpdxId(firstNonEmpty);
+    if (spdxFromLine) {
+      return spdxFromLine;
+    }
+  }
+
+  return 'unknown';
+}
+
+export function extractCopyrightLines(text) {
+  if (typeof text !== 'string' || text.trim().length === 0) {
+    return null;
+  }
+  const found = [];
+  const seen = new Set();
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.length > 200) {
+      continue;
+    }
+    if (!/^(?:copyright\b|©)/i.test(line)) {
+      continue;
+    }
+    // Skip Apache-2.0 appendix and generic template placeholders
+    if (
+      /\[yyyy\]/i.test(line) ||
+      /\[name of copyright owner\]/i.test(line) ||
+      /<year>/i.test(line) ||
+      /<copyright holders?>/i.test(line) ||
+      /\[year\]/i.test(line)
+    ) {
+      continue;
+    }
+    const cleaned = line.replace(/\s+/g, ' ');
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      found.push(cleaned);
+      if (found.length >= 3) {
+        break;
+      }
+    }
+  }
+  return found.length > 0 ? found.join('; ') : null;
+}
+
+function licenseFileRank(filename) {
+  const lower = filename.toLowerCase();
+  if (lower === 'license') return 0;
+  if (lower === 'license.md') return 1;
+  if (lower === 'license.txt') return 2;
+  if (lower.startsWith('license')) return 3;
+  if (lower === 'licence' || lower === 'licence.md' || lower === 'licence.txt') return 4;
+  if (lower.startsWith('licence')) return 5;
+  if (lower === 'copying') return 6;
+  if (lower === 'copying.md' || lower === 'copying.txt') return 7;
+  if (lower.startsWith('copying')) return 8;
+  if (lower.startsWith('unlicense')) return 9;
+  return 10;
+}
+
+function noticeFileRank(filename) {
+  const lower = filename.toLowerCase();
+  if (lower === 'notice') return 0;
+  if (lower === 'notice.md') return 1;
+  if (lower === 'notice.txt') return 2;
+  return 3;
+}
+
+function findBestMatchingFileInDir(dirPath, regex, rankFn) {
+  let entries;
+  try {
+    entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  const matches = [];
+  for (const entry of entries) {
+    if (!regex.test(entry.name)) {
+      continue;
+    }
+    const fullPath = path.join(dirPath, entry.name);
+    if (entry.isFile() || isFile(fullPath)) {
+      matches.push(entry.name);
+    }
+  }
+  if (matches.length === 0) {
+    return null;
+  }
+  matches.sort((a, b) => {
+    const rankA = rankFn(a);
+    const rankB = rankFn(b);
+    if (rankA !== rankB) {
+      return rankA < rankB ? -1 : 1;
+    }
+    return lexCompare(a, b);
+  });
+  return matches[0];
+}
+
+function extractPackageJsonLicense(pkgJson) {
+  if (!pkgJson || typeof pkgJson !== 'object') {
+    return null;
+  }
+  if (typeof pkgJson.license === 'string') {
+    return normalizeSpdxId(pkgJson.license);
+  }
+  if (
+    typeof pkgJson.license === 'object' &&
+    pkgJson.license !== null &&
+    typeof pkgJson.license.type === 'string'
+  ) {
+    return normalizeSpdxId(pkgJson.license.type);
+  }
+  return null;
+}
+
+function extractTomlLicense(tomlText, sections) {
+  if (typeof tomlText !== 'string' || tomlText.length === 0) {
+    return null;
+  }
+  const allowed = new Set(sections);
+  let currentSection = '';
+  for (const rawLine of tomlText.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) {
+      continue;
+    }
+    const sectionMatch = line.match(/^\[([^\]]+)\]/);
+    if (sectionMatch) {
+      currentSection = sectionMatch[1].trim();
+      continue;
+    }
+    if (!allowed.has(currentSection)) {
+      continue;
+    }
+    const directMatch = line.match(/^license\s*=\s*["']([^"']+)["']/);
+    if (directMatch) {
+      const spdx = normalizeSpdxId(directMatch[1]);
+      if (spdx) {
+        return spdx;
+      }
+    }
+    const inlineTableMatch = line.match(
+      /^license\s*=\s*\{[^}]*\btext\s*=\s*["']([^"']+)["']/,
+    );
+    if (inlineTableMatch) {
+      const spdx = normalizeSpdxId(inlineTableMatch[1]);
+      if (spdx) {
+        return spdx;
+      }
+    }
+  }
+  return null;
+}
+
+export function detectRepoLicense(rootDir, manifests = {}) {
+  const resolvedRoot = path.resolve(rootDir);
+  const licenseFilename = findBestMatchingFileInDir(
+    resolvedRoot,
+    LICENSE_FILE_RE,
+    licenseFileRank,
+  );
+
+  let fileSpdx = null;
+  if (licenseFilename) {
+    const text = readTextIfExists(path.join(resolvedRoot, licenseFilename));
+    fileSpdx = text !== null ? identifyLicenseFromText(text) : 'unknown';
+    if (fileSpdx && fileSpdx !== 'unknown') {
+      return {
+        spdx: fileSpdx,
+        source: licenseFilename,
+        isOpenSource: isOpenSourceSpdx(fileSpdx),
+      };
+    }
+  }
+
+  const pkgJson =
+    manifests.pkgJson !== undefined
+      ? manifests.pkgJson
+      : readJsonIfExists(path.join(resolvedRoot, 'package.json'));
+  const pkgSpdx = extractPackageJsonLicense(pkgJson);
+  if (pkgSpdx) {
+    return {
+      spdx: pkgSpdx,
+      source: 'package.json',
+      isOpenSource: isOpenSourceSpdx(pkgSpdx),
+    };
+  }
+
+  const pyprojectText =
+    manifests.pyprojectText !== undefined
+      ? manifests.pyprojectText
+      : readTextIfExists(path.join(resolvedRoot, 'pyproject.toml'));
+  const pySpdx = extractTomlLicense(pyprojectText, ['project', 'tool.poetry']);
+  if (pySpdx) {
+    return {
+      spdx: pySpdx,
+      source: 'pyproject.toml',
+      isOpenSource: isOpenSourceSpdx(pySpdx),
+    };
+  }
+
+  const cargoText =
+    manifests.cargoText !== undefined
+      ? manifests.cargoText
+      : readTextIfExists(path.join(resolvedRoot, 'Cargo.toml'));
+  const cargoSpdx = extractTomlLicense(cargoText, ['package']);
+  if (cargoSpdx) {
+    return {
+      spdx: cargoSpdx,
+      source: 'Cargo.toml',
+      isOpenSource: isOpenSourceSpdx(cargoSpdx),
+    };
+  }
+
+  if (licenseFilename) {
+    return {
+      spdx: 'unknown',
+      source: licenseFilename,
+      isOpenSource: false,
+    };
+  }
+
+  return {
+    spdx: 'unlicensed',
+    source: 'none',
+    isOpenSource: false,
+  };
+}
+
+export function detectReadmeLicense(readmeText) {
+  if (typeof readmeText !== 'string' || readmeText.trim().length === 0) {
+    return null;
+  }
+
+  const normalized = readmeText.replace(/\r\n/g, '\n');
+
+  // 1. Dedicated ## License or ### License section
+  const readmeLines = normalized.split('\n');
+  let licenseHeadingIdx = -1;
+  for (let i = 0; i < readmeLines.length; i += 1) {
+    if (/^#{1,4}\s+licen[cs]e\b/i.test(readmeLines[i])) {
+      licenseHeadingIdx = i;
+      break;
+    }
+  }
+  if (licenseHeadingIdx !== -1) {
+    let sectionEnd = readmeLines.length;
+    for (let i = licenseHeadingIdx + 1; i < readmeLines.length; i += 1) {
+      if (/^#{1,4}\s+/.test(readmeLines[i])) {
+        sectionEnd = i;
+        break;
+      }
+    }
+    const body = readmeLines.slice(licenseHeadingIdx + 1, sectionEnd).join('\n');
+    const bodyLines = body
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    for (const line of bodyLines.slice(0, 5)) {
+      // Strip markdown formatting and punctuation
+      const stripped = line
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/[*_`]/g, '')
+        .replace(/\.+$/, '')
+        .trim();
+      const direct = normalizeSpdxId(stripped);
+      if (direct) {
+        return direct;
+      }
+      const licensedUnder = stripped.match(
+        /(?:licensed\s+under|released\s+under|distributed\s+under|available\s+under)\s+(?:the\s+)?([A-Za-z0-9.+-]+(?:\s+[A-Za-z0-9.+-]+){0,4})/i,
+      );
+      if (licensedUnder) {
+        const candidate = licensedUnder[1].replace(/\s+license$/i, '').trim();
+        const parsed = normalizeSpdxId(candidate);
+        if (parsed) {
+          return parsed;
+        }
+      }
+    }
+    const fromBodyText = identifyLicenseFromText(body);
+    if (fromBodyText !== 'unknown') {
+      return fromBodyText;
+    }
+  }
+
+  // 2. Inline declaration anywhere in README
+  const inlineMatch = normalized.match(
+    /(?:licensed\s+under|released\s+under)\s+(?:the\s+)?(Apache\s+License(?:,?\s+Version)?\s+2\.0|Apache[- ]2\.0|MIT|ISC|BSD[- ]3[- ]Clause|BSD[- ]2[- ]Clause|GPL[- ]3\.0(?:-or-later|-only)?|GPLv3|GPL[- ]2\.0(?:-or-later|-only)?|GPLv2|AGPL[- ]3\.0(?:-or-later|-only)?|MPL[- ]2\.0|CC[- ]BY[- ]SA[- ]4\.0|CC[- ]BY[- ]4\.0|CC0[- ]1\.0|Unlicense)\b/i,
+  );
+  if (inlineMatch) {
+    return normalizeSpdxId(inlineMatch[1]);
+  }
+
+  // 3. Shields.io license badge (e.g. img.shields.io/badge/license-MIT-blue)
+  const badgeMatch = normalized.match(
+    /shields\.io\/badge\/licen[cs]e-([A-Za-z0-9_.+-]+?)(?:-[a-z0-9]+)?(?:\.svg|\)|\s|$)/i,
+  );
+  if (badgeMatch) {
+    const rawBadge = badgeMatch[1].replace(/--/g, '-').replace(/_/g, ' ');
+    const parsed = normalizeSpdxId(rawBadge);
+    if (parsed) {
+      return parsed;
+    }
+  }
+
+  return null;
+}
+
+function collectVendoredFileInventory(cloneDir, skillSourceDirs) {
+  const exactPaths = new Set();
+  const suffixPaths = new Set();
+  const normalizedDirs = [];
+
+  for (const rawDir of skillSourceDirs) {
+    const relDir = toPosixPath(rawDir);
+    normalizedDirs.push(relDir);
+    const fullDir = relDir ? path.join(cloneDir, relDir) : cloneDir;
+    if (!isDirectory(fullDir)) {
+      continue;
+    }
+    function walk(currDir, relInsideSkill) {
+      let entries;
+      try {
+        entries = fs.readdirSync(currDir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (entry.name === '.git' || entry.name === 'node_modules') {
+          continue;
+        }
+        const nextInside = relInsideSkill
+          ? `${relInsideSkill}/${entry.name}`
+          : entry.name;
+        const nextRepoRel = relDir ? `${relDir}/${nextInside}` : nextInside;
+        const full = path.join(currDir, entry.name);
+        if (entry.isDirectory()) {
+          exactPaths.add(nextRepoRel);
+          suffixPaths.add(nextInside);
+          walk(full, nextInside);
+        } else if (entry.isFile()) {
+          exactPaths.add(nextRepoRel);
+          suffixPaths.add(nextInside);
+        }
+      }
+    }
+    walk(fullDir, '');
+  }
+
+  return { exactPaths, suffixPaths, normalizedDirs };
+}
+
+function extractBacktickedRepoPaths(sectionText) {
+  const paths = [];
+  const re = /`([^`\n]+)`/g;
+  let match;
+  while ((match = re.exec(sectionText)) !== null) {
+    const raw = match[1].trim();
+    if (!raw || /\s/.test(raw) || raw.includes('://')) {
+      continue;
+    }
+    const clean = toPosixPath(raw);
+    if (clean.includes('/') && !clean.startsWith('..')) {
+      paths.push(clean);
+    }
+  }
+  return paths;
+}
+
+function pathMatchesVendored(candidatePath, inventory) {
+  if (inventory.exactPaths.has(candidatePath) || inventory.suffixPaths.has(candidatePath)) {
+    return true;
+  }
+  for (const dir of inventory.normalizedDirs) {
+    if (dir && (candidatePath === dir || candidatePath.startsWith(`${dir}/`))) {
+      return true;
+    }
+  }
+  // Check if stripping one leading repo directory (e.g. "skill/reference/ios.md" -> "reference/ios.md") matches a vendored file
+  const slashIdx = candidatePath.indexOf('/');
+  if (slashIdx > 0) {
+    const withoutTop = candidatePath.slice(slashIdx + 1);
+    if (inventory.suffixPaths.has(withoutTop)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function pathExistsOutsideVendored(candidatePath, cloneDir, inventory) {
+  if (pathMatchesVendored(candidatePath, inventory)) {
+    return false;
+  }
+  const full = path.resolve(cloneDir, candidatePath);
+  const resolvedRoot = path.resolve(cloneDir);
+  if (full !== resolvedRoot && !full.startsWith(`${resolvedRoot}${path.sep}`)) {
+    return false;
+  }
+  if (isFile(full) || isDirectory(full)) {
+    return true;
+  }
+  // Also check top-level directory segment (e.g. "extension/fonts/" -> "extension")
+  const topSeg = candidatePath.split('/')[0];
+  if (topSeg) {
+    const topFull = path.join(resolvedRoot, topSeg);
+    if (isDirectory(topFull) && !inventory.normalizedDirs.some((d) => d === topSeg || d.startsWith(`${topSeg}/`))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function filterRelevantNoticeContent(
+  noticeText,
+  cloneDir,
+  skillSourceDirs = [],
+) {
+  if (typeof noticeText !== 'string' || noticeText.trim().length === 0) {
+    return '';
+  }
+  const normalized = noticeText.replace(/\r\n/g, '\n').trim();
+  if (!Array.isArray(skillSourceDirs) || skillSourceDirs.length === 0) {
+    return normalized;
+  }
+  // If vendoring from repo root (""), everything in the repo may be relevant
+  if (skillSourceDirs.some((d) => toPosixPath(d) === '')) {
+    return normalized;
+  }
+
+  const lines = normalized.split('\n');
+  const headingIndices = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (/^##\s+/.test(lines[i])) {
+      headingIndices.push(i);
+    }
+  }
+  if (headingIndices.length < 2) {
+    return normalized;
+  }
+
+  const inventory = collectVendoredFileInventory(cloneDir, skillSourceDirs);
+  const intro = lines.slice(0, headingIndices[0]).join('\n').trim();
+  const keptSections = [];
+
+  for (let s = 0; s < headingIndices.length; s += 1) {
+    const start = headingIndices[s];
+    const end = s + 1 < headingIndices.length ? headingIndices[s + 1] : lines.length;
+    const sectionText = lines.slice(start, end).join('\n').trim();
+    const mentionedPaths = extractBacktickedRepoPaths(sectionText);
+
+    if (mentionedPaths.length === 0) {
+      keptSections.push(sectionText);
+      continue;
+    }
+
+    const matchesAnyVendored = mentionedPaths.some((p) =>
+      pathMatchesVendored(p, inventory),
+    );
+    const hasOnlyNonVendoredRepoPaths =
+      !matchesAnyVendored &&
+      mentionedPaths.some((p) => pathExistsOutsideVendored(p, cloneDir, inventory));
+
+    if (!hasOnlyNonVendoredRepoPaths) {
+      keptSections.push(sectionText);
+    }
+  }
+
+  if (keptSections.length === 0) {
+    return normalized;
+  }
+
+  return intro.length > 0
+    ? `${intro}\n\n${keptSections.join('\n\n')}`
+    : keptSections.join('\n\n');
+}
+
+function findPackLocalFile(cloneDir, skillSourceDirs, regex, rankFn) {
+  const resolvedRoot = path.resolve(cloneDir);
+  const candidateRelPaths = new Set();
+
+  for (const rawDir of skillSourceDirs) {
+    const relDir = toPosixPath(rawDir);
+    if (!relDir) {
+      continue;
+    }
+    let currentRel = relDir;
+    while (currentRel && currentRel !== '.') {
+      const fullDir = path.join(resolvedRoot, currentRel);
+      const found = findBestMatchingFileInDir(fullDir, regex, rankFn);
+      if (found) {
+        candidateRelPaths.add(`${currentRel}/${found}`);
+        break;
+      }
+      const parent = path.posix.dirname(currentRel);
+      if (parent === currentRel || parent === '.') {
+        break;
+      }
+      currentRel = parent;
+    }
+  }
+
+  if (candidateRelPaths.size === 1) {
+    return [...candidateRelPaths][0];
+  }
+  return null;
+}
+
+export function inspectUpstreamPackLicense(cloneDir, options = {}) {
+  const resolvedRoot = path.resolve(cloneDir);
+  const skillSourceDirs = Array.isArray(options.skillSourceDirs)
+    ? options.skillSourceDirs.map(toPosixPath)
+    : [];
+
+  // 1. Prefer pack-local LICENSE* / COPYING* file when present, then repo root
+  let licenseRelPath = findPackLocalFile(
+    resolvedRoot,
+    skillSourceDirs,
+    LICENSE_FILE_RE,
+    licenseFileRank,
+  );
+  if (!licenseRelPath) {
+    const rootLicense = findBestMatchingFileInDir(
+      resolvedRoot,
+      LICENSE_FILE_RE,
+      licenseFileRank,
+    );
+    if (rootLicense) {
+      licenseRelPath = rootLicense;
+    }
+  }
+
+  // 2. Prefer pack-local NOTICE* file when present, then repo root
+  let noticeRelPath = findPackLocalFile(
+    resolvedRoot,
+    skillSourceDirs,
+    NOTICE_FILE_RE,
+    noticeFileRank,
+  );
+  if (!noticeRelPath) {
+    const rootNotice = findBestMatchingFileInDir(
+      resolvedRoot,
+      NOTICE_FILE_RE,
+      noticeFileRank,
+    );
+    if (rootNotice) {
+      noticeRelPath = rootNotice;
+    }
+  }
+
+  let spdx = 'unknown';
+  let copyright = null;
+  let licenseText = null;
+  let noticeText = null;
+
+  if (licenseRelPath) {
+    const rawLicenseText = readTextIfExists(path.join(resolvedRoot, licenseRelPath));
+    if (rawLicenseText !== null) {
+      licenseText = rawLicenseText.replace(/\r\n/g, '\n').trim();
+      spdx = identifyLicenseFromText(licenseText);
+      copyright = extractCopyrightLines(licenseText);
+    }
+  }
+
+  if (noticeRelPath) {
+    const rawNoticeText = readTextIfExists(path.join(resolvedRoot, noticeRelPath));
+    if (rawNoticeText !== null) {
+      noticeText = filterRelevantNoticeContent(
+        rawNoticeText,
+        resolvedRoot,
+        skillSourceDirs,
+      );
+    }
+  }
+
+  // 3. Fallback to README* then manifests when no license file identified the license
+  if (spdx === 'unknown') {
+    const readmeCandidates = [];
+    const localReadme = findPackLocalFile(
+      resolvedRoot,
+      skillSourceDirs,
+      README_FILE_RE,
+      () => 0,
+    );
+    if (localReadme) {
+      readmeCandidates.push(localReadme);
+    }
+    const rootReadme = findBestMatchingFileInDir(
+      resolvedRoot,
+      README_FILE_RE,
+      () => 0,
+    );
+    if (rootReadme && !readmeCandidates.includes(rootReadme)) {
+      readmeCandidates.push(rootReadme);
+    }
+
+    for (const relReadme of readmeCandidates) {
+      const readmeText = readTextIfExists(path.join(resolvedRoot, relReadme));
+      const detected = detectReadmeLicense(readmeText);
+      if (detected) {
+        spdx = detected;
+        break;
+      }
+    }
+  }
+
+  if (spdx === 'unknown') {
+    const manifestFallback = detectRepoLicense(resolvedRoot);
+    if (
+      manifestFallback.spdx &&
+      manifestFallback.spdx !== 'unlicensed' &&
+      manifestFallback.spdx !== 'unknown'
+    ) {
+      spdx = manifestFallback.spdx;
+    }
+  }
+
+  return {
+    metadata: {
+      spdx,
+      licenseFile: licenseRelPath ?? null,
+      noticeFile: noticeRelPath ?? null,
+      copyright,
+    },
+    licenseText,
+    noticeText,
+  };
+}
+
+export function evaluateLicenseCompatibility(hostLicense, packLicense, packSource = 'pack') {
+  const safeHost = hostLicense ?? { spdx: 'unlicensed', source: 'none', isOpenSource: false };
+  const hostSpdx = safeHost.spdx ?? 'unlicensed';
+  const hostIsOss = Boolean(safeHost.isOpenSource);
+  const hostFamily = classifyLicenseFamily(hostSpdx);
+
+  const packSpdx = packLicense?.spdx ?? 'unknown';
+  const packFamily = classifyLicenseFamily(packSpdx);
+  const hasLicenseFile =
+    typeof packLicense?.licenseFile === 'string'
+      ? packLicense.licenseFile.trim().length > 0
+      : packLicense?.hasLicenseFile === true;
+  const hasNoticeFile =
+    typeof packLicense?.noticeFile === 'string'
+      ? packLicense.noticeFile.trim().length > 0
+      : packLicense?.hasNoticeFile === true;
+
+  // 1. Incompatible copyleft, ShareAlike, or non-commercial licenses
+  if (
+    packFamily === 'share-alike' ||
+    packFamily === 'strong-copyleft' ||
+    packFamily === 'non-commercial'
+  ) {
+    if (hostFamily === 'permissive') {
+      return {
+        status: 'incompatible',
+        severity: 'high',
+        code:
+          packFamily === 'non-commercial'
+            ? 'non-commercial-in-permissive'
+            : 'copyleft-in-permissive',
+        message: `${packSource} is licensed under ${packSpdx}, which conflicts with this repository's permissive ${hostSpdx} license. reporig modifies vendored SKILL.md frontmatter (metadata.internal: true), creating an adaptation under ${packSpdx} terms.`,
+      };
+    }
+
+    if (hostIsOss && packFamily === 'non-commercial') {
+      return {
+        status: 'incompatible',
+        severity: 'high',
+        code: 'non-commercial-in-oss',
+        message: `${packSource} uses a non-commercial license (${packSpdx}), which conflicts with open-source distribution under ${hostSpdx}.`,
+      };
+    }
+
+    if (
+      hostIsOss &&
+      packFamily === 'share-alike' &&
+      hostSpdx !== packSpdx &&
+      !hostSpdx.startsWith('GPL-3.0')
+    ) {
+      return {
+        status: 'incompatible',
+        severity: 'high',
+        code: 'sharealike-mismatch',
+        message: `${packSource} uses ${packSpdx}, which conflicts with ${hostSpdx} when reporig modifies vendored SKILL.md frontmatter (metadata.internal: true).`,
+      };
+    }
+
+    if (
+      hostIsOss &&
+      packFamily === 'strong-copyleft' &&
+      hostSpdx !== packSpdx &&
+      hostSpdx === 'GPL-2.0-only' &&
+      (packSpdx.startsWith('GPL-3.0') || packSpdx.startsWith('AGPL-3.0'))
+    ) {
+      return {
+        status: 'incompatible',
+        severity: 'high',
+        code: 'copyleft-version-conflict',
+        message: `${packSource} uses ${packSpdx}, which is incompatible with ${hostSpdx}.`,
+      };
+    }
+
+    if (hostSpdx === 'proprietary') {
+      return {
+        status: 'warning',
+        severity: 'medium',
+        code: 'copyleft-in-proprietary',
+        message: `${packSource} is licensed under ${packSpdx}. reporig modifies vendored SKILL.md frontmatter (metadata.internal: true), which triggers ShareAlike or copyleft obligations if this repository is distributed externally.`,
+      };
+    }
+  }
+
+  // 2. Missing or ambiguous license checks
+  if (packSpdx === 'unknown' || packSpdx === 'unlicensed') {
+    return {
+      status: 'warning',
+      severity: hostIsOss ? 'medium' : 'low',
+      code: 'missing-license',
+      message: `${packSource} has no upstream LICENSE file and no detectable license declaration (all rights reserved by default under copyright law).`,
+    };
+  }
+
+  if (!hasLicenseFile) {
+    return {
+      status: 'warning',
+      severity: hostIsOss ? 'low' : 'info',
+      code: 'readme-only-license',
+      message: `${packSource} declares ${packSpdx} in README.md or package metadata only without a root LICENSE file; verify upstream redistribution terms.`,
+    };
+  }
+
+  // 3. Permissive attribution notices in OSS hosts
+  if (hostIsOss && packFamily === 'permissive') {
+    if (packSpdx === 'Apache-2.0') {
+      const noticeClause = hasNoticeFile
+        ? 'preserve upstream NOTICE attributions, '
+        : '';
+      return {
+        status: 'notice',
+        severity: 'info',
+        code: 'apache-attribution',
+        message: `${packSource} is Apache-2.0: retain its LICENSE text, ${noticeClause}and disclose reporig's SKILL.md frontmatter modification (metadata.internal: true).`,
+      };
+    }
+    if (
+      packSpdx === 'MIT' ||
+      packSpdx === 'ISC' ||
+      packSpdx.startsWith('BSD-')
+    ) {
+      return {
+        status: 'notice',
+        severity: 'info',
+        code: 'permissive-attribution',
+        message: `${packSource} is ${packSpdx}: preserve its copyright and permission notice when redistributing vendored skills.`,
+      };
+    }
+  }
+
+  return {
+    status: 'compatible',
+    severity: 'info',
+    code: 'compatible',
+    message: `${packSource} (${packSpdx}) is compatible with ${hostSpdx}.`,
+  };
+}
+
+export function isPackCompatibleForDefault(hostLicense, packOrCatalogEntry) {
+  const packLicense = packOrCatalogEntry?.license ?? null;
+  if (!packLicense) {
+    return true;
+  }
+  const result = evaluateLicenseCompatibility(
+    hostLicense,
+    packLicense,
+    packOrCatalogEntry.source ?? 'pack',
+  );
+  return result.status !== 'incompatible';
+}
+
+export function evaluateCatalogCompatibility(hostLicense, curatedSpines, curatedSkills) {
+  const advisories = [];
+  const allEntries = [
+    ...Object.values(curatedSpines ?? {}),
+    ...Object.values(curatedSkills ?? {}),
+  ];
+
+  for (const entry of allEntries) {
+    if (!entry?.source || !entry?.license) {
+      continue;
+    }
+    const evalResult = evaluateLicenseCompatibility(
+      hostLicense,
+      entry.license,
+      entry.source,
+    );
+    if (evalResult.status === 'incompatible' || evalResult.status === 'warning') {
+      advisories.push({
+        source: entry.source,
+        spdx: entry.license.spdx,
+        status: evalResult.status,
+        severity: evalResult.severity,
+        code: evalResult.code,
+        message: evalResult.message,
+        excludeFromDefaults: evalResult.status === 'incompatible',
+      });
+    }
+  }
+
+  advisories.sort((a, b) => lexCompare(a.source, b.source));
+  return advisories;
+}
+
+function chooseSafeFence(text) {
+  let maxTicks = 2;
+  const matches = String(text ?? '').match(/`+/g) ?? [];
+  for (const m of matches) {
+    if (m.length > maxTicks) {
+      maxTicks = m.length;
+    }
+  }
+  return '`'.repeat(maxTicks + 1);
+}
+
+export function formatShortSha(commitSha) {
+  if (typeof commitSha !== 'string' || commitSha.trim().length === 0) {
+    return 'unknown';
+  }
+  return commitSha.trim().toLowerCase().slice(0, 7);
+}
+
+export function formatLicenseTableLabel(license) {
+  const spdx = license?.spdx ?? 'unknown';
+  const hasFile =
+    typeof license?.licenseFile === 'string' &&
+    license.licenseFile.trim().length > 0;
+  if (!hasFile && spdx !== 'unknown' && spdx !== 'unlicensed') {
+    return `${spdx} (README only)`;
+  }
+  return spdx;
+}
+
+export function renderThirdPartyNotices({ entries = [] } = {}) {
+  const sorted = [...entries]
+    .filter((entry) => entry && typeof entry.source === 'string' && entry.source.trim().length > 0)
+    .sort((a, b) => lexCompare(a.source, b.source));
+
+  const lines = [
+    THIRD_PARTY_NOTICES_MARKER,
+    '',
+    '# Third-Party Notices',
+    '',
+    'This repository vendors third-party agent skills under `.agents/skills/` using `reporig`.',
+    '',
+    '## Modification Disclosure',
+    '',
+    'When vendoring skills into `.agents/skills/`, `reporig` modifies each vendored `SKILL.md` YAML frontmatter to add `metadata.internal: true` so `npx skills add` does not re-export vendored skills as published skills of this repository. All other upstream skill files are copied verbatim (with optional directory prefixing only on name collisions).',
+    '',
+    '## Vendored Skill Packs',
+    '',
+    '| Pack | Pinned SHA | Vendored Skills | License |',
+    '|---|---|---|---|',
+  ];
+
+  for (const entry of sorted) {
+    const shortSha = formatShortSha(entry.commitSha);
+    const dirs = Array.isArray(entry.installedDirs) && entry.installedDirs.length > 0
+      ? [...entry.installedDirs].sort(lexCompare).map((d) => `\`${d}\``).join(', ')
+      : '_none_';
+    const licenseLabel = formatLicenseTableLabel(entry.license);
+    lines.push(`| \`${entry.source}\` | \`${shortSha}\` | ${dirs} | ${licenseLabel} |`);
+  }
+
+  for (const entry of sorted) {
+    const license = entry.license ?? {
+      spdx: 'unknown',
+      licenseFile: null,
+      noticeFile: null,
+      copyright: null,
+    };
+    const licenseLabel = formatLicenseTableLabel(license);
+    const shortSha = formatShortSha(entry.commitSha);
+
+    lines.push('', `## ${entry.source}`, '');
+    if (entry.url) {
+      lines.push(`* **Source:** \`${entry.url}\``);
+    }
+    lines.push(`* **Pinned commit:** \`${entry.commitSha ? entry.commitSha.trim().toLowerCase() : shortSha}\``);
+    lines.push(`* **License:** ${licenseLabel}`);
+    if (license.copyright) {
+      lines.push(`* **Copyright:** ${license.copyright}`);
+    }
+    if (license.licenseFile) {
+      lines.push(`* **Upstream license file:** \`${license.licenseFile}\``);
+    } else if (license.spdx && license.spdx !== 'unknown' && license.spdx !== 'unlicensed') {
+      lines.push('* **Upstream license file:** None found (declared in README.md or package metadata only)');
+    } else {
+      lines.push('* **Upstream license file:** None found (upstream license unknown)');
+    }
+
+    if (typeof entry.licenseText === 'string' && entry.licenseText.trim().length > 0) {
+      const cleanLicenseText = entry.licenseText.replace(/\r\n/g, '\n').trim();
+      const fence = chooseSafeFence(cleanLicenseText);
+      lines.push('', `${fence}text`, cleanLicenseText, fence);
+    }
+
+    if (typeof entry.noticeText === 'string' && entry.noticeText.trim().length > 0) {
+      const cleanNoticeText = entry.noticeText.replace(/\r\n/g, '\n').trim();
+      const noticeHeading = license.noticeFile
+        ? `### Upstream NOTICE (${license.noticeFile})`
+        : '### Upstream NOTICE';
+      const fence = chooseSafeFence(cleanNoticeText);
+      lines.push('', noticeHeading, '', `${fence}text`, cleanNoticeText, fence);
+    }
+  }
+
+  lines.push('');
+  return lines.join('\n');
+}
+
+function extractFirstCodeBlock(sectionText) {
+  const match = sectionText.match(/^(`{3,})[^\n]*\n([\s\S]*?)\n\1(?:\n|$)/m);
+  if (!match) {
+    return null;
+  }
+  return match[2].trim();
+}
+
+export function parseThirdPartyNoticesFile(content) {
+  if (typeof content !== 'string') {
+    return {
+      isManaged: false,
+      hasModificationDisclosure: false,
+      summaryRows: new Map(),
+      packSections: new Map(),
+    };
+  }
+
+  const normalized = content.replace(/\r\n/g, '\n');
+  const isManaged = normalized.includes(THIRD_PARTY_NOTICES_MARKER);
+  const hasModificationDisclosure =
+    normalized.includes('metadata.internal: true') &&
+    /##\s+Modification Disclosure/i.test(normalized);
+
+  const summaryRows = new Map();
+  const tableSectionMatch = normalized.match(
+    /##\s+Vendored Skill Packs\n+([\s\S]*?)(?=\n##\s+|$)/,
+  );
+  if (tableSectionMatch) {
+    for (const rawLine of tableSectionMatch[1].split('\n')) {
+      const line = rawLine.trim();
+      if (!line.startsWith('|') || line.startsWith('|---') || line.startsWith('| Pack |')) {
+        continue;
+      }
+      const cols = line
+        .slice(1, -1)
+        .split('|')
+        .map((c) => c.trim());
+      if (cols.length < 4) {
+        continue;
+      }
+      const source = cols[0].replace(/^`|`$/g, '');
+      const shortSha = cols[1].replace(/^`|`$/g, '');
+      const dirsCol = cols[2];
+      const installedDirs =
+        dirsCol === '_none_'
+          ? []
+          : dirsCol
+              .split(',')
+              .map((d) => d.trim().replace(/^`|`$/g, ''))
+              .filter(Boolean)
+              .sort(lexCompare);
+      const licenseLabel = cols[3];
+      if (source) {
+        summaryRows.set(source, { shortSha, installedDirs, licenseLabel });
+      }
+    }
+  }
+
+  const packSections = new Map();
+  const lines = normalized.split('\n');
+  const headingIndices = [];
+  let openFenceLen = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (openFenceLen > 0) {
+      const closeMatch = line.match(/^(`{3,})\s*$/);
+      if (closeMatch && closeMatch[1].length >= openFenceLen) {
+        openFenceLen = 0;
+      }
+      continue;
+    }
+    const openMatch = line.match(/^(`{3,})(.*)$/);
+    if (openMatch && !openMatch[2].includes('`')) {
+      openFenceLen = openMatch[1].length;
+      continue;
+    }
+    if (/^##\s+/.test(line)) {
+      headingIndices.push(i);
+    }
+  }
+
+  for (let idx = 0; idx < headingIndices.length; idx += 1) {
+    const start = headingIndices[idx];
+    const end = idx + 1 < headingIndices.length ? headingIndices[idx + 1] : lines.length;
+    const headingTitle = lines[start].replace(/^##\s+/, '').trim();
+    if (
+      headingTitle === 'Modification Disclosure' ||
+      headingTitle === 'Vendored Skill Packs'
+    ) {
+      continue;
+    }
+
+    const sectionBody = lines.slice(start + 1, end).join('\n');
+    const noticeSplit = sectionBody.split(/\n###\s+Upstream NOTICE(?:\s+\(([^)]+)\))?\s*\n/);
+    const mainPart = noticeSplit[0] ?? '';
+    const licenseText = extractFirstCodeBlock(mainPart);
+    let noticeFile = null;
+    let noticeText = null;
+    if (noticeSplit.length >= 3) {
+      noticeFile = noticeSplit[1] ? noticeSplit[1].trim() : null;
+      noticeText = extractFirstCodeBlock(noticeSplit[2]);
+    }
+
+    packSections.set(headingTitle, {
+      licenseText,
+      noticeFile,
+      noticeText,
+    });
+  }
+
+  return {
+    isManaged,
+    hasModificationDisclosure,
+    summaryRows,
+    packSections,
+  };
+}
+
+function readSelfReporigSha(cwd) {
+  const shaPath = path.join(cwd, '.agents', 'skills', 'reporig', '.reporig-sha');
+  const raw = readTextIfExists(shaPath);
+  if (!raw) {
+    return null;
+  }
+  const trimmed = raw.trim().toLowerCase();
+  return /^[0-9a-f]{7,40}$/.test(trimmed) ? trimmed : null;
+}
+
+function getInstalledSelfSkillDirs(cwd) {
+  const found = [];
+  for (const name of SELF_SKILL_NAMES) {
+    if (isFile(path.join(cwd, '.agents', 'skills', name, 'SKILL.md'))) {
+      found.push(name);
+    }
+  }
+  return found.sort(lexCompare);
+}
+
+function arraysEqual(a, b) {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function checkThirdPartyNoticesDrift(cwd, config) {
+  const mode = config?.skills?.thirdPartyNotices ?? 'none';
+  const packs = Array.isArray(config?.skills?.packs) ? config.skills.packs : [];
+  const noticesPath = path.join(cwd, THIRD_PARTY_NOTICES_REL_PATH);
+  const existingContent = readTextIfExists(noticesPath);
+  const selfDirs = getInstalledSelfSkillDirs(cwd);
+  const hasAnyVendored = packs.length > 0 || selfDirs.length > 0;
+
+  if (mode === 'none') {
+    if (existingContent !== null && existingContent.includes(THIRD_PARTY_NOTICES_MARKER)) {
+      return {
+        drifted: true,
+        missing: false,
+        reasons: ['Managed .agents/THIRD_PARTY_NOTICES.md still exists while skills.thirdPartyNotices is "none".'],
+        requiresSkillSync: false,
+      };
+    }
+    return {
+      drifted: false,
+      missing: false,
+      reasons: [],
+      requiresSkillSync: false,
+    };
+  }
+
+  if (mode === 'per-skill') {
+    const reasons = [];
+    let requiresSkillSync = false;
+    let missing = false;
+
+    if (existingContent !== null && existingContent.includes(THIRD_PARTY_NOTICES_MARKER)) {
+      reasons.push(
+        'Managed .agents/THIRD_PARTY_NOTICES.md still exists while skills.thirdPartyNotices is "per-skill".',
+      );
+    }
+
+    for (const pack of packs) {
+      const dirs = Array.isArray(pack.installedDirs) ? pack.installedDirs : [];
+      const expectsLicenseFile =
+        pack.license === undefined ||
+        pack.license === null ||
+        typeof pack.license.licenseFile === 'string';
+      const expectsNoticeFile =
+        typeof pack.license?.noticeFile === 'string' &&
+        pack.license.noticeFile.length > 0;
+
+      for (const dirName of dirs) {
+        const skillDir = path.join(cwd, '.agents', 'skills', dirName);
+        if (!isDirectory(skillDir)) {
+          continue;
+        }
+        if (
+          expectsLicenseFile &&
+          !findBestMatchingFileInDir(skillDir, LICENSE_FILE_RE, licenseFileRank)
+        ) {
+          missing = true;
+          requiresSkillSync = true;
+          reasons.push(`Missing upstream LICENSE file in .agents/skills/${dirName}/ (pack ${pack.source}).`);
+        }
+        if (
+          expectsNoticeFile &&
+          !findBestMatchingFileInDir(skillDir, NOTICE_FILE_RE, noticeFileRank)
+        ) {
+          missing = true;
+          requiresSkillSync = true;
+          reasons.push(`Missing upstream NOTICE file in .agents/skills/${dirName}/ (pack ${pack.source}).`);
+        }
+      }
+    }
+
+    for (const selfName of selfDirs) {
+      const skillDir = path.join(cwd, '.agents', 'skills', selfName);
+      if (!findBestMatchingFileInDir(skillDir, LICENSE_FILE_RE, licenseFileRank)) {
+        missing = true;
+        requiresSkillSync = true;
+        reasons.push(`Missing LICENSE file in .agents/skills/${selfName}/ (timothyjordan/reporig).`);
+      }
+    }
+
+    return {
+      drifted: reasons.length > 0,
+      missing,
+      reasons,
+      requiresSkillSync,
+    };
+  }
+
+  // mode === 'file'
+  if (!hasAnyVendored) {
+    return {
+      drifted: false,
+      missing: false,
+      reasons: [],
+      requiresSkillSync: false,
+    };
+  }
+
+  if (existingContent === null) {
+    return {
+      drifted: true,
+      missing: true,
+      reasons: ['.agents/THIRD_PARTY_NOTICES.md is missing.'],
+      requiresSkillSync: true,
+    };
+  }
+
+  const parsed = parseThirdPartyNoticesFile(existingContent);
+  const reasons = [];
+  let requiresSkillSync = false;
+
+  if (!parsed.hasModificationDisclosure) {
+    reasons.push('.agents/THIRD_PARTY_NOTICES.md is missing the metadata.internal: true modification disclosure.');
+  }
+
+  const expectedSources = new Set(packs.map((p) => p.source));
+  if (selfDirs.length > 0) {
+    expectedSources.add('timothyjordan/reporig');
+  }
+
+  for (const pack of packs) {
+    const row = parsed.summaryRows.get(pack.source);
+    const section = parsed.packSections.get(pack.source);
+    if (!row || !section) {
+      reasons.push(`Missing notice entry for installed pack ${pack.source}.`);
+      requiresSkillSync = true;
+      continue;
+    }
+    const expectedSha = formatShortSha(pack.commitSha);
+    if (row.shortSha !== expectedSha) {
+      reasons.push(`Pinned SHA mismatch for ${pack.source} in .agents/THIRD_PARTY_NOTICES.md (${row.shortSha} vs ${expectedSha}).`);
+    }
+    const expectedDirs = [...(pack.installedDirs ?? [])].sort(lexCompare);
+    if (!arraysEqual(row.installedDirs, expectedDirs)) {
+      reasons.push(`Vendored skill directories drifted for ${pack.source} in .agents/THIRD_PARTY_NOTICES.md.`);
+    }
+    if (pack.license) {
+      const expectedLicenseLabel = formatLicenseTableLabel(pack.license);
+      if (row.licenseLabel !== expectedLicenseLabel) {
+        reasons.push(`License metadata mismatch for ${pack.source} in .agents/THIRD_PARTY_NOTICES.md.`);
+      }
+      if (pack.license.licenseFile && !section.licenseText) {
+        reasons.push(`Missing verbatim license text for ${pack.source} in .agents/THIRD_PARTY_NOTICES.md.`);
+        requiresSkillSync = true;
+      }
+      if (pack.license.noticeFile && !section.noticeText) {
+        reasons.push(`Missing upstream NOTICE text for ${pack.source} in .agents/THIRD_PARTY_NOTICES.md.`);
+        requiresSkillSync = true;
+      }
+    }
+  }
+
+  if (selfDirs.length > 0) {
+    const selfRow = parsed.summaryRows.get('timothyjordan/reporig');
+    const selfSection = parsed.packSections.get('timothyjordan/reporig');
+    if (!selfRow || !selfSection) {
+      reasons.push('Missing notice entry for self-vendored timothyjordan/reporig.');
+    } else {
+      const expectedSelfSha = formatShortSha(readSelfReporigSha(cwd));
+      if (selfRow.shortSha !== expectedSelfSha) {
+        reasons.push(
+          `Pinned SHA mismatch for timothyjordan/reporig in .agents/THIRD_PARTY_NOTICES.md (${selfRow.shortSha} vs ${expectedSelfSha}).`,
+        );
+      }
+      if (!arraysEqual(selfRow.installedDirs, selfDirs)) {
+        reasons.push('Vendored skill directories drifted for timothyjordan/reporig in .agents/THIRD_PARTY_NOTICES.md.');
+      }
+    }
+  }
+
+  for (const listedSource of parsed.summaryRows.keys()) {
+    if (!expectedSources.has(listedSource)) {
+      reasons.push(`Stale notice entry for removed pack ${listedSource} remains in .agents/THIRD_PARTY_NOTICES.md.`);
+    }
+  }
+
+  return {
+    drifted: reasons.length > 0,
+    missing: false,
+    reasons,
+    requiresSkillSync,
+  };
+}
+
+export function writePerSkillLicenseFiles(skillDir, { license, licenseText, noticeText } = {}) {
+  if (!isDirectory(skillDir)) {
+    return;
+  }
+  if (
+    license?.licenseFile &&
+    typeof licenseText === 'string' &&
+    licenseText.trim().length > 0
+  ) {
+    const existingLicense = findBestMatchingFileInDir(
+      skillDir,
+      LICENSE_FILE_RE,
+      licenseFileRank,
+    );
+    if (!existingLicense) {
+      const targetName = path.posix.basename(toPosixPath(license.licenseFile));
+      fs.writeFileSync(
+        path.join(skillDir, targetName),
+        `${licenseText.replace(/\r\n/g, '\n').trim()}\n`,
+        'utf8',
+      );
+    }
+  }
+  if (
+    license?.noticeFile &&
+    typeof noticeText === 'string' &&
+    noticeText.trim().length > 0
+  ) {
+    const existingNotice = findBestMatchingFileInDir(
+      skillDir,
+      NOTICE_FILE_RE,
+      noticeFileRank,
+    );
+    if (!existingNotice) {
+      const targetName = path.posix.basename(toPosixPath(license.noticeFile));
+      fs.writeFileSync(
+        path.join(skillDir, targetName),
+        `${noticeText.replace(/\r\n/g, '\n').trim()}\n`,
+        'utf8',
+      );
+    }
+  }
+}
