@@ -2779,6 +2779,156 @@ test('TJ-2245 review fixes: flow-mapping quotes/empty/multiline, quoted inline c
   );
 });
 
+test('TJ-2277: syncSkillPacks and updateInstalledPacks extract upstream licenses/NOTICEs, maintain THIRD_PARTY_NOTICES.md, and support per-skill mode', async (t) => {
+  const mitFixture = createGitFixtureRepo(t, 'pack-alpha', {
+    LICENSE: [
+      'MIT License',
+      '',
+      'Copyright (c) 2026 Alpha Authors',
+      '',
+      'Permission is hereby granted, free of charge, to any person obtaining a copy',
+      'of this software and associated documentation files (the "Software"), to deal',
+      'in the Software without restriction, including without limitation the rights.',
+    ].join('\n'),
+    'skills/alpha/SKILL.md': '---\nname: alpha\ndescription: Alpha skill.\n---\n# Alpha\n',
+  });
+  const mitSha1 = mitFixture.headSha;
+
+  const apacheFixture = createGitFixtureRepo(t, 'pack-beta', {
+    LICENSE: [
+      'Apache License',
+      'Version 2.0, January 2004',
+      'http://www.apache.org/licenses/',
+      '',
+      'Copyright 2026 Beta Corp',
+    ].join('\n'),
+    'NOTICE.md': [
+      '# Third-Party Notices',
+      '',
+      '## Platform Design Skills',
+      '',
+      'Derived from platform-design-skills for `skills/beta/reference/ios.md`.',
+      '',
+      '## Browser Extension Fonts',
+      '',
+      'Bundled under `extension/fonts/` only.',
+    ].join('\n'),
+    'skills/beta/SKILL.md': '---\nname: beta\ndescription: Beta skill.\n---\n# Beta\n',
+    'skills/beta/reference/ios.md': '# iOS guidelines\n',
+    'extension/fonts/sample.ttf': 'font-bytes',
+  });
+
+  const readmeFixture = createGitFixtureRepo(t, 'pack-gamma', {
+    'README.md': '# Gamma Pack\n\n## License\n\nMIT\n',
+    'skills/gamma/SKILL.md': '---\nname: gamma\ndescription: Gamma skill.\n---\n# Gamma\n',
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-lic-target-');
+  const fileModeConfig = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        thirdPartyNotices: 'file',
+        packs: [
+          { source: 'acme/alpha', url: mitFixture.url, kind: 'craft', installedDirs: [], commitSha: null, installedAt: null },
+          { source: 'acme/beta', url: apacheFixture.url, kind: 'craft', installedDirs: [], commitSha: null, installedAt: null },
+          { source: 'acme/gamma', url: readmeFixture.url, kind: 'craft', installedDirs: [], commitSha: null, installedAt: null },
+        ],
+        spinePrecedence: null,
+      },
+    }),
+  ).value;
+
+  const selfSkillDir = path.join(REPO_ROOT, 'skills', 'reporig');
+  const syncRes = await syncSkillPacks({
+    cwd: targetRepo,
+    config: fileModeConfig,
+    selfSkillDir,
+  });
+
+  assert.equal(syncRes.selfLicense?.spdx, 'Apache-2.0');
+  assert.equal(syncRes.selfLicense?.licenseFile, 'LICENSE');
+  assert.equal(syncRes.thirdPartyNotices?.written, true);
+
+  const alphaPack = syncRes.packs.find((p) => p.source === 'acme/alpha');
+  const betaPack = syncRes.packs.find((p) => p.source === 'acme/beta');
+  const gammaPack = syncRes.packs.find((p) => p.source === 'acme/gamma');
+  assert.equal(alphaPack.license?.spdx, 'MIT');
+  assert.equal(alphaPack.license?.licenseFile, 'LICENSE');
+  assert.equal(alphaPack.license?.copyright, 'Copyright (c) 2026 Alpha Authors');
+  assert.equal(betaPack.license?.spdx, 'Apache-2.0');
+  assert.equal(betaPack.license?.noticeFile, 'NOTICE.md');
+  assert.equal(gammaPack.license?.spdx, 'MIT');
+  assert.equal(gammaPack.license?.licenseFile, null);
+
+  const noticesPath = path.join(targetRepo, '.agents', 'THIRD_PARTY_NOTICES.md');
+  assert.equal(fs.existsSync(noticesPath), true);
+  const noticesText = fs.readFileSync(noticesPath, 'utf8');
+  assert.ok(noticesText.includes('metadata.internal: true'));
+  assert.ok(noticesText.includes(`| \`acme/alpha\` | \`${mitSha1.slice(0, 7)}\` | \`alpha\` | MIT |`));
+  assert.ok(noticesText.includes('| `acme/gamma` |'));
+  assert.ok(noticesText.includes('MIT (README only)'));
+  assert.ok(noticesText.includes('timothyjordan/reporig'));
+  assert.ok(noticesText.includes('Platform Design Skills'));
+  assert.equal(noticesText.includes('Browser Extension Fonts'), false);
+
+  // Partial update refreshes alpha SHA while preserving beta NOTICE text
+  writeFiles(mitFixture.repoDir, {
+    'skills/alpha/SKILL.md': '---\nname: alpha\ndescription: Alpha skill v2.\n---\n# Alpha v2\n',
+  });
+  gitRun(mitFixture.repoDir, ['add', '-A']);
+  gitRun(mitFixture.repoDir, ['commit', '-m', 'update alpha']);
+  const mitSha2 = gitRun(mitFixture.repoDir, ['rev-parse', 'HEAD']);
+
+  const updatedCfg = validateConfig({
+    ...fileModeConfig,
+    skills: { ...fileModeConfig.skills, packs: syncRes.packs, selfLicense: syncRes.selfLicense },
+  }).value;
+  const updRes = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: updatedCfg,
+    packSourcesToUpdate: ['acme/alpha'],
+    selfRepoUrl: null,
+  });
+  assert.deepEqual(updRes.updatedSources, ['acme/alpha']);
+  const noticesAfterPartial = fs.readFileSync(noticesPath, 'utf8');
+  assert.ok(noticesAfterPartial.includes(`| \`acme/alpha\` | \`${mitSha2.slice(0, 7)}\``));
+  assert.ok(noticesAfterPartial.includes('Platform Design Skills'), 'Expected untouched beta NOTICE preserved');
+
+  // Pruning gamma removes it from THIRD_PARTY_NOTICES.md automatically
+  const prunedCfg = validateConfig({
+    ...updatedCfg,
+    skills: {
+      ...updatedCfg.skills,
+      packs: updRes.packs.filter((p) => p.source !== 'acme/gamma'),
+    },
+  }).value;
+  await syncSkillPacks({
+    cwd: targetRepo,
+    config: prunedCfg,
+    previousPacks: updRes.packs,
+    selfSkillDir,
+  });
+  const noticesAfterPrune = fs.readFileSync(noticesPath, 'utf8');
+  assert.equal(noticesAfterPrune.includes('acme/gamma'), false);
+
+  // Switching to per-skill copies LICENSE/NOTICE into skill dirs and removes managed THIRD_PARTY_NOTICES.md
+  const perSkillCfg = validateConfig({
+    ...prunedCfg,
+    skills: { ...prunedCfg.skills, thirdPartyNotices: 'per-skill' },
+  }).value;
+  await syncSkillPacks({
+    cwd: targetRepo,
+    config: perSkillCfg,
+    previousPacks: prunedCfg.skills.packs,
+    selfSkillDir,
+  });
+  assert.equal(fs.existsSync(noticesPath), false);
+  assert.equal(fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'alpha', 'LICENSE')), true);
+  assert.equal(fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'beta', 'LICENSE')), true);
+  assert.equal(fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'beta', 'NOTICE.md')), true);
+  assert.equal(fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'reporig', 'LICENSE')), true);
+});
+
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'skills-manager.mjs'),

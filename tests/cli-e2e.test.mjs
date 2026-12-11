@@ -3238,6 +3238,122 @@ test('TJ-2245: check-upgrades, draft-upgrades, apply --dry-run, apply --skip-ski
   );
 });
 
+test('TJ-2277: E2E license-aware preset defaults, apply notices generation, pack pruning, and rollback', (t) => {
+  const scratchDir = createTempDir(t, 'reporig-e2e-lic-scratch-');
+  const mitFixture = createGitFixtureRepo(t, 'sample-mit-pack', {
+    LICENSE: [
+      'MIT License',
+      '',
+      'Copyright (c) 2026 Sample Pack Authors',
+      '',
+      'Permission is hereby granted, free of charge, to any person obtaining a copy',
+      'of this software and associated documentation files (the "Software"), to deal',
+      'in the Software without restriction.',
+    ].join('\n'),
+    'skills/sample-mit/SKILL.md': '---\nname: sample-mit\ndescription: Sample MIT skill.\n---\n# Sample MIT\n',
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-e2e-lic-target-');
+  writeFiles(targetRepo, {
+    LICENSE: [
+      'Apache License',
+      'Version 2.0, January 2004',
+      'http://www.apache.org/licenses/',
+    ].join('\n'),
+    'package.json': JSON.stringify({ name: 'oss-service', license: 'Apache-2.0' }),
+  });
+
+  // 1. preset defaults thirdPartyNotices to "file" and excludes CC-BY-SA-4.0 packs on Apache-2.0 host
+  const presetRes = runCli(['preset', '--id', 'lightweight', '--cwd', targetRepo]);
+  assert.equal(presetRes.status, 0, `preset failed: ${presetRes.stderr}`);
+  assert.equal(presetRes.json?.skills?.thirdPartyNotices, 'file');
+  const presetSources = presetRes.json?.skills?.packs?.map((p) => p.source) ?? [];
+  assert.equal(presetSources.includes('trailofbits/skills#appsec'), false);
+  assert.equal(presetSources.includes('cloudflare/security-audit-skill'), true);
+
+  // 2. apply --dry-run previews thirdPartyNotices and licenseWarnings
+  const draftConfig = {
+    ...presetRes.json,
+    skills: {
+      packs: [
+        {
+          source: 'acme/sample-mit',
+          url: mitFixture.url,
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+        {
+          source: 'trailofbits/skills#appsec',
+          url: mitFixture.url,
+          kind: 'verification',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+      thirdPartyNotices: 'file',
+    },
+  };
+  const draftPath = path.join(scratchDir, 'draft.json');
+  fs.writeFileSync(draftPath, `${JSON.stringify(draftConfig, null, 2)}\n`, 'utf8');
+
+  const dryRes = runCli(['apply', '--cwd', targetRepo, '--config', draftPath, '--dry-run']);
+  assert.equal(dryRes.status, 0, `apply --dry-run failed: ${dryRes.stderr}`);
+  assert.equal(dryRes.json?.thirdPartyNotices?.mode, 'file');
+  assert.equal(dryRes.json?.thirdPartyNotices?.wouldWrite, true);
+  assert.ok(
+    dryRes.json?.licenseWarnings?.some((w) => w.includes('CC-BY-SA-4.0') && w.includes('metadata.internal: true')),
+  );
+
+  // 3. Real apply with MIT pack writes THIRD_PARTY_NOTICES.md and records pack.license + selfLicense
+  draftConfig.skills.packs = [draftConfig.skills.packs[0]];
+  fs.writeFileSync(draftPath, `${JSON.stringify(draftConfig, null, 2)}\n`, 'utf8');
+
+  const applyRes = runCli(['apply', '--cwd', targetRepo, '--config', draftPath]);
+  assert.equal(applyRes.status, 0, `apply failed: ${applyRes.stderr}`);
+  assert.equal(applyRes.json?.thirdPartyNotices?.written, true);
+
+  const persisted = JSON.parse(
+    fs.readFileSync(path.join(targetRepo, '.agents', 'reporig.json'), 'utf8'),
+  );
+  assert.equal(persisted.skills.thirdPartyNotices, 'file');
+  assert.equal(persisted.skills.packs[0].license?.spdx, 'MIT');
+  assert.equal(persisted.skills.packs[0].license?.licenseFile, 'LICENSE');
+  assert.equal(persisted.skills.selfLicense?.spdx, 'Apache-2.0');
+
+  const noticesPath = path.join(targetRepo, '.agents', 'THIRD_PARTY_NOTICES.md');
+  const noticesBefore = fs.readFileSync(noticesPath, 'utf8');
+  assert.ok(noticesBefore.includes('acme/sample-mit'));
+  assert.ok(noticesBefore.includes('Copyright (c) 2026 Sample Pack Authors'));
+
+  // 4. Rollback restores THIRD_PARTY_NOTICES.md when reporig.json write fails
+  const rollbackRepo = createTempDir(t, 'reporig-e2e-lic-rollback-');
+  const rollbackNoticesPath = path.join(rollbackRepo, '.agents', 'THIRD_PARTY_NOTICES.md');
+  writeFiles(rollbackRepo, {
+    '.agents/THIRD_PARTY_NOTICES.md': noticesBefore,
+  });
+  fs.mkdirSync(path.join(rollbackRepo, '.agents', 'reporig.json'), { recursive: true });
+  const noneDraftPath = path.join(scratchDir, 'none-draft.json');
+  fs.writeFileSync(
+    noneDraftPath,
+    `${JSON.stringify({ ...persisted, skills: { ...persisted.skills, thirdPartyNotices: 'none' } }, null, 2)}\n`,
+    'utf8',
+  );
+  const failRes = runCli([
+    'apply',
+    '--cwd',
+    rollbackRepo,
+    '--config',
+    noneDraftPath,
+    '--skip-skills',
+  ]);
+  assert.equal(failRes.status, 1);
+  assert.equal(fs.readFileSync(rollbackNoticesPath, 'utf8'), noticesBefore);
+});
+
 test('cli.mjs and cli-e2e.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     CLI_PATH,
