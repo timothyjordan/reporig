@@ -1,6 +1,8 @@
 ---
 name: reporig
 description: Use when setting up a repository for AI coding agents, generating or updating AGENTS.md workflow rules, configuring SDLC presets, autonomy gates, or tool providers like Linear and GitHub, or checking and updating vendored repository skills.
+metadata:
+  internal: true
 ---
 
 # Reporig (`/reporig`)
@@ -126,7 +128,7 @@ Present the curated spine and craft/verification catalog using smart defaults fr
 
 ### Stage 3: SDLC Providers
 
-`/reporig` configures every repository universally across coding harnesses (`AGENTS.md`, `CLAUDE.md`, `.agents/skills/*`, and `.claude/skills -> ../.agents/skills`), so do not ask the user which coding agent they use. Confirm the 4 provider slots (every slot supports `custom` write-ins; when `brownfield.hasFootprint` is `true`, highlight issue trackers or spec paths already evidenced by existing repo instruction files):
+`/reporig` configures every repository universally across coding harnesses (`AGENTS.md`, `CLAUDE.md`, `.agents/skills/*`, and `.claude/skills -> ../.agents/skills`), so do not ask the user which coding agent they use. Root `CLAUDE.md` (`@AGENTS.md`) stays enabled by default (`"claudeBridge": true`) to protect older Claude Code versions (`< v2.1.277`), first-run ephemeral CI containers, and personal `CLAUDE.local.md` users; if a user explicitly wants an `AGENTS.md`-only root on Claude Code `v2.1.277+` (for example, to allow native on-demand loading of nested `<subdir>/AGENTS.md` files), set `"claudeBridge": false` in `.agents/reporig.json` (`.claude/skills` remains linked regardless). Confirm the 4 provider slots (every slot supports `custom` write-ins; when `brownfield.hasFootprint` is `true`, highlight issue trackers or spec paths already evidenced by existing repo instruction files):
 
 1. **Source Control (`providers.source`):** `github`, `gitlab`, `bitbucket`, `git-only`, or `custom` (`customName`, `notes`). Auto-default from `gitRemoteHost`.
 2. **Issue Tracker (`providers.issues`):** `linear` (ask optional `projectHint` team/project name), `github-issues`, `jira`, `local-markdown`, `none`, or `custom`.
@@ -219,7 +221,7 @@ Present the curated spine and craft/verification catalog using smart defaults fr
          ```
          Surface any warnings (`appendedToUnfencedFile`, `eslintWarning`, broken pointers, budgets).
       3. Run `apply` (passing the same `[progressive-disclosure-flags]` when accepted):
-         1. Workflow or provider edits only (`skills.packs` and `skills.spinePrecedence` unchanged): pass `--skip-skills` so `AGENTS.md`, `CLAUDE.md`, `.claude/skills`, and `.agents/references/*` update immediately without re-cloning packs:
+         1. Workflow or provider edits only (`skills.packs` and `skills.spinePrecedence` unchanged): pass `--skip-skills` so `AGENTS.md`, `CLAUDE.md`, `.claude/skills`, `.agents/references/*`, and `metadata.internal: true` markers on vendored `.agents/skills/*` files update immediately without re-cloning packs:
             ```bash
             node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --skip-skills
             ```
@@ -240,7 +242,7 @@ Present the curated spine and craft/verification catalog using smart defaults fr
       ```bash
       node <skill-dir>/scripts/cli.mjs update-skills --cwd <repo> --packs <comma-separated-sources>
       ```
-      (Include `timothyjordan/reporig` in selective `--packs` if it was not already updated in Step 1, or omit `--packs` to refresh all configured packs and self-vendored `timothyjordan/reporig`; pass `--self-url <url|none>` when using a custom self-repo URL or skipping remote self-checks.) Report updated SHAs and refreshed skill directories.
+      (Include `timothyjordan/reporig` in selective `--packs` if it was not already updated in Step 1, or omit `--packs` to refresh all configured packs and self-vendored `timothyjordan/reporig`; pass `--self-url <url|none>` when using a custom self-repo URL or skipping remote self-checks.) All `reporig`-managed vendored skills in `.agents/skills/` automatically receive `metadata.internal: true` in their `SKILL.md` frontmatter so `npx skills add` ignores them when the repository also publishes its own skills. Report updated SHAs and refreshed skill directories.
 
 ## `.agents/reporig.json` Reference Example
 

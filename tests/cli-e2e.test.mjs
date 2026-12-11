@@ -3003,6 +3003,241 @@ test('cli apply honors claudeBridge: false across greenfield, existing CLAUDE.md
   );
 });
 
+test('TJ-2245: check-upgrades, draft-upgrades, apply --dry-run, apply --skip-skills, ack-upgrades, and rollback handle metadata.internal vendored skills', (t) => {
+  const targetRepo = createTempDir(t, 'reporig-e2e-internal-');
+  const scratchDir = createTempDir(t, 'reporig-e2e-internal-scratch-');
+
+  const baseConfig = buildConfigFromPreset('lightweight', {
+    project: {
+      name: 'skill-publisher-app',
+      description: 'Publishes a skill while using reporig',
+      packageManager: 'npm',
+      commands: {
+        install: null,
+        dev: null,
+        build: null,
+        lint: null,
+        typecheck: null,
+        testUnit: null,
+        testE2e: null,
+      },
+    },
+    harnesses: [],
+    skills: {
+      packs: [
+        {
+          source: 'blader/humanizer',
+          url: 'https://github.com/blader/humanizer.git',
+          kind: 'craft',
+          installedDirs: ['humanizer'],
+          commitSha: '1111111111111111111111111111111111111111',
+          installedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      spinePrecedence: null,
+    },
+    evaluatedUpgrades: [
+      '2026-11-13-decouple-testbotpro',
+      '2026-11-13-neutral-no-em-dashes',
+      '2026-11-13-universal-harnesses',
+      'signal:curated-skill:blader/humanizer',
+      'signal:curated-skill:cloudflare/security-audit-skill',
+      'signal:curated-skill:trailofbits/skills#appsec',
+      'signal:curated-skill:vercel-labs/agent-skills#writing-guidelines',
+    ],
+  });
+
+  const publishedSkillMd =
+    '---\nname: my-public-skill\ndescription: Public skill\n---\n# Public\n';
+  const legacyHumanizerMd =
+    '---\nname: humanizer\ndescription: Prose\nmetadata:\n  version: "4.0.0"\n---\n# Humanizer\n';
+  const legacyReporigMd =
+    '---\nname: reporig\ndescription: Self skill\n---\n# Reporig\n';
+  const customSkillMd =
+    '---\nname: team-custom\ndescription: Custom\n---\n# Team Custom\n';
+
+  writeFiles(targetRepo, {
+    '.gitignore': '.env*\n!.env.example\n',
+    'CLAUDE.md': '@AGENTS.md\n',
+    '.agents/reporig.json': `${JSON.stringify(baseConfig, null, 2)}\n`,
+    'skills/my-public-skill/SKILL.md': publishedSkillMd,
+    '.agents/skills/humanizer/SKILL.md': legacyHumanizerMd,
+    '.agents/skills/reporig/SKILL.md': legacyReporigMd,
+    '.agents/skills/team-custom/SKILL.md': customSkillMd,
+    // Pre-existing copy mirror in .claude/skills
+    '.claude/skills/.reporig-mirror': 'reporig-managed-mirror\n',
+    '.claude/skills/humanizer/.reporig-mirror': 'reporig-managed-mirror\n',
+    '.claude/skills/humanizer/SKILL.md': legacyHumanizerMd,
+  });
+
+  // Align AGENTS.md first so only drift:internal-vendored-skills triggers
+  const preAgentsRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--dry-run',
+    '--skip-skills',
+  ]);
+  assert.equal(preAgentsRes.status, 0, `pre dry-run failed: ${preAgentsRes.stderr}`);
+  fs.writeFileSync(
+    path.join(targetRepo, 'AGENTS.md'),
+    preAgentsRes.json.agentsMdPreview,
+    'utf8',
+  );
+
+  // 1. check-upgrades surfaces drift:internal-vendored-skills
+  const check1 = runCli(['check-upgrades', '--cwd', targetRepo]);
+  assert.equal(check1.status, 0, `check-upgrades failed: ${check1.stderr}`);
+  assert.equal(check1.json?.hasRecommendations, true);
+  const driftItem = check1.json?.vetoItems?.find(
+    (i) => i.id === 'drift:internal-vendored-skills',
+  );
+  assert.ok(driftItem, 'Expected drift:internal-vendored-skills in vetoItems');
+  assert.deepEqual(driftItem.unmarkedSkillDirs, ['humanizer', 'reporig']);
+  assert.equal(driftItem.requiresApply, true);
+  assert.equal(driftItem.requiresSkillSync, false);
+
+  // 2. ack-upgrades leaves vendored SKILL.md untouched and does not record drift id
+  const ackRes = runCli(['ack-upgrades', '--cwd', targetRepo]);
+  assert.equal(ackRes.status, 0, `ack-upgrades failed: ${ackRes.stderr}`);
+  assert.equal(
+    ackRes.json?.evaluatedUpgrades?.includes('drift:internal-vendored-skills'),
+    false,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, '.agents', 'skills', 'humanizer', 'SKILL.md'), 'utf8'),
+    legacyHumanizerMd,
+  );
+
+  // 3. draft-upgrades returns requiresApply: true, requiresSkillSync: false
+  const draftPath = path.join(scratchDir, 'upgrade-draft.json');
+  const draftRes = runCli([
+    'draft-upgrades',
+    '--cwd',
+    targetRepo,
+    '--out',
+    draftPath,
+  ]);
+  assert.equal(draftRes.status, 0, `draft-upgrades failed: ${draftRes.stderr}`);
+  assert.equal(draftRes.json?.requiresApply, true);
+  assert.equal(draftRes.json?.requiresSkillSync, false);
+  assert.ok(
+    draftRes.json?.acceptedVetoIds?.includes('drift:internal-vendored-skills'),
+  );
+
+  // 4. apply --dry-run predicts wouldMarkInternalDirs without mutating disk
+  const dryRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--dry-run',
+    '--skip-skills',
+  ]);
+  assert.equal(dryRes.status, 0, `apply --dry-run failed: ${dryRes.stderr}`);
+  assert.deepEqual(dryRes.json?.skills?.wouldMarkInternalDirs, [
+    'humanizer',
+    'reporig',
+  ]);
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, '.agents', 'skills', 'humanizer', 'SKILL.md'), 'utf8'),
+    legacyHumanizerMd,
+  );
+
+  // 5. apply --skip-skills stamps managed skills, refreshes .claude/skills mirror, preserves published & custom skills
+  const applyRes = runCli([
+    'apply',
+    '--cwd',
+    targetRepo,
+    '--config',
+    draftPath,
+    '--skip-skills',
+  ]);
+  assert.equal(applyRes.status, 0, `apply --skip-skills failed: ${applyRes.stderr}`);
+  assert.deepEqual(applyRes.json?.skills?.markedInternalDirs, [
+    'humanizer',
+    'reporig',
+  ]);
+
+  const stampedHumanizer = fs.readFileSync(
+    path.join(targetRepo, '.agents', 'skills', 'humanizer', 'SKILL.md'),
+    'utf8',
+  );
+  assert.match(stampedHumanizer, /version: "4\.0\.0"/);
+  assert.match(stampedHumanizer, /\nmetadata:\n  version: "4\.0\.0"\n  internal: true\n/);
+
+  const stampedReporig = fs.readFileSync(
+    path.join(targetRepo, '.agents', 'skills', 'reporig', 'SKILL.md'),
+    'utf8',
+  );
+  assert.match(stampedReporig, /\nmetadata:\n  internal: true\n/);
+
+  // Mirror in .claude/skills/humanizer/SKILL.md also carries internal: true
+  const mirroredHumanizer = fs.readFileSync(
+    path.join(targetRepo, '.claude', 'skills', 'humanizer', 'SKILL.md'),
+    'utf8',
+  );
+  assert.match(mirroredHumanizer, /internal: true/);
+
+  // Published skill and custom unmanaged skill remain untouched
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, 'skills', 'my-public-skill', 'SKILL.md'), 'utf8'),
+    publishedSkillMd,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, '.agents', 'skills', 'team-custom', 'SKILL.md'), 'utf8'),
+    customSkillMd,
+  );
+
+  // 6. Follow-up check-upgrades is clean
+  const check2 = runCli(['check-upgrades', '--cwd', targetRepo]);
+  assert.equal(check2.status, 0);
+  assert.equal(check2.json?.hasRecommendations, false);
+  assert.deepEqual(check2.json?.vetoItems, []);
+
+  // 7. Rollback restores stamped vendored SKILL.md files if apply fails writing .agents/reporig.json
+  const rollbackRepo = createTempDir(t, 'reporig-e2e-internal-rollback-');
+  const rollbackDraftPath = path.join(scratchDir, 'rollback-draft.json');
+  fs.writeFileSync(rollbackDraftPath, `${JSON.stringify(baseConfig, null, 2)}\n`, 'utf8');
+  writeFiles(rollbackRepo, {
+    '.gitignore': '.env*\n!.env.example\n',
+    'CLAUDE.md': '@AGENTS.md\n',
+    '.agents/skills/humanizer/SKILL.md': legacyHumanizerMd,
+    '.agents/skills/reporig/SKILL.md': legacyReporigMd,
+    '.claude/skills/.reporig-mirror': 'reporig-managed-mirror\n',
+    '.claude/skills/humanizer/.reporig-mirror': 'reporig-managed-mirror\n',
+    '.claude/skills/humanizer/SKILL.md': legacyHumanizerMd,
+  });
+  // Make .agents/reporig.json an unwritable directory so writeFileSync throws EISDIR after stamping
+  fs.mkdirSync(path.join(rollbackRepo, '.agents', 'reporig.json'), { recursive: true });
+
+  const failApply = runCli([
+    'apply',
+    '--cwd',
+    rollbackRepo,
+    '--config',
+    rollbackDraftPath,
+    '--skip-skills',
+  ]);
+  assert.equal(failApply.status, 1, 'Expected apply to fail when reporig.json path is a directory');
+  assert.equal(
+    fs.readFileSync(path.join(rollbackRepo, '.agents', 'skills', 'humanizer', 'SKILL.md'), 'utf8'),
+    legacyHumanizerMd,
+    'Expected humanizer/SKILL.md rolled back byte-for-byte',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(rollbackRepo, '.claude', 'skills', 'humanizer', 'SKILL.md'), 'utf8'),
+    legacyHumanizerMd,
+    'Expected mirrored .claude/skills/humanizer/SKILL.md rolled back byte-for-byte',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(rollbackRepo, '.agents', 'skills', 'reporig', 'SKILL.md'), 'utf8'),
+    legacyReporigMd,
+    'Expected reporig/SKILL.md rolled back byte-for-byte',
+  );
+});
+
 test('cli.mjs and cli-e2e.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     CLI_PATH,

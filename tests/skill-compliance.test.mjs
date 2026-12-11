@@ -29,6 +29,7 @@ import {
   evaluateRepoUpgrades,
 } from '../skills/reporig/scripts/upgrades.mjs';
 import { inspectRepo } from '../skills/reporig/scripts/inspect.mjs';
+import { hasMetadataInternal } from '../skills/reporig/scripts/skills-manager.mjs';
 
 const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -669,6 +670,44 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
     false,
     `Expected dogfooded repo to have zero pending recommendations, got: ${JSON.stringify(dogfoodEval.vetoItems)}`,
   );
+
+  // Published skills stay public; all reporig-managed vendored skills carry metadata.internal: true
+  assert.equal(
+    hasMetadataInternal(fs.readFileSync(SKILL_MD_PATH, 'utf8')),
+    false,
+    'Published skills/reporig/SKILL.md must not set metadata.internal: true',
+  );
+  assert.equal(
+    hasMetadataInternal(fs.readFileSync(AUDIT_SKILL_MD_PATH, 'utf8')),
+    false,
+    'Published skills/reporig-audit/SKILL.md must not set metadata.internal: true',
+  );
+  const dogfoodManagedDirs = [
+    ...new Set([
+      ...cfg.skills.packs.flatMap((p) => p.installedDirs ?? []),
+      'reporig',
+      'reporig-audit',
+    ]),
+  ].sort();
+  for (const dirName of dogfoodManagedDirs) {
+    const vendoredMdPath = path.join(REPO_ROOT, '.agents', 'skills', dirName, 'SKILL.md');
+    assert.equal(
+      fs.existsSync(vendoredMdPath),
+      true,
+      `Expected vendored SKILL.md to exist: ${vendoredMdPath}`,
+    );
+    assert.equal(
+      hasMetadataInternal(fs.readFileSync(vendoredMdPath, 'utf8')),
+      true,
+      `Expected vendored .agents/skills/${dirName}/SKILL.md to set metadata.internal: true`,
+    );
+  }
+  const vendoredReporigMd = fs.readFileSync(
+    path.join(REPO_ROOT, '.agents', 'skills', 'reporig', 'SKILL.md'),
+    'utf8',
+  );
+  assert.match(vendoredReporigMd, /<!-- x-release-please-start-version -->/);
+  assert.match(vendoredReporigMd, /<!-- x-release-please-end -->/);
 
   assert.equal(cfg.project.name, 'reporig');
   assert.equal(cfg.project.packageManager, 'npm');

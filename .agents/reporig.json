@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "reporigVersion": "0.1.3",
-  "updatedAt": "2026-12-02T17:56:43.040Z",
+  "updatedAt": "2026-12-11T17:20:50.744Z",
   "evaluatedUpgrades": [
     "2026-11-13-decouple-testbotpro",
     "2026-11-13-neutral-no-em-dashes",
@@ -28,6 +28,7 @@
   },
   "harnesses": [],
   "customHarnesses": [],
+  "claudeBridge": true,
   "sdlc": {
     "preset": "adversarial-zero-trust",
     "intentPlanning": "spec-and-plan",

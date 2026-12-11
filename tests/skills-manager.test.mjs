@@ -11,6 +11,11 @@ import {
 } from '../skills/reporig/scripts/schema.mjs';
 import {
   discoverSkillsInClone,
+  hasMetadataInternal,
+  ensureMetadataInternal,
+  listUnmarkedManagedSkills,
+  markManagedSkillsInternal,
+  restoreStampedSkillSnapshots,
   syncClaudeSkillsBridge,
   syncSkillPacks,
   checkPackUpdates,
@@ -2277,6 +2282,500 @@ test('TJ-1960: self-vendors both reporig and reporig-audit, bridges .claude/skil
       path.join(standaloneTarget, '.agents', 'skills', 'reporig-audit'),
     ),
     false,
+  );
+});
+
+test('TJ-2245: hasMetadataInternal and ensureMetadataInternal handle block, flow, empty, scalar, CRLF, BOM, and idempotency cases', () => {
+  // hasMetadataInternal positive cases
+  assert.equal(
+    hasMetadataInternal('---\nname: demo\ndescription: hi\nmetadata:\n  internal: true\n---\n# Demo\n'),
+    true,
+  );
+  assert.equal(
+    hasMetadataInternal('---\nname: demo\nmetadata:\n  version: "4.0.0"\n  internal: "true"\n---\n'),
+    true,
+  );
+  assert.equal(
+    hasMetadataInternal("---\nname: demo\nmetadata:\n  internal: 'true'\n---\n"),
+    true,
+  );
+  assert.equal(
+    hasMetadataInternal('---\nname: demo\nmetadata:\n  internal: "1"\n---\n'),
+    true,
+  );
+  assert.equal(
+    hasMetadataInternal("---\nname: demo\nmetadata:\n  internal: '1'\n---\n"),
+    true,
+  );
+  assert.equal(
+    hasMetadataInternal('---\nname: demo\nmetadata: { internal: true }\n---\n'),
+    true,
+  );
+  assert.equal(
+    hasMetadataInternal('---\nname: demo\nmetadata: { version: "1.0.0", internal: "true" }\n---\n'),
+    true,
+  );
+
+  // hasMetadataInternal negative cases
+  assert.equal(hasMetadataInternal('---\nname: demo\ndescription: hi\n---\n# Body\n'), false);
+  assert.equal(
+    hasMetadataInternal('---\nname: demo\nmetadata:\n  internal: false\n---\n'),
+    false,
+  );
+  assert.equal(
+    hasMetadataInternal('---\nname: demo\ninternal: true\n---\n'),
+    false,
+  );
+  assert.equal(
+    hasMetadataInternal(
+      '---\nname: demo\ndescription: |\n  metadata:\n    internal: true\n---\n# Body\n',
+    ),
+    false,
+  );
+  assert.equal(
+    hasMetadataInternal(
+      '---\nname: demo\ndescription: >-\n  Example with metadata:\n    internal: true\n---\n# Body\nmetadata:\n  internal: true\n',
+    ),
+    false,
+  );
+  assert.equal(hasMetadataInternal('# Plain markdown without frontmatter\n'), false);
+
+  // ensureMetadataInternal: append metadata block when absent
+  const simple = '---\nname: demo\ndescription: hi\n---\n# Body\n';
+  const simpleOut = ensureMetadataInternal(simple);
+  assert.equal(
+    simpleOut,
+    '---\nname: demo\ndescription: hi\nmetadata:\n  internal: true\n---\n# Body\n',
+  );
+  assert.equal(hasMetadataInternal(simpleOut), true);
+  assert.equal(ensureMetadataInternal(simpleOut), simpleOut);
+
+  // ensureMetadataInternal: merge into existing block metadata preserving version and indentation
+  const withVersion =
+    '---\nname: humanizer\ndescription: prose\nmetadata:\n  version: "4.0.0"\n---\n# Humanizer\n';
+  const withVersionOut = ensureMetadataInternal(withVersion);
+  assert.equal(
+    withVersionOut,
+    '---\nname: humanizer\ndescription: prose\nmetadata:\n  version: "4.0.0"\n  internal: true\n---\n# Humanizer\n',
+  );
+  assert.equal(ensureMetadataInternal(withVersionOut), withVersionOut);
+
+  const fourSpace =
+    '---\nname: custom-indent\nmetadata:\n    author: acme\nlicense: MIT\n---\n# Body\n';
+  const fourSpaceOut = ensureMetadataInternal(fourSpace);
+  assert.equal(
+    fourSpaceOut,
+    '---\nname: custom-indent\nmetadata:\n    author: acme\n    internal: true\nlicense: MIT\n---\n# Body\n',
+  );
+
+  // ensureMetadataInternal: replace internal: false in block metadata
+  const falseBlock =
+    '---\nname: demo\nmetadata:\n  version: "1.0.0"\n  internal: false\n---\n';
+  assert.equal(
+    ensureMetadataInternal(falseBlock),
+    '---\nname: demo\nmetadata:\n  version: "1.0.0"\n  internal: true\n---\n',
+  );
+
+  // ensureMetadataInternal: merge into inline flow mappings
+  assert.equal(
+    ensureMetadataInternal('---\nname: demo\nmetadata: {}\n---\n'),
+    '---\nname: demo\nmetadata: { internal: true }\n---\n',
+  );
+  assert.equal(
+    ensureMetadataInternal('---\nname: demo\nmetadata: { version: "1.0.0" }\n---\n'),
+    '---\nname: demo\nmetadata: { version: "1.0.0", internal: true }\n---\n',
+  );
+  assert.equal(
+    ensureMetadataInternal('---\nname: demo\nmetadata: { version: "1.0.0", internal: false }\n---\n'),
+    '---\nname: demo\nmetadata: { version: "1.0.0", internal: true }\n---\n',
+  );
+
+  // ensureMetadataInternal: expand empty / null / tilde metadata
+  assert.equal(
+    ensureMetadataInternal('---\nname: demo\nmetadata:\nlicense: MIT\n---\n'),
+    '---\nname: demo\nmetadata:\n  internal: true\nlicense: MIT\n---\n',
+  );
+  assert.equal(
+    ensureMetadataInternal('---\nname: demo\nmetadata: null\n---\n'),
+    '---\nname: demo\nmetadata:\n  internal: true\n---\n',
+  );
+  assert.equal(
+    ensureMetadataInternal('---\nname: demo\nmetadata: ~\n---\n'),
+    '---\nname: demo\nmetadata:\n  internal: true\n---\n',
+  );
+
+  // ensureMetadataInternal: ignore indented metadata: inside description block scalar
+  const scalarWithMeta =
+    '---\nname: demo\ndescription: >-\n  Do not touch\n  metadata:\n    version: "1"\n---\n# Body\n';
+  const scalarOut = ensureMetadataInternal(scalarWithMeta);
+  assert.equal(
+    scalarOut,
+    '---\nname: demo\ndescription: >-\n  Do not touch\n  metadata:\n    version: "1"\nmetadata:\n  internal: true\n---\n# Body\n',
+  );
+  assert.equal(hasMetadataInternal(scalarOut), true);
+
+  // ensureMetadataInternal: preserve BOM and CRLF
+  const bomCrlf = '\uFEFF---\r\nname: demo\r\ndescription: hi\r\n---\r\n# Body\r\n';
+  assert.equal(
+    ensureMetadataInternal(bomCrlf),
+    '\uFEFF---\r\nname: demo\r\ndescription: hi\r\nmetadata:\r\n  internal: true\r\n---\r\n# Body\r\n',
+  );
+
+  // ensureMetadataInternal: frontmatter-less markdown unchanged
+  const plain = '# No Frontmatter\nHello\n';
+  assert.equal(ensureMetadataInternal(plain), plain);
+});
+
+test('TJ-2245: syncSkillPacks, updateInstalledPacks, listUnmarkedManagedSkills, and markManagedSkillsInternal stamp only reporig-managed vendored skills safely', async (t) => {
+  const packRepo = createGitFixtureRepo(t, 'pack-internal', {
+    'skills/alpha/SKILL.md':
+      '---\nname: alpha\ndescription: Alpha skill\nmetadata:\n  version: "2.0.0"\n---\n# Alpha\n',
+  });
+  const rootPackRepo = createGitFixtureRepo(t, 'root-internal', {
+    'SKILL.md': '---\nname: root-internal\ndescription: Root skill\n---\n# Root\n',
+  });
+  const selfSourceParent = createTempDir(t, 'reporig-self-internal-src-');
+  const originalReporigMd = '---\nname: reporig\ndescription: Self skill\n---\n# Reporig\n';
+  const originalAuditMd =
+    '---\nname: reporig-audit\ndescription: Audit skill\n---\n# Reporig Audit\n';
+  writeFiles(selfSourceParent, {
+    'reporig/SKILL.md': originalReporigMd,
+    'reporig-audit/SKILL.md': originalAuditMd,
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-internal-target-');
+  const customMd = '---\nname: custom-local\ndescription: Custom\n---\n# Custom\n';
+  writeFiles(targetRepo, {
+    '.agents/skills/custom-local/SKILL.md': customMd,
+  });
+
+  const cfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'acme/pack-internal',
+            url: packRepo.url,
+            kind: 'craft',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+          {
+            source: 'acme/root-internal',
+            url: rootPackRepo.url,
+            kind: 'craft',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+        ],
+        spinePrecedence: null,
+      },
+    }),
+  ).value;
+
+  const synced = await syncSkillPacks({
+    cwd: targetRepo,
+    config: cfg,
+    selfSkillDir: path.join(selfSourceParent, 'reporig'),
+  });
+
+  // Every managed vendored skill is stamped with metadata.internal: true
+  for (const dirName of ['alpha', 'root-internal', 'reporig', 'reporig-audit']) {
+    const md = fs.readFileSync(
+      path.join(targetRepo, '.agents', 'skills', dirName, 'SKILL.md'),
+      'utf8',
+    );
+    assert.equal(
+      hasMetadataInternal(md),
+      true,
+      `Expected ${dirName}/SKILL.md to carry metadata.internal: true`,
+    );
+  }
+  assert.match(
+    fs.readFileSync(path.join(targetRepo, '.agents', 'skills', 'alpha', 'SKILL.md'), 'utf8'),
+    /version: "2\.0\.0"/,
+  );
+
+  // Source selfSkillDir files and unmanaged custom skill stay untouched
+  assert.equal(
+    fs.readFileSync(path.join(selfSourceParent, 'reporig', 'SKILL.md'), 'utf8'),
+    originalReporigMd,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(selfSourceParent, 'reporig-audit', 'SKILL.md'), 'utf8'),
+    originalAuditMd,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(targetRepo, '.agents', 'skills', 'custom-local', 'SKILL.md'), 'utf8'),
+    customMd,
+  );
+
+  // Remote self-update and pack update keep metadata.internal: true
+  const selfRemote = createGitFixtureRepo(t, 'reporig-self-remote-internal', {
+    'skills/reporig/SKILL.md': '---\nname: reporig\ndescription: Remote v2\n---\n# v2\n',
+    'skills/reporig-audit/SKILL.md':
+      '---\nname: reporig-audit\ndescription: Audit v2\n---\n# Audit v2\n',
+  });
+  const updatedConfig = { ...cfg, skills: { ...cfg.skills, packs: synced.packs } };
+  await updateInstalledPacks({
+    cwd: targetRepo,
+    config: updatedConfig,
+    packSourcesToUpdate: ['acme/pack-internal', 'timothyjordan/reporig'],
+    selfRepoUrl: selfRemote.url,
+  });
+  for (const dirName of ['alpha', 'reporig', 'reporig-audit']) {
+    const md = fs.readFileSync(
+      path.join(targetRepo, '.agents', 'skills', dirName, 'SKILL.md'),
+      'utf8',
+    );
+    assert.equal(hasMetadataInternal(md), true, `Expected ${dirName} stamped after update`);
+  }
+
+  // listUnmarkedManagedSkills & markManagedSkillsInternal on unmarked legacy files + symlink escape guard
+  const outsideDir = createTempDir(t, 'reporig-outside-skill-');
+  const outsideMd = '---\nname: escaped\ndescription: Outside\n---\n# Outside\n';
+  writeFiles(outsideDir, { 'SKILL.md': outsideMd });
+
+  const legacyRepo = createTempDir(t, 'reporig-legacy-unmarked-');
+  const legacyAlpha = '---\nname: alpha\ndescription: Legacy\n---\n# Alpha\n';
+  const legacySelf = '---\nname: reporig\ndescription: Legacy self\n---\n# Self\n';
+  writeFiles(legacyRepo, {
+    '.agents/skills/alpha/SKILL.md': legacyAlpha,
+    '.agents/skills/reporig/SKILL.md': legacySelf,
+    '.agents/skills/custom-local/SKILL.md': customMd,
+  });
+  fs.symlinkSync(outsideDir, path.join(legacyRepo, '.agents', 'skills', 'escaped'), 'dir');
+
+  const legacyCfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'acme/legacy-pack',
+            url: packRepo.url,
+            kind: 'craft',
+            installedDirs: ['alpha', 'escaped', 'missing-dir'],
+            commitSha: packRepo.headSha,
+            installedAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        spinePrecedence: null,
+      },
+    }),
+  ).value;
+
+  assert.deepEqual(listUnmarkedManagedSkills(legacyRepo, legacyCfg), ['alpha', 'reporig']);
+
+  const dryResult = markManagedSkillsInternal({
+    cwd: legacyRepo,
+    config: legacyCfg,
+    dryRun: true,
+  });
+  assert.deepEqual(dryResult.markedDirs, ['alpha', 'reporig']);
+  assert.equal(dryResult.snapshots.size, 0);
+  assert.equal(
+    fs.readFileSync(path.join(legacyRepo, '.agents', 'skills', 'alpha', 'SKILL.md'), 'utf8'),
+    legacyAlpha,
+  );
+
+  const realResult = markManagedSkillsInternal({
+    cwd: legacyRepo,
+    config: legacyCfg,
+    dryRun: false,
+  });
+  assert.deepEqual(realResult.markedDirs, ['alpha', 'reporig']);
+  assert.equal(realResult.snapshots.size, 2);
+  assert.equal(
+    realResult.snapshots.get(path.join(legacyRepo, '.agents', 'skills', 'alpha', 'SKILL.md')),
+    legacyAlpha,
+  );
+  assert.deepEqual(listUnmarkedManagedSkills(legacyRepo, legacyCfg), []);
+  // Unmanaged custom skill and symlink-escaped skill must remain untouched
+  assert.equal(
+    fs.readFileSync(path.join(legacyRepo, '.agents', 'skills', 'custom-local', 'SKILL.md'), 'utf8'),
+    customMd,
+  );
+  assert.equal(fs.readFileSync(path.join(outsideDir, 'SKILL.md'), 'utf8'), outsideMd);
+});
+
+test('TJ-2245 review fixes: flow-mapping quotes/empty/multiline, quoted inline comments, and mid-loop rollback', (t) => {
+  // 1. Quoted sibling value containing ", internal: true" must not be corrupted or misread
+  const quotedSibling =
+    '---\nname: demo\ndescription: hi\nmetadata: { note: "foo, internal: true", version: "1.0.0" }\n---\n# Body\n';
+  assert.equal(hasMetadataInternal(quotedSibling), false);
+  const quotedSiblingOut = ensureMetadataInternal(quotedSibling);
+  assert.equal(
+    quotedSiblingOut,
+    '---\nname: demo\ndescription: hi\nmetadata: { note: "foo, internal: true", version: "1.0.0", internal: true }\n---\n# Body\n',
+  );
+  assert.equal(hasMetadataInternal(quotedSiblingOut), true);
+  assert.equal(ensureMetadataInternal(quotedSiblingOut), quotedSiblingOut);
+
+  // 2. Quoted internal value containing a comma must be replaced cleanly without leaving fragments
+  const quotedComma =
+    '---\nname: demo\nmetadata: { internal: "a, b", version: "1.0.0" }\n---\n';
+  assert.equal(hasMetadataInternal(quotedComma), false);
+  const quotedCommaOut = ensureMetadataInternal(quotedComma);
+  assert.equal(
+    quotedCommaOut,
+    '---\nname: demo\nmetadata: { internal: true, version: "1.0.0" }\n---\n',
+  );
+  assert.equal(hasMetadataInternal(quotedCommaOut), true);
+
+  // 3. Empty flow value `internal:` (YAML null) must become `internal: true`
+  const emptyFlowVal =
+    '---\nname: demo\nmetadata: { version: "1.0.0", internal: }\n---\n';
+  assert.equal(hasMetadataInternal(emptyFlowVal), false);
+  const emptyFlowValOut = ensureMetadataInternal(emptyFlowVal);
+  assert.equal(
+    emptyFlowValOut,
+    '---\nname: demo\nmetadata: { version: "1.0.0", internal: true }\n---\n',
+  );
+  assert.equal(hasMetadataInternal(emptyFlowValOut), true);
+
+  // 4. Multiline flow mapping on metadata: and next-line flow mapping under metadata:
+  const multilineFlow =
+    '---\nname: demo\nmetadata: {\n  version: "1.0.0"\n}\n---\n# Body\n';
+  assert.equal(hasMetadataInternal(multilineFlow), false);
+  const multilineFlowOut = ensureMetadataInternal(multilineFlow);
+  assert.equal(hasMetadataInternal(multilineFlowOut), true);
+  assert.match(multilineFlowOut, /version: "1\.0\.0"/);
+  assert.match(multilineFlowOut, /internal: true/);
+  assert.equal(ensureMetadataInternal(multilineFlowOut), multilineFlowOut);
+
+  const nextLineFlow =
+    '---\nname: demo\nmetadata:\n  { version: "1.0.0" }\n---\n# Body\n';
+  assert.equal(hasMetadataInternal(nextLineFlow), false);
+  const nextLineFlowOut = ensureMetadataInternal(nextLineFlow);
+  assert.equal(hasMetadataInternal(nextLineFlowOut), true);
+  assert.match(nextLineFlowOut, /version: "1\.0\.0"/);
+  assert.match(nextLineFlowOut, /internal: true/);
+  assert.equal(ensureMetadataInternal(nextLineFlowOut), nextLineFlowOut);
+
+  // 5. Quoted truthy internal value followed by trailing # comment must be recognized without rewriting
+  const quotedCommentDouble =
+    '---\nname: demo\nmetadata:\n  internal: "true" # keep internal\n---\n';
+  assert.equal(hasMetadataInternal(quotedCommentDouble), true);
+  assert.equal(ensureMetadataInternal(quotedCommentDouble), quotedCommentDouble);
+
+  const quotedCommentSingle =
+    "---\nname: demo\nmetadata:\n  internal: '1' # hidden\n---\n";
+  assert.equal(hasMetadataInternal(quotedCommentSingle), true);
+  assert.equal(ensureMetadataInternal(quotedCommentSingle), quotedCommentSingle);
+
+  // 6. Mid-loop write failure in markManagedSkillsInternal rolls back earlier stamped files
+  const tmpRepo = createTempDir(t, 'reporig-midloop-rollback-');
+  const alphaOrig = '---\nname: alpha\ndescription: Alpha\n---\n# Alpha\n';
+  const betaOrig = '---\nname: beta\ndescription: Beta\n---\n# Beta\n';
+  writeFiles(tmpRepo, {
+    '.agents/skills/alpha/SKILL.md': alphaOrig,
+    '.agents/skills/beta/SKILL.md': betaOrig,
+  });
+  const betaMdPath = path.join(tmpRepo, '.agents', 'skills', 'beta', 'SKILL.md');
+  fs.chmodSync(betaMdPath, 0o444);
+  t.after(() => {
+    try {
+      fs.chmodSync(betaMdPath, 0o644);
+    } catch {
+      // ignore cleanup chmod error
+    }
+  });
+
+  const cfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'acme/two-skills',
+            url: 'https://github.com/acme/two-skills.git',
+            kind: 'craft',
+            installedDirs: ['alpha', 'beta'],
+            commitSha: '1111111111111111111111111111111111111111',
+            installedAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        spinePrecedence: null,
+      },
+    }),
+  ).value;
+
+  assert.throws(() => {
+    markManagedSkillsInternal({ cwd: tmpRepo, config: cfg, dryRun: false });
+  });
+  assert.equal(
+    fs.readFileSync(path.join(tmpRepo, '.agents', 'skills', 'alpha', 'SKILL.md'), 'utf8'),
+    alphaOrig,
+    'Expected alpha/SKILL.md rolled back when writing beta/SKILL.md failed',
+  );
+
+  // 7. Copy-mirror refresh under EPERM symlink fallback + rollback via restoreStampedSkillSnapshots
+  const mirrorRepo = createTempDir(t, 'reporig-mirror-rollback-');
+  const humanizerOrig =
+    '---\nname: humanizer\ndescription: Prose\nmetadata:\n  version: "4.0.0"\n---\n# Humanizer\n';
+  const unmanagedClaudeOrig = '---\nname: custom\ndescription: Custom\n---\n# Custom\n';
+  writeFiles(mirrorRepo, {
+    '.agents/skills/humanizer/SKILL.md': humanizerOrig,
+    '.claude/skills/.reporig-mirror': 'reporig-managed-mirror\n',
+    '.claude/skills/humanizer/.reporig-mirror': 'reporig-managed-mirror\n',
+    '.claude/skills/humanizer/SKILL.md': humanizerOrig,
+    '.claude/skills/custom/SKILL.md': unmanagedClaudeOrig,
+  });
+  const mirrorCfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'blader/humanizer',
+            url: 'https://github.com/blader/humanizer.git',
+            kind: 'craft',
+            installedDirs: ['humanizer'],
+            commitSha: '1111111111111111111111111111111111111111',
+            installedAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        spinePrecedence: null,
+      },
+    }),
+  ).value;
+
+  const stampRes = markManagedSkillsInternal({
+    cwd: mirrorRepo,
+    config: mirrorCfg,
+    dryRun: false,
+  });
+  assert.deepEqual(stampRes.markedDirs, ['humanizer']);
+  syncClaudeSkillsBridge({
+    cwd: mirrorRepo,
+    managedDirs: ['humanizer'],
+    symlinkImpl: () => {
+      const err = new Error('operation not permitted');
+      err.code = 'EPERM';
+      throw err;
+    },
+  });
+  assert.match(
+    fs.readFileSync(path.join(mirrorRepo, '.claude', 'skills', 'humanizer', 'SKILL.md'), 'utf8'),
+    /internal: true/,
+    'Expected EPERM copy mirror to receive stamped SKILL.md',
+  );
+
+  restoreStampedSkillSnapshots(mirrorRepo, stampRes.snapshots);
+  assert.equal(
+    fs.readFileSync(path.join(mirrorRepo, '.agents', 'skills', 'humanizer', 'SKILL.md'), 'utf8'),
+    humanizerOrig,
+    'Expected .agents/skills/humanizer/SKILL.md restored byte-for-byte',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(mirrorRepo, '.claude', 'skills', 'humanizer', 'SKILL.md'), 'utf8'),
+    humanizerOrig,
+    'Expected copied .claude/skills/humanizer/SKILL.md mirror restored byte-for-byte',
+  );
+  assert.equal(
+    fs.readFileSync(path.join(mirrorRepo, '.claude', 'skills', 'custom', 'SKILL.md'), 'utf8'),
+    unmanagedClaudeOrig,
+    'Expected unmanaged .claude/skills/custom/SKILL.md left untouched',
   );
 });
 
