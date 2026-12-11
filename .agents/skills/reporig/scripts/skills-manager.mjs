@@ -333,6 +333,315 @@ function parseFrontmatterName(markdown) {
   return null;
 }
 
+function isTruthyInternalValue(rawVal) {
+  if (typeof rawVal !== 'string') {
+    return false;
+  }
+  const trimmed = rawVal.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
+  ) {
+    const unquoted = trimmed.slice(1, -1);
+    return unquoted === 'true' || unquoted === '1';
+  }
+  const withoutComment = trimmed.replace(/\s+#.*$/, '').trim();
+  return withoutComment === 'true';
+}
+
+function splitInlineComment(rawValue) {
+  let quote = null;
+  let prevChar = '';
+  for (let i = 0; i < rawValue.length; i += 1) {
+    const ch = rawValue[i];
+    if (quote) {
+      if (ch === '\\' && quote === '"') {
+        i += 1;
+        prevChar = '';
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      prevChar = ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      prevChar = ch;
+      continue;
+    }
+    if (ch === '#' && (i === 0 || /\s/.test(prevChar))) {
+      return {
+        value: rawValue.slice(0, i).trim(),
+        comment: rawValue.slice(i),
+      };
+    }
+    prevChar = ch;
+  }
+  return { value: rawValue.trim(), comment: '' };
+}
+
+function findMetadataLine(lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const match = lines[i].match(/^metadata\s*:(.*)$/);
+    if (match) {
+      return { index: i, rest: match[1] };
+    }
+  }
+  return null;
+}
+
+function parseFlowMetadataInternal(flowText) {
+  const inner = flowText.slice(1, -1);
+  const match = inner.match(
+    /(?:^|,)\s*(?:"internal"|'internal'|internal)\s*:\s*([^,}]+)/,
+  );
+  if (!match) {
+    return { found: false, truthy: false };
+  }
+  return { found: true, truthy: isTruthyInternalValue(match[1]) };
+}
+
+function inspectMetadataBlock(lines, metaIndex) {
+  let blockIndent = null;
+  let lastChildIndex = metaIndex;
+  let internalLineIndex = -1;
+  let internalIndent = null;
+  let internalTruthy = false;
+
+  for (let i = metaIndex + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.trim().length === 0) {
+      continue;
+    }
+    const indentMatch = line.match(/^([ \t]+)/);
+    if (!indentMatch) {
+      break;
+    }
+    const indent = indentMatch[1];
+    if (blockIndent === null && !line.trimStart().startsWith('#')) {
+      blockIndent = indent;
+    }
+    lastChildIndex = i;
+    if (indent === (blockIndent ?? indent)) {
+      const childMatch = line.match(
+        /^([ \t]+)(?:"internal"|'internal'|internal)\s*:\s*(.*)$/,
+      );
+      if (childMatch && internalLineIndex === -1) {
+        internalLineIndex = i;
+        internalIndent = childMatch[1];
+        internalTruthy = isTruthyInternalValue(childMatch[2]);
+      }
+    }
+  }
+
+  return {
+    blockIndent: blockIndent ?? '  ',
+    lastChildIndex,
+    internalLineIndex,
+    internalIndent,
+    internalTruthy,
+  };
+}
+
+export function hasMetadataInternal(markdown) {
+  if (typeof markdown !== 'string') {
+    return false;
+  }
+  const fmMatch = markdown.match(/^(\uFEFF?---(\r?\n))([\s\S]*?)(\r?\n---(?:\r?\n|$))/);
+  if (!fmMatch) {
+    return false;
+  }
+  const lines = fmMatch[3].split(/\r?\n/);
+  const meta = findMetadataLine(lines);
+  if (!meta) {
+    return false;
+  }
+  const { value } = splitInlineComment(meta.rest);
+  if (value.startsWith('{') && value.endsWith('}')) {
+    return parseFlowMetadataInternal(value).truthy;
+  }
+  if (value.length === 0) {
+    return inspectMetadataBlock(lines, meta.index).internalTruthy;
+  }
+  return false;
+}
+
+export function ensureMetadataInternal(markdown) {
+  if (typeof markdown !== 'string') {
+    return markdown;
+  }
+  const fmMatch = markdown.match(/^(\uFEFF?---(\r?\n))([\s\S]*?)(\r?\n---(?:\r?\n|$))/);
+  if (!fmMatch) {
+    return markdown;
+  }
+  if (hasMetadataInternal(markdown)) {
+    return markdown;
+  }
+
+  const [, openFence, eol, body, closeFence] = fmMatch;
+  const rest = markdown.slice(fmMatch[0].length);
+  const lines = body.split(/\r?\n/);
+  const meta = findMetadataLine(lines);
+
+  if (!meta) {
+    lines.push('metadata:', '  internal: true');
+    return `${openFence}${lines.join(eol)}${closeFence}${rest}`;
+  }
+
+  const { value, comment } = splitInlineComment(meta.rest);
+  const commentSuffix = comment ? ` ${comment}` : '';
+
+  if (value.startsWith('{') && value.endsWith('}')) {
+    const inner = value.slice(1, -1);
+    const trimmedInner = inner.trim();
+    let nextFlow;
+    if (trimmedInner.length === 0) {
+      nextFlow = '{ internal: true }';
+    } else if (
+      /(?:^|,)\s*(?:"internal"|'internal'|internal)\s*:/.test(inner)
+    ) {
+      nextFlow = `{${inner.replace(
+        /((?:^|,)\s*(?:"internal"|'internal'|internal)\s*:\s*)([^,}\s][^,}]*?)(\s*)(?=,|$)/,
+        '$1true$3',
+      )}}`;
+    } else {
+      const cleaned = trimmedInner.replace(/,\s*$/, '');
+      nextFlow = `{ ${cleaned}, internal: true }`;
+    }
+    lines[meta.index] = `metadata: ${nextFlow}${commentSuffix}`;
+    return `${openFence}${lines.join(eol)}${closeFence}${rest}`;
+  }
+
+  if (value === 'null' || value === '~') {
+    lines[meta.index] = `metadata:${commentSuffix}`;
+    lines.splice(meta.index + 1, 0, '  internal: true');
+    return `${openFence}${lines.join(eol)}${closeFence}${rest}`;
+  }
+
+  if (value.length === 0) {
+    const block = inspectMetadataBlock(lines, meta.index);
+    if (block.internalLineIndex !== -1) {
+      lines[block.internalLineIndex] = `${block.internalIndent}internal: true`;
+    } else {
+      lines.splice(block.lastChildIndex + 1, 0, `${block.blockIndent}internal: true`);
+    }
+    return `${openFence}${lines.join(eol)}${closeFence}${rest}`;
+  }
+
+  // Fallback for unexpected scalar metadata value: replace with block mapping containing internal: true
+  lines[meta.index] = `metadata:${commentSuffix}`;
+  lines.splice(meta.index + 1, 0, '  internal: true');
+  return `${openFence}${lines.join(eol)}${closeFence}${rest}`;
+}
+
+function stampSkillMdInternal(skillDir, skillsRootDir) {
+  const skillMdPath = path.join(skillDir, 'SKILL.md');
+  if (!isFile(skillMdPath)) {
+    return false;
+  }
+  try {
+    const realRoot = fs.realpathSync(skillsRootDir);
+    const realFile = fs.realpathSync(skillMdPath);
+    if (!realFile.startsWith(`${realRoot}${path.sep}`)) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+  const rawMd = fs.readFileSync(skillMdPath, 'utf8');
+  const nextMd = ensureMetadataInternal(rawMd);
+  if (nextMd !== rawMd) {
+    fs.writeFileSync(skillMdPath, nextMd, 'utf8');
+    return true;
+  }
+  return false;
+}
+
+function collectManagedSkillEntriesOnDisk(cwd, config) {
+  if (typeof cwd !== 'string' || cwd.trim().length === 0) {
+    return [];
+  }
+  const repoRoot = path.resolve(cwd);
+  const skillsRootDir = path.join(repoRoot, '.agents', 'skills');
+  if (!isDirectory(skillsRootDir)) {
+    return [];
+  }
+
+  let realSkillsRoot;
+  try {
+    realSkillsRoot = fs.realpathSync(skillsRootDir);
+  } catch {
+    return [];
+  }
+
+  const candidateNames = new Set(collectManagedDirsFromPacks(config?.skills?.packs));
+  for (const selfName of SELF_SKILL_NAMES) {
+    candidateNames.add(selfName);
+  }
+
+  const entries = [];
+  for (const dirName of [...candidateNames].sort(lexCompare)) {
+    if (!SAFE_SKILL_NAME_RE.test(dirName)) {
+      continue;
+    }
+    const skillDir = resolveContainedSkillDir(skillsRootDir, dirName);
+    const skillMdPath = path.join(skillDir, 'SKILL.md');
+    if (!isFile(skillMdPath)) {
+      continue;
+    }
+    try {
+      const realDir = fs.realpathSync(skillDir);
+      const realFile = fs.realpathSync(skillMdPath);
+      if (
+        !realDir.startsWith(`${realSkillsRoot}${path.sep}`) ||
+        !realFile.startsWith(`${realSkillsRoot}${path.sep}`)
+      ) {
+        continue;
+      }
+    } catch {
+      continue;
+    }
+    entries.push({ dirName, skillDir, skillMdPath });
+  }
+
+  return entries;
+}
+
+export function listUnmarkedManagedSkills(cwd, config) {
+  const entries = collectManagedSkillEntriesOnDisk(cwd, config);
+  const unmarked = [];
+  for (const entry of entries) {
+    const rawMd = fs.readFileSync(entry.skillMdPath, 'utf8');
+    if (ensureMetadataInternal(rawMd) !== rawMd) {
+      unmarked.push(entry.dirName);
+    }
+  }
+  return unmarked;
+}
+
+export function markManagedSkillsInternal({ cwd, config, dryRun = false } = {}) {
+  const entries = collectManagedSkillEntriesOnDisk(cwd, config);
+  const markedDirs = [];
+  const snapshots = new Map();
+
+  for (const entry of entries) {
+    const rawMd = fs.readFileSync(entry.skillMdPath, 'utf8');
+    const nextMd = ensureMetadataInternal(rawMd);
+    if (nextMd === rawMd) {
+      continue;
+    }
+    markedDirs.push(entry.dirName);
+    if (!dryRun) {
+      snapshots.set(entry.skillMdPath, rawMd);
+      fs.writeFileSync(entry.skillMdPath, nextMd, 'utf8');
+    }
+  }
+
+  return { markedDirs, snapshots };
+}
+
 function rewriteFrontmatterName(markdown, newName) {
   const fmMatch = markdown.match(
     /^(\uFEFF?---\r?\n)([\s\S]*?)(\r?\n---(?:\r?\n|$))/,
@@ -886,9 +1195,13 @@ function installDiscoveredSkill({
     const hasUnsafeFmName =
       currentFmName !== null && isUnsafePathLike(currentFmName);
 
+    let nextMd = rawMd;
     if (forceFrontmatterRewrite || hasUnsafeFmName) {
-      const updatedMd = rewriteFrontmatterName(rawMd, targetDirName);
-      fs.writeFileSync(installedSkillMdPath, updatedMd, 'utf8');
+      nextMd = rewriteFrontmatterName(nextMd, targetDirName);
+    }
+    nextMd = ensureMetadataInternal(nextMd);
+    if (nextMd !== rawMd) {
+      fs.writeFileSync(installedSkillMdPath, nextMd, 'utf8');
     }
   }
 }
@@ -1057,6 +1370,7 @@ async function vendorSelfSkillDirectory(selfSkillDir, skillsRootDir) {
       fs.writeFileSync(copiedShaPath, `${detectedSha}\n`, 'utf8');
     }
   }
+  stampSkillMdInternal(targetReporigDir, skillsRootDir);
 
   for (const siblingName of SELF_SKILL_NAMES) {
     if (siblingName === 'reporig') {
@@ -1081,6 +1395,7 @@ async function vendorSelfSkillDirectory(selfSkillDir, skillsRootDir) {
     if (!isFile(siblingShaPath) && detectedSha) {
       fs.writeFileSync(siblingShaPath, `${detectedSha}\n`, 'utf8');
     }
+    stampSkillMdInternal(targetSiblingDir, skillsRootDir);
   }
 
   return true;
@@ -1832,6 +2147,11 @@ function buildHarnessNotes(config) {
     : [];
 
   if (harnesses.length === 0 && customHarnesses.length === 0) {
+    if (config?.claudeBridge === false) {
+      return [
+        'Universal repo layout: rules load natively from `AGENTS.md` and skills load from `.agents/skills/` (linked at `.claude/skills/`).',
+      ];
+    }
     return [
       'Universal repo layout: rules load from `AGENTS.md` (bridged via `CLAUDE.md`) and skills load from `.agents/skills/` (linked at `.claude/skills/`).',
     ];
@@ -2035,6 +2355,7 @@ async function cloneAndVendorSelfFromRemote(remoteUrl, tempRoot, skillsRootDir) 
         `${selfCommitSha}\n`,
         'utf8',
       );
+      stampSkillMdInternal(targetSelfDir, skillsRootDir);
     }
   } else {
     const targetReporigDir = resolveContainedSkillDir(skillsRootDir, 'reporig');
@@ -2050,6 +2371,7 @@ async function cloneAndVendorSelfFromRemote(remoteUrl, tempRoot, skillsRootDir) 
       `${selfCommitSha}\n`,
       'utf8',
     );
+    stampSkillMdInternal(targetReporigDir, skillsRootDir);
   }
   return selfCommitSha;
 }
