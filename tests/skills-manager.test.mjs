@@ -2599,6 +2599,117 @@ test('TJ-2245: syncSkillPacks, updateInstalledPacks, listUnmarkedManagedSkills, 
   assert.equal(fs.readFileSync(path.join(outsideDir, 'SKILL.md'), 'utf8'), outsideMd);
 });
 
+test('TJ-2245 review fixes: flow-mapping quotes/empty/multiline, quoted inline comments, and mid-loop rollback', (t) => {
+  // 1. Quoted sibling value containing ", internal: true" must not be corrupted or misread
+  const quotedSibling =
+    '---\nname: demo\ndescription: hi\nmetadata: { note: "foo, internal: true", version: "1.0.0" }\n---\n# Body\n';
+  assert.equal(hasMetadataInternal(quotedSibling), false);
+  const quotedSiblingOut = ensureMetadataInternal(quotedSibling);
+  assert.equal(
+    quotedSiblingOut,
+    '---\nname: demo\ndescription: hi\nmetadata: { note: "foo, internal: true", version: "1.0.0", internal: true }\n---\n# Body\n',
+  );
+  assert.equal(hasMetadataInternal(quotedSiblingOut), true);
+  assert.equal(ensureMetadataInternal(quotedSiblingOut), quotedSiblingOut);
+
+  // 2. Quoted internal value containing a comma must be replaced cleanly without leaving fragments
+  const quotedComma =
+    '---\nname: demo\nmetadata: { internal: "a, b", version: "1.0.0" }\n---\n';
+  assert.equal(hasMetadataInternal(quotedComma), false);
+  const quotedCommaOut = ensureMetadataInternal(quotedComma);
+  assert.equal(
+    quotedCommaOut,
+    '---\nname: demo\nmetadata: { internal: true, version: "1.0.0" }\n---\n',
+  );
+  assert.equal(hasMetadataInternal(quotedCommaOut), true);
+
+  // 3. Empty flow value `internal:` (YAML null) must become `internal: true`
+  const emptyFlowVal =
+    '---\nname: demo\nmetadata: { version: "1.0.0", internal: }\n---\n';
+  assert.equal(hasMetadataInternal(emptyFlowVal), false);
+  const emptyFlowValOut = ensureMetadataInternal(emptyFlowVal);
+  assert.equal(
+    emptyFlowValOut,
+    '---\nname: demo\nmetadata: { version: "1.0.0", internal: true }\n---\n',
+  );
+  assert.equal(hasMetadataInternal(emptyFlowValOut), true);
+
+  // 4. Multiline flow mapping on metadata: and next-line flow mapping under metadata:
+  const multilineFlow =
+    '---\nname: demo\nmetadata: {\n  version: "1.0.0"\n}\n---\n# Body\n';
+  assert.equal(hasMetadataInternal(multilineFlow), false);
+  const multilineFlowOut = ensureMetadataInternal(multilineFlow);
+  assert.equal(hasMetadataInternal(multilineFlowOut), true);
+  assert.match(multilineFlowOut, /version: "1\.0\.0"/);
+  assert.match(multilineFlowOut, /internal: true/);
+  assert.equal(ensureMetadataInternal(multilineFlowOut), multilineFlowOut);
+
+  const nextLineFlow =
+    '---\nname: demo\nmetadata:\n  { version: "1.0.0" }\n---\n# Body\n';
+  assert.equal(hasMetadataInternal(nextLineFlow), false);
+  const nextLineFlowOut = ensureMetadataInternal(nextLineFlow);
+  assert.equal(hasMetadataInternal(nextLineFlowOut), true);
+  assert.match(nextLineFlowOut, /version: "1\.0\.0"/);
+  assert.match(nextLineFlowOut, /internal: true/);
+  assert.equal(ensureMetadataInternal(nextLineFlowOut), nextLineFlowOut);
+
+  // 5. Quoted truthy internal value followed by trailing # comment must be recognized without rewriting
+  const quotedCommentDouble =
+    '---\nname: demo\nmetadata:\n  internal: "true" # keep internal\n---\n';
+  assert.equal(hasMetadataInternal(quotedCommentDouble), true);
+  assert.equal(ensureMetadataInternal(quotedCommentDouble), quotedCommentDouble);
+
+  const quotedCommentSingle =
+    "---\nname: demo\nmetadata:\n  internal: '1' # hidden\n---\n";
+  assert.equal(hasMetadataInternal(quotedCommentSingle), true);
+  assert.equal(ensureMetadataInternal(quotedCommentSingle), quotedCommentSingle);
+
+  // 6. Mid-loop write failure in markManagedSkillsInternal rolls back earlier stamped files
+  const tmpRepo = createTempDir(t, 'reporig-midloop-rollback-');
+  const alphaOrig = '---\nname: alpha\ndescription: Alpha\n---\n# Alpha\n';
+  const betaOrig = '---\nname: beta\ndescription: Beta\n---\n# Beta\n';
+  writeFiles(tmpRepo, {
+    '.agents/skills/alpha/SKILL.md': alphaOrig,
+    '.agents/skills/beta/SKILL.md': betaOrig,
+  });
+  const betaMdPath = path.join(tmpRepo, '.agents', 'skills', 'beta', 'SKILL.md');
+  fs.chmodSync(betaMdPath, 0o444);
+  t.after(() => {
+    try {
+      fs.chmodSync(betaMdPath, 0o644);
+    } catch {
+      // ignore cleanup chmod error
+    }
+  });
+
+  const cfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'acme/two-skills',
+            url: 'https://github.com/acme/two-skills.git',
+            kind: 'craft',
+            installedDirs: ['alpha', 'beta'],
+            commitSha: '1111111111111111111111111111111111111111',
+            installedAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        spinePrecedence: null,
+      },
+    }),
+  ).value;
+
+  assert.throws(() => {
+    markManagedSkillsInternal({ cwd: tmpRepo, config: cfg, dryRun: false });
+  });
+  assert.equal(
+    fs.readFileSync(path.join(tmpRepo, '.agents', 'skills', 'alpha', 'SKILL.md'), 'utf8'),
+    alphaOrig,
+    'Expected alpha/SKILL.md rolled back when writing beta/SKILL.md failed',
+  );
+});
+
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'skills-manager.mjs'),

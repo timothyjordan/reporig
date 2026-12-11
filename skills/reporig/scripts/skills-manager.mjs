@@ -337,16 +337,15 @@ function isTruthyInternalValue(rawVal) {
   if (typeof rawVal !== 'string') {
     return false;
   }
-  const trimmed = rawVal.trim();
+  const { value } = splitInlineComment(rawVal);
   if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
+    (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+    (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
   ) {
-    const unquoted = trimmed.slice(1, -1);
+    const unquoted = value.slice(1, -1);
     return unquoted === 'true' || unquoted === '1';
   }
-  const withoutComment = trimmed.replace(/\s+#.*$/, '').trim();
-  return withoutComment === 'true';
+  return value === 'true';
 }
 
 function splitInlineComment(rawValue) {
@@ -392,15 +391,318 @@ function findMetadataLine(lines) {
   return null;
 }
 
-function parseFlowMetadataInternal(flowText) {
-  const inner = flowText.slice(1, -1);
-  const match = inner.match(
-    /(?:^|,)\s*(?:"internal"|'internal'|internal)\s*:\s*([^,}]+)/,
-  );
-  if (!match) {
-    return { found: false, truthy: false };
+function findFlowMetadataSpan(lines, metaIndex, restOnMetaLine) {
+  const { value: inlineValue } = splitInlineComment(restOnMetaLine);
+  let startLine = -1;
+  let openCol = -1;
+
+  if (inlineValue.startsWith('{')) {
+    startLine = metaIndex;
+    const colonIdx = lines[metaIndex].indexOf(':');
+    openCol = lines[metaIndex].indexOf('{', colonIdx + 1);
+  } else if (inlineValue.length === 0) {
+    for (let i = metaIndex + 1; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (line.trim().length === 0) {
+        continue;
+      }
+      if (!/^[ \t]+/.test(line)) {
+        break;
+      }
+      if (line.trimStart().startsWith('#')) {
+        continue;
+      }
+      if (line.trimStart().startsWith('{')) {
+        startLine = i;
+        openCol = line.indexOf('{');
+      }
+      break;
+    }
   }
-  return { found: true, truthy: isTruthyInternalValue(match[1]) };
+
+  if (startLine === -1 || openCol === -1) {
+    return null;
+  }
+
+  let braceDepth = 0;
+  let quote = null;
+
+  for (let lineIdx = startLine; lineIdx < lines.length; lineIdx += 1) {
+    const line = lines[lineIdx];
+    const startCol = lineIdx === startLine ? openCol : 0;
+    let prevChar = startCol > 0 ? line[startCol-1] : '';
+
+    for (let col = startCol; col < line.length; col += 1) {
+      const ch = line[col];
+      if (quote) {
+        if (quote === '"' && ch === '\\') {
+          col += 1;
+          prevChar = '';
+          continue;
+        }
+        if (quote === "'" && ch === "'" && line[col + 1] === "'") {
+          col += 1;
+          prevChar = "'";
+          continue;
+        }
+        if (ch === quote) {
+          quote = null;
+        }
+        prevChar = ch;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        prevChar = ch;
+        continue;
+      }
+      if (ch === '#' && (col === 0 || /\s/.test(prevChar))) {
+        break;
+      }
+      if (ch === '{') {
+        braceDepth += 1;
+      } else if (ch === '}') {
+        braceDepth -= 1;
+        if (braceDepth === 0) {
+          return {
+            startLine,
+            openCol,
+            endLine: lineIdx,
+            closeCol: col,
+          };
+        }
+      }
+      prevChar = ch;
+    }
+  }
+
+  return null;
+}
+
+function unquoteYamlKey(rawKey) {
+  const trimmed = rawKey.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
+  ) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+function stripFlowComments(text) {
+  const out = [];
+  let quote = null;
+  let prevChar = '';
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      out.push(ch);
+      if (quote === '"' && ch === '\\' && i + 1 < text.length) {
+        i += 1;
+        out.push(text[i]);
+        prevChar = '';
+        continue;
+      }
+      if (quote === "'" && ch === "'" && text[i + 1] === "'") {
+        i += 1;
+        out.push(text[i]);
+        prevChar = "'";
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      prevChar = ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out.push(ch);
+      prevChar = ch;
+      continue;
+    }
+    if (ch === '#' && (i === 0 || /\s/.test(prevChar))) {
+      while (i < text.length && text[i] !== '\n') {
+        i += 1;
+      }
+      if (i < text.length && text[i] === '\n') {
+        out.push('\n');
+        prevChar = '\n';
+      }
+      continue;
+    }
+    out.push(ch);
+    prevChar = ch;
+  }
+  return out.join('');
+}
+
+function scanFlowMappingEntries(innerText) {
+  const entries = [];
+  let depth = 0;
+  let quote = null;
+  let entryStart = 0;
+  let prevChar = '';
+
+  const pushEntry = (rawStart, rawEnd) => {
+    const slice = innerText.slice(rawStart, rawEnd);
+    const stripped = stripFlowComments(slice);
+    if (stripped.trim().length === 0) {
+      return;
+    }
+    let keyQuote = null;
+    let keyDepth = 0;
+    let colonOffset = -1;
+    let prev = '';
+    for (let k = 0; k < slice.length; k += 1) {
+      const c = slice[k];
+      if (keyQuote) {
+        if (keyQuote === '"' && c === '\\') {
+          k += 1;
+          prev = '';
+          continue;
+        }
+        if (keyQuote === "'" && c === "'" && slice[k + 1] === "'") {
+          k += 1;
+          prev = "'";
+          continue;
+        }
+        if (c === keyQuote) {
+          keyQuote = null;
+        }
+        prev = c;
+        continue;
+      }
+      if (c === '"' || c === "'") {
+        keyQuote = c;
+        prev = c;
+        continue;
+      }
+      if (c === '#' && (k === 0 || /\s/.test(prev))) {
+        while (k < slice.length && slice[k] !== '\n') {
+          k += 1;
+        }
+        prev = '\n';
+        continue;
+      }
+      if (c === '{' || c === '[') {
+        keyDepth += 1;
+      } else if (c === '}' || c === ']') {
+        keyDepth -= 1;
+      } else if (c === ':' && keyDepth === 0) {
+        colonOffset = k;
+        break;
+      }
+      prev = c;
+    }
+    if (colonOffset === -1) {
+      return;
+    }
+    const rawKey = stripFlowComments(slice.slice(0, colonOffset));
+    const keyName = unquoteYamlKey(rawKey);
+    const valueText = stripFlowComments(slice.slice(colonOffset + 1)).trim();
+    entries.push({
+      rawStart,
+      rawEnd,
+      keyName,
+      colonIndex: rawStart + colonOffset,
+      valueText,
+    });
+  };
+
+  for (let i = 0; i < innerText.length; i += 1) {
+    const ch = innerText[i];
+    if (quote) {
+      if (quote === '"' && ch === '\\') {
+        i += 1;
+        prevChar = '';
+        continue;
+      }
+      if (quote === "'" && ch === "'" && innerText[i + 1] === "'") {
+        i += 1;
+        prevChar = "'";
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      prevChar = ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      prevChar = ch;
+      continue;
+    }
+    if (ch === '#' && (i === 0 || /\s/.test(prevChar))) {
+      while (i < innerText.length && innerText[i] !== '\n') {
+        i += 1;
+      }
+      prevChar = '\n';
+      continue;
+    }
+    if (ch === '{' || ch === '[') {
+      depth += 1;
+    } else if (ch === '}' || ch === ']') {
+      depth -= 1;
+    } else if (ch === ',' && depth === 0) {
+      pushEntry(entryStart, i);
+      entryStart = i + 1;
+    }
+    prevChar = ch;
+  }
+  pushEntry(entryStart, innerText.length);
+  return entries;
+}
+
+function extractFlowSpanText(lines, span, eol) {
+  if (span.startLine === span.endLine) {
+    return lines[span.startLine].slice(span.openCol, span.closeCol + 1);
+  }
+  const parts = [lines[span.startLine].slice(span.openCol)];
+  for (let i = span.startLine + 1; i < span.endLine; i += 1) {
+    parts.push(lines[i]);
+  }
+  parts.push(lines[span.endLine].slice(0, span.closeCol + 1));
+  return parts.join(eol);
+}
+
+function rewriteFlowMappingInternal(flowText, eol) {
+  const inner = flowText.slice(1, -1);
+  const entries = scanFlowMappingEntries(inner);
+  const existingInternal = entries.find((entry) => entry.keyName === 'internal');
+
+  if (existingInternal) {
+    const afterColon = inner.slice(existingInternal.colonIndex + 1, existingInternal.rawEnd);
+    const trailingMatch = afterColon.match(/(\s*)$/);
+    const trailingWs = trailingMatch ? trailingMatch[1] : '';
+    const updatedInner =
+      inner.slice(0, existingInternal.colonIndex + 1) +
+      ' true' +
+      trailingWs +
+      inner.slice(existingInternal.rawEnd);
+    return `{${updatedInner}}`;
+  }
+
+  if (entries.length === 0) {
+    return '{ internal: true }';
+  }
+
+  if (!flowText.includes('\n')) {
+    const trimmedInner = inner.trim().replace(/,\s*$/, '');
+    return `{ ${trimmedInner}, internal: true }`;
+  }
+
+  const lastEntry = entries[entries.length-1];
+  const lastSlice = inner.slice(lastEntry.rawStart, lastEntry.rawEnd);
+  const indentMatch = lastSlice.match(/(?:^|\n)([ \t]+)/);
+  const entryIndent = indentMatch ? indentMatch[1] : '  ';
+  const beforeTrailing = inner.slice(0, lastEntry.rawEnd).replace(/[\s,]+$/, '');
+  const afterLast = inner.slice(lastEntry.rawEnd);
+  const closingMatch = afterLast.match(/([ \t]*)$/);
+  const closingIndent = closingMatch ? closingMatch[1] : '';
+  return `{${beforeTrailing},${eol}${entryIndent}internal: true${eol}${closingIndent}}`;
 }
 
 function inspectMetadataBlock(lines, metaIndex) {
@@ -453,15 +755,20 @@ export function hasMetadataInternal(markdown) {
   if (!fmMatch) {
     return false;
   }
+  const eol = fmMatch[2];
   const lines = fmMatch[3].split(/\r?\n/);
   const meta = findMetadataLine(lines);
   if (!meta) {
     return false;
   }
-  const { value } = splitInlineComment(meta.rest);
-  if (value.startsWith('{') && value.endsWith('}')) {
-    return parseFlowMetadataInternal(value).truthy;
+  const flowSpan = findFlowMetadataSpan(lines, meta.index, meta.rest);
+  if (flowSpan) {
+    const flowText = extractFlowSpanText(lines, flowSpan, eol);
+    const entries = scanFlowMappingEntries(flowText.slice(1, -1));
+    const internalEntry = entries.find((entry) => entry.keyName === 'internal');
+    return internalEntry ? isTruthyInternalValue(internalEntry.valueText) : false;
   }
+  const { value } = splitInlineComment(meta.rest);
   if (value.length === 0) {
     return inspectMetadataBlock(lines, meta.index).internalTruthy;
   }
@@ -490,29 +797,20 @@ export function ensureMetadataInternal(markdown) {
     return `${openFence}${lines.join(eol)}${closeFence}${rest}`;
   }
 
-  const { value, comment } = splitInlineComment(meta.rest);
-  const commentSuffix = comment ? ` ${comment}` : '';
-
-  if (value.startsWith('{') && value.endsWith('}')) {
-    const inner = value.slice(1, -1);
-    const trimmedInner = inner.trim();
-    let nextFlow;
-    if (trimmedInner.length === 0) {
-      nextFlow = '{ internal: true }';
-    } else if (
-      /(?:^|,)\s*(?:"internal"|'internal'|internal)\s*:/.test(inner)
-    ) {
-      nextFlow = `{${inner.replace(
-        /((?:^|,)\s*(?:"internal"|'internal'|internal)\s*:\s*)([^,}\s][^,}]*?)(\s*)(?=,|$)/,
-        '$1true$3',
-      )}}`;
-    } else {
-      const cleaned = trimmedInner.replace(/,\s*$/, '');
-      nextFlow = `{ ${cleaned}, internal: true }`;
-    }
-    lines[meta.index] = `metadata: ${nextFlow}${commentSuffix}`;
+  const flowSpan = findFlowMetadataSpan(lines, meta.index, meta.rest);
+  if (flowSpan) {
+    const flowText = extractFlowSpanText(lines, flowSpan, eol);
+    const rewrittenFlow = rewriteFlowMappingInternal(flowText, eol);
+    const prefix = lines[flowSpan.startLine].slice(0, flowSpan.openCol);
+    const suffix = lines[flowSpan.endLine].slice(flowSpan.closeCol + 1);
+    const replacementLines = `${prefix}${rewrittenFlow}${suffix}`.split(/\r?\n/);
+    const spanCount = (flowSpan.endLine-flowSpan.startLine) + 1;
+    lines.splice(flowSpan.startLine, spanCount, ...replacementLines);
     return `${openFence}${lines.join(eol)}${closeFence}${rest}`;
   }
+
+  const { value, comment } = splitInlineComment(meta.rest);
+  const commentSuffix = comment ? ` ${comment}` : '';
 
   if (value === 'null' || value === '~') {
     lines[meta.index] = `metadata:${commentSuffix}`;
@@ -626,17 +924,28 @@ export function markManagedSkillsInternal({ cwd, config, dryRun = false } = {}) 
   const markedDirs = [];
   const snapshots = new Map();
 
-  for (const entry of entries) {
-    const rawMd = fs.readFileSync(entry.skillMdPath, 'utf8');
-    const nextMd = ensureMetadataInternal(rawMd);
-    if (nextMd === rawMd) {
-      continue;
+  try {
+    for (const entry of entries) {
+      const rawMd = fs.readFileSync(entry.skillMdPath, 'utf8');
+      const nextMd = ensureMetadataInternal(rawMd);
+      if (nextMd === rawMd) {
+        continue;
+      }
+      markedDirs.push(entry.dirName);
+      if (!dryRun) {
+        snapshots.set(entry.skillMdPath, rawMd);
+        fs.writeFileSync(entry.skillMdPath, nextMd, 'utf8');
+      }
     }
-    markedDirs.push(entry.dirName);
-    if (!dryRun) {
-      snapshots.set(entry.skillMdPath, rawMd);
-      fs.writeFileSync(entry.skillMdPath, nextMd, 'utf8');
+  } catch (err) {
+    for (const [filePath, prevContent] of snapshots.entries()) {
+      try {
+        fs.writeFileSync(filePath, prevContent, 'utf8');
+      } catch {
+        // Best-effort rollback if a subsequent write failed.
+      }
     }
+    throw err;
   }
 
   return { markedDirs, snapshots };
