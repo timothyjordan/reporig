@@ -1290,7 +1290,7 @@ test('TJ-2277: evaluateRepoUpgrades surfaces incompatible pack, missing license,
       inspection,
     });
     const unidentifiedQ = evalUnidentified.questionnaireItems.find(
-      (i) => i.id === 'license:missing:acme/custom-lic-pack',
+      (i) => i.id === 'license:unidentified:acme/custom-lic-pack',
     );
     assert.ok(unidentifiedQ, 'Expected questionnaire for unidentified LICENSE file');
     assert.equal(
@@ -1303,9 +1303,42 @@ test('TJ-2277: evaluateRepoUpgrades surfaces incompatible pack, missing license,
       'keep-acknowledged',
     );
 
-    // Pack with partial per-skill license coverage names uncovered skills and recommends remove-pack
+    // Acknowledging license:unidentified must NOT suppress license:partial or license:missing if the pack degrades later
+    const ackedUnidentifiedCfg = validateConfig({
+      ...unidentifiedCfg,
+      evaluatedUpgrades: ['license:unidentified:acme/custom-lic-pack'],
+      skills: {
+        ...unidentifiedCfg.skills,
+        packs: [
+          {
+            ...unidentifiedCfg.skills.packs[0],
+            license: {
+              spdx: 'unknown',
+              licenseFile: null,
+              noticeFile: null,
+              copyright: null,
+            },
+          },
+        ],
+      },
+    }).value;
+    const evalDegradedToMissing = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: ackedUnidentifiedCfg,
+      config: ackedUnidentifiedCfg,
+      inspection,
+    });
+    assert.ok(
+      evalDegradedToMissing.questionnaireItems.some(
+        (i) => i.id === 'license:missing:acme/custom-lic-pack',
+      ),
+      'Acknowledging license:unidentified must not suppress license:missing',
+    );
+
+    // Pack with partial per-skill license coverage uses license:partial:<source>, names uncovered skills, and recommends remove-pack
     const partialCfg = validateConfig({
       ...config,
+      evaluatedUpgrades: ['license:unidentified:acme/partial-lic-pack'],
       skills: {
         ...config.skills,
         packs: [
@@ -1334,13 +1367,78 @@ test('TJ-2277: evaluateRepoUpgrades surfaces incompatible pack, missing license,
       inspection,
     });
     const partialQ = evalPartial.questionnaireItems.find(
-      (i) => i.id === 'license:missing:acme/partial-lic-pack',
+      (i) => i.id === 'license:partial:acme/partial-lic-pack',
     );
     assert.ok(partialQ, 'Expected questionnaire for partial license coverage');
     assert.match(partialQ.question, /skills\/y/);
     assert.equal(
       partialQ.options.find((o) => o.recommended)?.id,
       'remove-pack',
+    );
+
+    // Unlicensed repo at setup does NOT suppress 2026-12-11-third-party-notices when an OSS license is added later
+    const unlicensedInspection = {
+      ...inspection,
+      license: { spdx: 'unlicensed', source: 'none', isOpenSource: false },
+    };
+    const unlicensedBaseline = collectBaselineEvaluatedIds(
+      tmp,
+      unlicensedInspection,
+    );
+    assert.equal(
+      unlicensedBaseline.includes('2026-12-11-third-party-notices'),
+      false,
+    );
+    const unlicensedCfg = validateConfig({
+      ...config,
+      evaluatedUpgrades: unlicensedBaseline,
+      skills: {
+        thirdPartyNotices: 'none',
+        packs: [
+          {
+            source: 'obra/superpowers',
+            url: 'https://github.com/obra/superpowers.git',
+            kind: 'spine',
+            installedDirs: ['brainstorming'],
+            commitSha: 'abcdef1',
+            installedAt: '2026-12-01T00:00:00.000Z',
+            license: {
+              spdx: 'MIT',
+              licenseFile: 'LICENSE',
+              noticeFile: null,
+              copyright: null,
+            },
+          },
+        ],
+        spinePrecedence: null,
+      },
+    }).value;
+    const evalWhileUnlicensed = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: unlicensedCfg,
+      config: unlicensedCfg,
+      inspection: unlicensedInspection,
+    });
+    assert.equal(
+      evalWhileUnlicensed.pendingEvaluatedIds.includes(
+        '2026-12-11-third-party-notices',
+      ),
+      false,
+    );
+    const evalAfterAddingMit = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: unlicensedCfg,
+      config: unlicensedCfg,
+      inspection: {
+        ...inspection,
+        license: { spdx: 'MIT', source: 'LICENSE', isOpenSource: true },
+      },
+    });
+    assert.ok(
+      evalAfterAddingMit.questionnaireItems.some(
+        (i) => i.id === '2026-12-11-third-party-notices',
+      ),
+      'Expected 2026-12-11-third-party-notices to surface after adding MIT LICENSE',
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

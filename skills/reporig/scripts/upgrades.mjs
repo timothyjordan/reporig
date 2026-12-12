@@ -369,6 +369,7 @@ export const UPGRADE_ADVISORIES = [
     rationale:
       'Permissive open-source licenses such as MIT and Apache-2.0 require preserving upstream copyright notices, relevant NOTICE attributions, and modification disclosures (metadata.internal: true).',
     trackInEvaluated: true,
+    trackOnlyWhenApplicable: true,
     appliesWhen: (config, inspection, cwd) => {
       const hostLicense =
         inspection?.license ?? (cwd ? detectRepoLicense(cwd) : null);
@@ -663,7 +664,7 @@ function detectLiveSignals({ cwd, config, inspection }) {
         ? effectivePackLicense.uncoveredSkills
         : [];
       items.push({
-        id: `license:missing:${pack.source}`,
+        id: `license:partial:${pack.source}`,
         kind: 'questionnaire',
         category: 'license',
         introducedIn: 'unreleased',
@@ -698,7 +699,9 @@ function detectLiveSignals({ cwd, config, inspection }) {
       const hasUpstreamLicenseFile =
         licenseFileName !== null || effectivePackLicense.hasLicenseFile === true;
       items.push({
-        id: `license:missing:${pack.source}`,
+        id: hasUpstreamLicenseFile
+          ? `license:unidentified:${pack.source}`
+          : `license:missing:${pack.source}`,
         kind: 'questionnaire',
         category: 'license',
         introducedIn: 'unreleased',
@@ -999,7 +1002,6 @@ export function collectBaselineEvaluatedIds(
   inspection,
   advisories = UPGRADE_ADVISORIES,
 ) {
-  const ids = advisories.map((a) => a.id);
   const safeInspection = inspection ?? {};
   const commands = safeInspection.commands ?? {};
   const hostLicense =
@@ -1007,6 +1009,9 @@ export function collectBaselineEvaluatedIds(
     (cwd
       ? detectRepoLicense(cwd)
       : { spdx: 'unlicensed', source: 'none', isOpenSource: false });
+  const ids = advisories
+    .filter((a) => !a.trackOnlyWhenApplicable || hostLicense.isOpenSource)
+    .map((a) => a.id);
 
   for (const [source, skill] of Object.entries(CURATED_SKILLS)) {
     if (skill.choiceGroup !== null || !skill.defaultWhen) {
@@ -1107,11 +1112,13 @@ export function evaluateRepoUpgrades({
     }
 
     if (!isEvaluated) {
-      pendingEvaluatedIds.push(advisory.id);
-      if (
+      const applies =
         typeof advisory.appliesWhen === 'function' &&
-        advisory.appliesWhen(config, inspection, cwd)
-      ) {
+        advisory.appliesWhen(config, inspection, cwd);
+      if (!advisory.trackOnlyWhenApplicable || applies) {
+        pendingEvaluatedIds.push(advisory.id);
+      }
+      if (applies) {
         if (advisory.kind === 'veto') {
           vetoItems.push({
             id: advisory.id,

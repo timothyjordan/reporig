@@ -205,7 +205,7 @@ Present the curated spine and craft/verification catalog using smart defaults fr
       ```
    2. Present a concise summary of `currentConfig` (`sdlc.preset`, `sdlc.prGate`, `providers`, `skills.thirdPartyNotices`, installed `skills.packs` with short SHAs and detected licenses, and `previousReporigVersion` -> `currentReporigVersion`).
    3. If `vetoItems` is non-empty (including `license:incompatible:*` conflicts or `drift:third-party-notices`), present them as a numbered `[x]` **line-item veto list** (`title`, `rationale`, `recommendedAction`) so the user can accept all with a single "yes" or turn specific items off by number.
-   4. If `questionnaireItems` is non-empty (including `2026-12-11-third-party-notices` or `license:missing:*`), ask each item in **questionnaire format** using its structured `options` (recommended option first).
+   4. If `questionnaireItems` is non-empty (including `2026-12-11-third-party-notices`, `license:missing:*`, `license:unidentified:*`, or `license:partial:*`), ask each item in **questionnaire format** using its structured `options` (recommended option first).
 3. **Step 3 (Additional manual changes, deterministic draft preview, and apply or ack):**
    1. Ask: *"Do you want to change any other part of your workflow, SDLC gates, providers, or selected skills?"*
    2. If any upgrade item (`requiresApply: true`), questionnaire selection, or manual edit is being applied:
