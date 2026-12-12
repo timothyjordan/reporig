@@ -631,6 +631,12 @@ test('TJ-2277: auditRepo reports license compatibility status and missing third-
     );
     assert.ok(incompatibleFinding, 'Expected incompatible-pack-license finding');
     assert.match(incompatibleFinding.detail, /timothyjordan\/reporig/);
+    assert.match(incompatibleFinding.recommendation, /Apache-2\.0/);
+    assert.match(incompatibleFinding.recommendation, /GPL-2\.0-or-later/);
+    assert.equal(
+      incompatibleFinding.recommendation.includes('Remove incompatible'),
+      false,
+    );
 
     const dryRunOut = execFileSync(
       process.execPath,

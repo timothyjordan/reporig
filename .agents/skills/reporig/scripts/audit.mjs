@@ -1330,14 +1330,29 @@ export function auditRepo(cwd) {
     (p) => p.compatibility === 'incompatible',
   );
   if (incompatiblePacks.length > 0) {
+    const hasIncompatibleSelf = incompatiblePacks.some(
+      (p) => p.source === 'timothyjordan/reporig',
+    );
+    const hasIncompatibleConfigured = incompatiblePacks.some(
+      (p) => p.source !== 'timothyjordan/reporig',
+    );
+    const title =
+      hasIncompatibleSelf && !hasIncompatibleConfigured
+        ? 'Self-vendored reporig skills conflict with host repository license'
+        : 'Vendored skill packs conflict with host repository license';
+    const recommendation =
+      hasIncompatibleSelf && !hasIncompatibleConfigured
+        ? 'Self-vendored timothyjordan/reporig skills are licensed under Apache-2.0 and are not managed through skills.packs; confirm whether the host repository allows GPL-2.0-or-later or LGPL-2.1-or-later terms, add a license exception or NOTICE, or run /reporig with --skip-skills.'
+        : hasIncompatibleSelf
+          ? 'Remove incompatible configured packs via /reporig. For self-vendored timothyjordan/reporig skills (Apache-2.0, not managed through skills.packs), confirm whether the host repository allows GPL-2.0-or-later or LGPL-2.1-or-later terms or add a license exception.'
+          : 'Remove incompatible copyleft, ShareAlike, or non-commercial packs via /reporig or review redistribution terms before shipping.';
     findings.push({
       id: 'incompatible-pack-license',
       severity: 'high',
       tier: 2,
-      title: 'Vendored skill packs conflict with host repository license',
+      title,
       detail: incompatiblePacks.map((p) => p.message).join(' '),
-      recommendation:
-        'Remove incompatible copyleft, ShareAlike, or non-commercial packs via /reporig or review redistribution terms before shipping.',
+      recommendation,
     });
   }
 
