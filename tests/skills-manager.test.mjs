@@ -23,6 +23,7 @@ import {
   updateInstalledPacks,
   previewBrownfieldSkillOps,
 } from '../skills/reporig/scripts/skills-manager.mjs';
+import { checkThirdPartyNoticesDrift } from '../skills/reporig/scripts/licenses.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -3317,6 +3318,51 @@ test('TJ-2277 review fixes: vendored selfSkillDir preserves selfLicense/notices 
     fs.existsSync(path.join(safeTarget, '.agents', 'skills', 'evil-skill', 'NOTICE')),
     false,
   );
+
+  // NOTICE-only pack (root NOTICE.md with no LICENSE) in per-skill mode must copy NOTICE.md and report zero drift
+  const noticeOnlyFixture = createGitFixtureRepo(t, 'notice-only-pack', {
+    'NOTICE.md': 'Third-Party Attribution for Notice-Only Pack.\n',
+    'skills/notice-skill/SKILL.md':
+      '---\nname: notice-skill\ndescription: Skill with root NOTICE only.\n---\n# Notice Skill\n',
+  });
+  const noticeOnlyTarget = createTempDir(t, 'reporig-notice-only-target-');
+  const noticeOnlyCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'per-skill',
+      packs: [
+        {
+          source: 'acme/notice-only',
+          url: noticeOnlyFixture.url,
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const noticeOnlyRes = await syncSkillPacks({
+    cwd: noticeOnlyTarget,
+    config: noticeOnlyCfg,
+    selfSkillDir: standaloneReporigDir,
+  });
+  assert.equal(noticeOnlyRes.packs[0].license?.licenseFile, null);
+  assert.equal(noticeOnlyRes.packs[0].license?.noticeFile, 'NOTICE.md');
+  const copiedNoticePath = path.join(
+    noticeOnlyTarget,
+    '.agents',
+    'skills',
+    'notice-skill',
+    'NOTICE.md',
+  );
+  assert.equal(fs.existsSync(copiedNoticePath), true);
+  assert.match(fs.readFileSync(copiedNoticePath, 'utf8'), /Notice-Only Pack/);
+  const driftAfterNoticeOnly = checkThirdPartyNoticesDrift(noticeOnlyTarget, {
+    ...noticeOnlyCfg,
+    skills: { ...noticeOnlyCfg.skills, packs: noticeOnlyRes.packs },
+  });
+  assert.equal(driftAfterNoticeOnly.drifted, false);
 });
 
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {

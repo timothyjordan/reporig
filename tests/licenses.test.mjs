@@ -1415,6 +1415,38 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     assert.equal(compat.status, 'incompatible');
     assert.equal(compat.code, 'non-commercial-in-permissive');
   });
+
+  // 27. NOTICE_FILE_RE ignores code files (notice.py, notice.js) and CC-BY-SA-4.0 host rejects GPL-3.0-only pack
+  withTempDir('reporig-notice-ext-guard-', (cloneDir) => {
+    writeFiles(cloneDir, {
+      LICENSE: MIT_TEXT,
+      'skills/s/SKILL.md': '---\nname: s\n---\n',
+      'skills/s/notice.py': 'print("not a legal notice")\n',
+      'skills/s/notice.js': 'console.log("not a legal notice");\n',
+    });
+    const inspected = inspectUpstreamPackLicense(cloneDir, {
+      skillSourceDirs: ['skills/s'],
+    });
+    assert.equal(inspected.metadata.noticeFile, null);
+    assert.equal(inspected.noticeText, null);
+  });
+
+  const ccBySaHost = { spdx: 'CC-BY-SA-4.0', source: 'LICENSE', isOpenSource: true };
+  const gplInShareAlike = evaluateLicenseCompatibility(
+    ccBySaHost,
+    { spdx: 'GPL-3.0-only', licenseFile: 'LICENSE', noticeFile: null },
+    'acme/gpl-pack',
+  );
+  assert.equal(gplInShareAlike.status, 'incompatible');
+  assert.equal(gplInShareAlike.code, 'strong-copyleft-in-sharealike');
+
+  const gpl3OnlyHost = { spdx: 'GPL-3.0-only', source: 'LICENSE', isOpenSource: true };
+  const ccBySaInGpl3 = evaluateLicenseCompatibility(
+    gpl3OnlyHost,
+    { spdx: 'CC-BY-SA-4.0', licenseFile: 'LICENSE', noticeFile: null },
+    'acme/ccbysa-pack',
+  );
+  assert.equal(ccBySaInGpl3.status, 'compatible');
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {

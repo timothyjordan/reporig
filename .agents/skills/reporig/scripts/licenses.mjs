@@ -178,7 +178,7 @@ const SPDX_ALIASES = new Map([
 
 const LICENSE_FILE_RE =
   /^(?:license|licence|copying|unlicense)(?:[-_.](?:mit|apache(?:[-_.]?2(?:\.0)?)?|bsd(?:[-_.]?[23])?|isc|gpl(?:[-_.]?v?[23])?|lgpl(?:[-_.]?v?(?:2\.1|3))?|agpl(?:[-_.]?v?3)?|mpl(?:[-_.]?2(?:\.0)?)?|cc[-_.]?by(?:[-_.]?(?:nc|sa|nd))*|cc0|unlicense|0bsd|zlib|epl|lesser|full|text|code|src|software|docs?|content|media|assets|custom))?(?:\.(?:md|markdown|txt|rst))?$/i;
-const NOTICE_FILE_RE = /^notice(?:\.[A-Za-z0-9_-]+)?$/i;
+const NOTICE_FILE_RE = /^notice(?:\.(?:md|markdown|txt|rst))?$/i;
 const README_FILE_RE = /^readme(?:\.(?:md|markdown|txt|rst))?$/i;
 
 function lexCompare(a, b) {
@@ -1831,6 +1831,26 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
     .filter((dir) => !perSkillLicenses.has(dir))
     .sort(lexCompare);
 
+  for (const [skillRelDir, skillNoticePath] of skillToNotice.entries()) {
+    if (perSkillLicenses.has(skillRelDir)) {
+      continue;
+    }
+    const skillNoticeObj = noticeByRelPath.get(skillNoticePath) ?? null;
+    if (skillNoticeObj) {
+      perSkillLicenses.set(skillRelDir, {
+        license: {
+          spdx: 'unknown',
+          licenseFile: null,
+          noticeFile: skillNoticeObj.relPath,
+          copyright: null,
+        },
+        licenseText: null,
+        licenseFiles: [],
+        noticeText: skillNoticeObj.noticeText,
+      });
+    }
+  }
+
   // 3. Fallback to README* then manifests ONLY when no non-empty license file was found
   if (!hasNonEmptyLicenseFile && spdx === 'unknown') {
     const readmeCandidates = [];
@@ -1959,6 +1979,15 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
         severity: 'high',
         code: 'strong-copyleft-in-weak-copyleft',
         message: `${packSource} is licensed under strong copyleft ${packSpdx}, which conflicts with this repository's weak-copyleft ${hostSpdx} license when reporig modifies vendored SKILL.md frontmatter (metadata.internal: true).`,
+      };
+    }
+
+    if (hostFamily === 'share-alike' && packFamily === 'strong-copyleft') {
+      return {
+        status: 'incompatible',
+        severity: 'high',
+        code: 'strong-copyleft-in-sharealike',
+        message: `${packSource} is licensed under strong copyleft ${packSpdx}, which conflicts with this repository's ShareAlike ${hostSpdx} license when reporig modifies vendored SKILL.md frontmatter (metadata.internal: true).`,
       };
     }
 
