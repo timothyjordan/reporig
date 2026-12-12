@@ -3173,6 +3173,12 @@ export async function updateInstalledPacks(options = {}) {
     const vendoredReporigDir = resolveContainedSkillDir(skillsRootDir, 'reporig');
     const hasVendoredReporig = isDirectory(vendoredReporigDir);
 
+    const localSelfFallbackOpts = {
+      thirdPartyNotices: thirdPartyNoticesMode,
+      existingSelfLicense: config?.skills?.selfLicense ?? null,
+      cachedSelfNotice: readCachedSelfNotice(repoRoot),
+    };
+
     if (hasExplicitFilter) {
       if (targetSourceSet.has('timothyjordan/reporig')) {
         if (trimmedSelfUrl.length > 0) {
@@ -3185,18 +3191,22 @@ export async function updateInstalledPacks(options = {}) {
           selfLicenseInfo = res.selfLicenseInfo;
           selfUpdated = true;
         } else {
-          const res = await vendorSelfFromLocalFallback(selfSkillDir, skillsRootDir, {
-            thirdPartyNotices: thirdPartyNoticesMode,
-          });
+          const res = await vendorSelfFromLocalFallback(
+            selfSkillDir,
+            skillsRootDir,
+            localSelfFallbackOpts,
+          );
           selfLicenseInfo = res.selfLicenseInfo;
           selfUpdated = res.vendored;
         }
       }
     } else if (trimmedSelfUrl.length === 0) {
       // Explicit selfRepoUrl: null or --self-url none skips remote self-checks
-      const res = await vendorSelfFromLocalFallback(selfSkillDir, skillsRootDir, {
-        thirdPartyNotices: thirdPartyNoticesMode,
-      });
+      const res = await vendorSelfFromLocalFallback(
+        selfSkillDir,
+        skillsRootDir,
+        localSelfFallbackOpts,
+      );
       selfLicenseInfo = res.selfLicenseInfo;
       selfUpdated = res.vendored;
     } else if (hasVendoredReporig || isCustomSelfUrl) {
@@ -3225,16 +3235,20 @@ export async function updateInstalledPacks(options = {}) {
             formatGitError(err, 'Unable to update timothyjordan/reporig'),
           );
         }
-        const res = await vendorSelfFromLocalFallback(selfSkillDir, skillsRootDir, {
-          thirdPartyNotices: thirdPartyNoticesMode,
-        });
+        const res = await vendorSelfFromLocalFallback(
+          selfSkillDir,
+          skillsRootDir,
+          localSelfFallbackOpts,
+        );
         selfLicenseInfo = res.selfLicenseInfo;
         selfUpdated = res.vendored;
       }
     } else {
-      const res = await vendorSelfFromLocalFallback(selfSkillDir, skillsRootDir, {
-        thirdPartyNotices: thirdPartyNoticesMode,
-      });
+      const res = await vendorSelfFromLocalFallback(
+        selfSkillDir,
+        skillsRootDir,
+        localSelfFallbackOpts,
+      );
       selfLicenseInfo = res.selfLicenseInfo;
       selfUpdated = res.vendored;
     }

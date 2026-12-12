@@ -3067,6 +3067,26 @@ test('TJ-2277 review fixes: vendored selfSkillDir preserves selfLicense/notices 
     false,
     'Expected stale cached license text to be cleared when upstream removed LICENSE',
   );
+
+  // Offline updateInstalledPacks with a user-level selfSkillDir (no LICENSE in dir or grandparent) preserves persisted selfLicense
+  const userInstallRoot = createTempDir(t, 'reporig-user-install-');
+  const userSelfSkillDir = path.join(userInstallRoot, 'skills', 'reporig');
+  writeFiles(userSelfSkillDir, {
+    'SKILL.md': '---\nname: reporig\ndescription: User-level reporig.\n---\n# reporig\n',
+  });
+  const offlineSelfUpdate = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: removedLicenseCfg,
+    packSourcesToUpdate: ['timothyjordan/reporig'],
+    selfRepoUrl: null,
+    selfSkillDir: userSelfSkillDir,
+  });
+  assert.equal(offlineSelfUpdate.selfUpdated, true);
+  assert.equal(offlineSelfUpdate.selfLicense?.spdx, 'Apache-2.0');
+  assert.equal(offlineSelfUpdate.selfLicense?.licenseFile, 'LICENSE');
+  assert.equal(offlineSelfUpdate.selfLicense?.copyright, firstSync.selfLicense?.copyright);
+  const noticesAfterOfflineSelf = fs.readFileSync(noticesPath, 'utf8');
+  assert.equal(noticesAfterOfflineSelf.includes('Apache-2.0 (README only)'), false);
 });
 
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {

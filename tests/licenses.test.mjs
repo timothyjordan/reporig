@@ -702,7 +702,28 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     });
     const host = detectRepoLicense(dir);
     assert.equal(host.spdx, 'GPL-2.0-or-later');
+
+    // Upstream pack inspection also refines GNU -only LICENSE with -or-later manifest
+    const packInspected = inspectUpstreamPackLicense(dir);
+    assert.equal(packInspected.metadata.spdx, 'GPL-2.0-or-later');
+    assert.equal(packInspected.metadata.licenseFile, 'LICENSE');
+    const packInGpl3 = evaluateLicenseCompatibility(
+      gpl3Host,
+      packInspected.metadata,
+      'acme/gpl2-or-later',
+    );
+    assert.notEqual(packInGpl3.status, 'incompatible');
+    assert.notEqual(packInGpl3.code, 'copyleft-version-conflict');
   });
+
+  // 6. Unidentified upstream LICENSE file reports the file name instead of claiming no LICENSE file exists
+  const unidentifiedPack = { spdx: 'unknown', licenseFile: 'LICENSE.custom', noticeFile: null };
+  const unidentifiedRes = evaluateLicenseCompatibility(mitHost, unidentifiedPack, 'acme/custom-lic');
+  assert.equal(unidentifiedRes.status, 'warning');
+  assert.equal(unidentifiedRes.code, 'missing-license');
+  assert.match(unidentifiedRes.message, /LICENSE\.custom/);
+  assert.match(unidentifiedRes.message, /could not be identified/i);
+  assert.equal(unidentifiedRes.message.includes('no upstream LICENSE file'), false);
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {

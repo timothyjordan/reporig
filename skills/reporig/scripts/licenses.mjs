@@ -1145,6 +1145,13 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
     if (rawLicenseText !== null) {
       licenseText = rawLicenseText.replace(/\r\n/g, '\n').trim();
       spdx = identifyLicenseFromText(licenseText);
+      if (/^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(spdx)) {
+        const expectedOrLater = spdx.replace(/-only$/, '-or-later');
+        const manifestResult = resolveManifestLicense(resolvedRoot);
+        if (manifestResult && manifestResult.spdx === expectedOrLater) {
+          spdx = expectedOrLater;
+        }
+      }
       copyright = extractCopyrightLines(licenseText);
     }
   }
@@ -1313,11 +1320,18 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
 
   // 2. Missing, proprietary, or ambiguous license checks
   if (packSpdx === 'unknown' || packSpdx === 'unlicensed') {
+    const licenseFileName =
+      typeof packLicense?.licenseFile === 'string' &&
+      packLicense.licenseFile.trim().length > 0
+        ? packLicense.licenseFile.trim()
+        : null;
     return {
       status: 'warning',
       severity: hostIsOss ? 'medium' : 'low',
       code: 'missing-license',
-      message: `${packSource} has no upstream LICENSE file and no detectable license declaration (all rights reserved by default under copyright law).`,
+      message: hasLicenseFile
+        ? `${packSource} has an upstream ${licenseFileName ?? 'LICENSE'} file whose license could not be identified; review it manually.`
+        : `${packSource} has no upstream LICENSE file and no detectable license declaration (all rights reserved by default under copyright law).`,
     };
   }
 
