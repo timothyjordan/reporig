@@ -79,7 +79,7 @@ Apply via `gh api`:
 Add `tests/oss-community.test.mjs` validating as a black-box oracle:
 - Presence and non-empty required sections of `CONTRIBUTING.md`, `GOVERNANCE.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `SUPPORT.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/CODEOWNERS`, `.github/dependabot.yml`, and all four `.github/ISSUE_TEMPLATE/*.yml` files.
 - No email addresses (`@` email pattern) appear in `CODE_OF_CONDUCT.md` or `SECURITY.md`.
-- Prose hygiene (no em dashes `\u2014` and no spaced hyphens ` - ` as sentence punctuation) across all new docs, templates, and spec/plan files.
+- Prose hygiene (no em dashes or spaced hyphens as sentence punctuation) across all new docs, templates, and spec/plan files.
 - `README.md` links to `CONTRIBUTING.md`, `GOVERNANCE.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, and `LICENSE`.
 - `reporig` self-audit (`node skills/reporig/scripts/cli.mjs audit`) reports zero broken pointers and green Tier 1 line budgets.
 - Full `npm test` and `npm run build && REQUIRE_SITE_DIST=1 npm test` pass.
