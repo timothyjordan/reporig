@@ -1372,6 +1372,49 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     assert.equal(compat.status, 'incompatible');
     assert.equal(compat.code, 'proprietary-in-oss');
   });
+
+  // 26. Plain LICENSE + LICENSE-CC-BY-SA and LICENSE-code + LICENSE-docs (CC-BY-NC-4.0) both surface incompatible content licenses
+  withTempDir('reporig-plain-license-plus-ccbysa-', (cloneDir) => {
+    writeFiles(cloneDir, {
+      LICENSE: MIT_TEXT,
+      'LICENSE-CC-BY-SA':
+        'Creative Commons Attribution-ShareAlike 4.0 International\nhttps://creativecommons.org/licenses/by-sa/4.0/\n',
+      'skills/s/SKILL.md': '---\nname: s\n---\n',
+    });
+    const inspected = inspectUpstreamPackLicense(cloneDir, {
+      skillSourceDirs: ['skills/s'],
+    });
+    assert.equal(inspected.metadata.spdx, 'CC-BY-SA-4.0 AND MIT');
+    assert.equal(classifyLicenseFamily(inspected.metadata.spdx), 'share-alike');
+    const compat = evaluateLicenseCompatibility(
+      mitHost,
+      inspected.metadata,
+      'acme/plain-plus-ccbysa',
+    );
+    assert.equal(compat.status, 'incompatible');
+    assert.equal(compat.code, 'copyleft-in-permissive');
+  });
+
+  withTempDir('reporig-code-plus-docs-nc-', (cloneDir) => {
+    writeFiles(cloneDir, {
+      'LICENSE-code': MIT_TEXT,
+      'LICENSE-docs':
+        'Creative Commons Attribution-NonCommercial 4.0 International\nhttps://creativecommons.org/licenses/by-nc/4.0/\n',
+      'skills/s/SKILL.md': '---\nname: s\n---\n',
+    });
+    const inspected = inspectUpstreamPackLicense(cloneDir, {
+      skillSourceDirs: ['skills/s'],
+    });
+    assert.equal(inspected.metadata.spdx, 'CC-BY-NC-4.0 AND MIT');
+    assert.equal(classifyLicenseFamily(inspected.metadata.spdx), 'non-commercial');
+    const compat = evaluateLicenseCompatibility(
+      mitHost,
+      inspected.metadata,
+      'acme/code-plus-docs-nc',
+    );
+    assert.equal(compat.status, 'incompatible');
+    assert.equal(compat.code, 'non-commercial-in-permissive');
+  });
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {

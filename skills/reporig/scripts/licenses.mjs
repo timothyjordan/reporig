@@ -1576,30 +1576,20 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
     const byRelPath = new Map();
     for (const relPath of licenseCandidates) {
       const dirRel = path.posix.dirname(relPath);
-      const baseName = path.posix.basename(relPath);
       const fullDir =
         dirRel === '.' ? resolvedRoot : path.join(resolvedRoot, dirRel);
-      let groupRelPaths = [relPath];
-      if (
-        licenseFileRank(baseName) > 2 &&
-        !ANY_SCOPED_LICENSE_RE.test(baseName)
-      ) {
-        const dirMatches = findMatchingFilesInDir(
-          fullDir,
-          LICENSE_FILE_RE,
-          licenseFileRank,
-          realRoot,
-        );
-        const unscopedSiblings = dirMatches.filter(
-          (name) =>
-            licenseFileRank(name) > 2 && !ANY_SCOPED_LICENSE_RE.test(name),
-        );
-        if (unscopedSiblings.length > 1) {
-          groupRelPaths = unscopedSiblings.map((name) =>
-            dirRel === '.' ? name : `${dirRel}/${name}`,
-          );
-        }
-      }
+      const dirMatches = findMatchingFilesInDir(
+        fullDir,
+        LICENSE_FILE_RE,
+        licenseFileRank,
+        realRoot,
+      );
+      const groupRelPaths =
+        dirMatches.length > 0
+          ? dirMatches.map((name) =>
+              dirRel === '.' ? name : `${dirRel}/${name}`,
+            )
+          : [relPath];
 
       const groupEntries = [];
       for (const memberRelPath of groupRelPaths) {
@@ -1672,13 +1662,15 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
           });
           combinedSpdx = rankedEntries[0].spdx;
         } else {
-          const hasContentLicense = distinctSpdx.some((id) =>
-            isCreativeCommonsContentSpdx(id),
-          );
-          const combinator = hasContentLicense ? ' AND ' : ' OR ';
+          const hasScopedOrContent =
+            distinctSpdx.some((id) => isCreativeCommonsContentSpdx(id)) ||
+            groupEntries.some((entry) =>
+              ANY_SCOPED_LICENSE_RE.test(path.posix.basename(entry.relPath)),
+            );
+          const combinator = hasScopedOrContent ? ' AND ' : ' OR ';
           combinedSpdx = distinctSpdx
             .map((id) =>
-              hasContentLicense && splitTopLevelSpdx(id, 'OR').length > 1
+              hasScopedOrContent && splitTopLevelSpdx(id, 'OR').length > 1
                 ? `(${id})`
                 : id,
             )
