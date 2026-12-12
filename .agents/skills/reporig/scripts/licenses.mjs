@@ -163,7 +163,7 @@ const SPDX_ALIASES = new Map([
   ['unknown', 'unknown'],
 ]);
 
-const LICENSE_FILE_RE = /^(?:license|licence|copying|unlicense)(?:\.[A-Za-z0-9_-]+)?$/i;
+const LICENSE_FILE_RE = /^(?:license|licence|copying|unlicense)(?:[-_.][A-Za-z0-9_.-]+)?$/i;
 const NOTICE_FILE_RE = /^notice(?:\.[A-Za-z0-9_-]+)?$/i;
 const README_FILE_RE = /^readme(?:\.(?:md|markdown|txt|rst))?$/i;
 
@@ -640,12 +640,12 @@ function noticeFileRank(filename) {
   return 3;
 }
 
-function findBestMatchingFileInDir(dirPath, regex, rankFn) {
+function findMatchingFilesInDir(dirPath, regex, rankFn) {
   let entries;
   try {
     entries = fs.readdirSync(dirPath, { withFileTypes: true });
   } catch {
-    return null;
+    return [];
   }
   const matches = [];
   for (const entry of entries) {
@@ -657,9 +657,6 @@ function findBestMatchingFileInDir(dirPath, regex, rankFn) {
       matches.push(entry.name);
     }
   }
-  if (matches.length === 0) {
-    return null;
-  }
   matches.sort((a, b) => {
     const rankA = rankFn(a);
     const rankB = rankFn(b);
@@ -668,7 +665,12 @@ function findBestMatchingFileInDir(dirPath, regex, rankFn) {
     }
     return lexCompare(a, b);
   });
-  return matches[0];
+  return matches;
+}
+
+function findBestMatchingFileInDir(dirPath, regex, rankFn) {
+  const matches = findMatchingFilesInDir(dirPath, regex, rankFn);
+  return matches.length > 0 ? matches[0] : null;
 }
 
 function extractPackageJsonLicense(pkgJson) {
@@ -750,7 +752,7 @@ function resolveManifestLicense(resolvedRoot, manifests = {}) {
     manifests.cargoText !== undefined
       ? manifests.cargoText
       : readTextIfExists(path.join(resolvedRoot, 'Cargo.toml'));
-  const cargoSpdx = extractTomlLicense(cargoText, ['package']);
+  const cargoSpdx = extractTomlLicense(cargoText, ['package', 'workspace.package']);
   if (cargoSpdx) {
     return { spdx: cargoSpdx, source: 'Cargo.toml' };
   }
@@ -760,16 +762,46 @@ function resolveManifestLicense(resolvedRoot, manifests = {}) {
 
 export function detectRepoLicense(rootDir, manifests = {}) {
   const resolvedRoot = path.resolve(rootDir);
-  const licenseFilename = findBestMatchingFileInDir(
+  const licenseFiles = findMatchingFilesInDir(
     resolvedRoot,
     LICENSE_FILE_RE,
     licenseFileRank,
   );
+  const licenseFilename = licenseFiles[0] ?? null;
 
-  let fileSpdx = null;
   if (licenseFilename) {
+    if (licenseFiles.length > 1 && licenseFileRank(licenseFilename) > 2) {
+      const detectedIds = [];
+      for (const candidateName of licenseFiles) {
+        const text = readTextIfExists(path.join(resolvedRoot, candidateName));
+        const spdx = text !== null ? identifyLicenseFromText(text) : 'unknown';
+        if (spdx && spdx !== 'unknown' && !detectedIds.includes(spdx)) {
+          detectedIds.push(spdx);
+        }
+      }
+      if (detectedIds.length > 0) {
+        detectedIds.sort(lexCompare);
+        let combinedSpdx = detectedIds.join(' OR ');
+        if (
+          detectedIds.length === 1 &&
+          /^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(combinedSpdx)
+        ) {
+          const expectedOrLater = combinedSpdx.replace(/-only$/, '-or-later');
+          const manifestResult = resolveManifestLicense(resolvedRoot, manifests);
+          if (manifestResult && manifestResult.spdx === expectedOrLater) {
+            combinedSpdx = expectedOrLater;
+          }
+        }
+        return {
+          spdx: combinedSpdx,
+          source: licenseFilename,
+          isOpenSource: isOpenSourceSpdx(combinedSpdx),
+        };
+      }
+    }
+
     const text = readTextIfExists(path.join(resolvedRoot, licenseFilename));
-    fileSpdx = text !== null ? identifyLicenseFromText(text) : 'unknown';
+    const fileSpdx = text !== null ? identifyLicenseFromText(text) : 'unknown';
     if (fileSpdx && fileSpdx !== 'unknown') {
       let resolvedSpdx = fileSpdx;
       if (/^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(fileSpdx)) {

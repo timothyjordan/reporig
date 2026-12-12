@@ -724,6 +724,48 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
   assert.match(unidentifiedRes.message, /LICENSE\.custom/);
   assert.match(unidentifiedRes.message, /could not be identified/i);
   assert.equal(unidentifiedRes.message.includes('no upstream LICENSE file'), false);
+
+  // 7. Suffixed LICENSE files (LICENSE-MIT + LICENSE-APACHE) and Cargo [workspace.package]
+  withTempDir('reporig-rust-dual-license-', (dir) => {
+    writeFiles(dir, {
+      'LICENSE-MIT': MIT_TEXT,
+      'LICENSE-APACHE': APACHE_TEXT,
+      'Cargo.toml': '[workspace]\nmembers = ["crates/core"]\n\n[workspace.package]\nlicense = "MIT OR Apache-2.0"\n',
+    });
+    const host = detectRepoLicense(dir);
+    assert.equal(host.spdx, 'Apache-2.0 OR MIT');
+    assert.equal(host.isOpenSource, true);
+    assert.equal(
+      isPackCompatibleForDefault(host, {
+        source: 'trailofbits/skills#appsec',
+        license: ccBySaPack,
+      }),
+      false,
+    );
+
+    const packOnlyMit = inspectUpstreamPackLicense(dir);
+    assert.equal(packOnlyMit.metadata.licenseFile, 'LICENSE-APACHE');
+    assert.equal(packOnlyMit.metadata.spdx, 'Apache-2.0');
+  });
+
+  withTempDir('reporig-rust-workspace-toml-only-', (dir) => {
+    writeFiles(dir, {
+      'Cargo.toml': '[workspace]\nmembers = ["crates/a"]\n\n[workspace.package]\nlicense = "MIT OR Apache-2.0"\n',
+    });
+    const host = detectRepoLicense(dir);
+    assert.equal(host.spdx, 'MIT OR Apache-2.0');
+    assert.equal(host.source, 'Cargo.toml');
+    assert.equal(host.isOpenSource, true);
+  });
+
+  withTempDir('reporig-pack-license-mit-only-', (dir) => {
+    writeFiles(dir, {
+      'LICENSE-MIT': MIT_TEXT,
+    });
+    const packInspected = inspectUpstreamPackLicense(dir);
+    assert.equal(packInspected.metadata.spdx, 'MIT');
+    assert.equal(packInspected.metadata.licenseFile, 'LICENSE-MIT');
+  });
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {

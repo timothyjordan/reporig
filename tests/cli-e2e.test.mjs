@@ -3354,6 +3354,66 @@ test('TJ-2277: E2E license-aware preset defaults, apply notices generation, pack
   ]);
   assert.equal(failRes.status, 1);
   assert.equal(fs.readFileSync(rollbackNoticesPath, 'utf8'), noticesBefore);
+
+  // 5. Dual-licensed Rust workspace (LICENSE-MIT + LICENSE-APACHE + [workspace.package]) sets thirdPartyNotices file and excludes CC-BY-SA
+  const rustRepo = createTempDir(t, 'reporig-e2e-rust-dual-');
+  writeFiles(rustRepo, {
+    'LICENSE-MIT':
+      'MIT License\n\nCopyright (c) 2026 Rust Org\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction.\n',
+    'LICENSE-APACHE':
+      'Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n\nCopyright 2026 Rust Org\n',
+    'Cargo.toml': '[workspace]\nmembers = ["crates/core"]\n\n[workspace.package]\nlicense = "MIT OR Apache-2.0"\n',
+  });
+  const rustPreset = runCli(['preset', '--id', 'adversarial-zero-trust', '--cwd', rustRepo]);
+  assert.equal(rustPreset.status, 0, `rustPreset failed: ${rustPreset.stderr}`);
+  assert.equal(rustPreset.json?.skills?.thirdPartyNotices, 'file');
+  const rustSources = rustPreset.json?.skills?.packs?.map((p) => p.source) ?? [];
+  assert.equal(rustSources.includes('trailofbits/skills#appsec'), false);
+
+  // 6. Non-OSS repo apply omits info-severity README-only warnings for vercel-labs/agent-skills#writing-guidelines
+  const privateRepo = createTempDir(t, 'reporig-e2e-private-readme-only-');
+  writeFiles(privateRepo, {
+    'package.json': JSON.stringify({ name: 'private-app', private: true }),
+  });
+  const privateDraftPath = path.join(scratchDir, 'private-draft.json');
+  const privateCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'none',
+      packs: [
+        {
+          source: 'vercel-labs/agent-skills#writing-guidelines',
+          url: 'https://github.com/vercel-labs/agent-skills.git',
+          kind: 'craft',
+          installedDirs: ['writing-guidelines'],
+          commitSha: '18e8440',
+          installedAt: '2026-12-11T00:00:00.000Z',
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  fs.writeFileSync(privateDraftPath, `${JSON.stringify(privateCfg, null, 2)}\n`, 'utf8');
+  const privateDryRun = runCli([
+    'apply',
+    '--cwd',
+    privateRepo,
+    '--config',
+    privateDraftPath,
+    '--skip-skills',
+    '--dry-run',
+  ]);
+  assert.equal(privateDryRun.status, 0);
+  assert.deepEqual(privateDryRun.json?.licenseWarnings, []);
+  const privateApply = runCli([
+    'apply',
+    '--cwd',
+    privateRepo,
+    '--config',
+    privateDraftPath,
+    '--skip-skills',
+  ]);
+  assert.equal(privateApply.status, 0);
+  assert.deepEqual(privateApply.json?.licenseWarnings, []);
 });
 
 test('cli.mjs and cli-e2e.test.mjs contain zero em dashes and zero spaced hyphens', () => {

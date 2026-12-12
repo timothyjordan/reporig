@@ -1449,7 +1449,10 @@ async function handleApply(restArgs) {
         effectivePackLicense,
         pack.source,
       );
-      if (compat.status === 'incompatible' || compat.status === 'warning') {
+      if (
+        (compat.status === 'incompatible' || compat.status === 'warning') &&
+        compat.severity !== 'info'
+      ) {
         licenseWarnings.push(compat.message);
       }
     }
@@ -1842,7 +1845,10 @@ async function handleApply(restArgs) {
         effectivePackLicense,
         pack.source,
       );
-      if (compat.status === 'incompatible' || compat.status === 'warning') {
+      if (
+        (compat.status === 'incompatible' || compat.status === 'warning') &&
+        compat.severity !== 'info'
+      ) {
         finalLicenseWarnings.push(compat.message);
       }
     }
