@@ -3087,6 +3087,58 @@ test('TJ-2277 review fixes: vendored selfSkillDir preserves selfLicense/notices 
   assert.equal(offlineSelfUpdate.selfLicense?.copyright, firstSync.selfLicense?.copyright);
   const noticesAfterOfflineSelf = fs.readFileSync(noticesPath, 'utf8');
   assert.equal(noticesAfterOfflineSelf.includes('Apache-2.0 (README only)'), false);
+
+  // Fresh first-run sync from a standalone skills-CLI install copy (no repo checkout or parent LICENSE, no prior selfLicense)
+  const skillsCliRoot = createTempDir(t, 'reporig-skills-cli-only-');
+  const standaloneReporigDir = path.join(skillsCliRoot, 'reporig');
+  const standaloneAuditDir = path.join(skillsCliRoot, 'reporig-audit');
+  fs.cpSync(path.join(REPO_ROOT, 'skills', 'reporig'), standaloneReporigDir, {
+    recursive: true,
+  });
+  fs.cpSync(path.join(REPO_ROOT, 'skills', 'reporig-audit'), standaloneAuditDir, {
+    recursive: true,
+  });
+
+  const freshFileTarget = createTempDir(t, 'reporig-fresh-cli-file-');
+  const freshFileCfg = buildConfigFromPreset('lightweight', {
+    skills: { thirdPartyNotices: 'file', packs: [], spinePrecedence: null },
+  });
+  const freshFileRes = await syncSkillPacks({
+    cwd: freshFileTarget,
+    config: freshFileCfg,
+    selfSkillDir: standaloneReporigDir,
+  });
+  assert.equal(freshFileRes.selfLicense?.spdx, 'Apache-2.0');
+  assert.equal(freshFileRes.selfLicense?.licenseFile, 'LICENSE');
+  assert.ok(freshFileRes.selfLicense?.copyright?.includes('Timothy Jordan'));
+  const freshNotices = fs.readFileSync(
+    path.join(freshFileTarget, '.agents', 'THIRD_PARTY_NOTICES.md'),
+    'utf8',
+  );
+  assert.ok(freshNotices.includes('| `timothyjordan/reporig` |'));
+  assert.equal(freshNotices.includes('Apache-2.0 (README only)'), false);
+  assert.ok(freshNotices.includes('Version 2.0, January 2004'));
+
+  const freshPerSkillTarget = createTempDir(t, 'reporig-fresh-cli-perskill-');
+  const freshPerSkillCfg = buildConfigFromPreset('lightweight', {
+    skills: { thirdPartyNotices: 'per-skill', packs: [], spinePrecedence: null },
+  });
+  const freshPerSkillRes = await syncSkillPacks({
+    cwd: freshPerSkillTarget,
+    config: freshPerSkillCfg,
+    selfSkillDir: standaloneReporigDir,
+  });
+  assert.equal(freshPerSkillRes.selfLicense?.licenseFile, 'LICENSE');
+  assert.equal(
+    fs.existsSync(path.join(freshPerSkillTarget, '.agents', 'skills', 'reporig', 'LICENSE')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(
+      path.join(freshPerSkillTarget, '.agents', 'skills', 'reporig-audit', 'LICENSE'),
+    ),
+    true,
+  );
 });
 
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {

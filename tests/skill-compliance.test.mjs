@@ -766,6 +766,20 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
     false,
     `Expected dogfooded ${THIRD_PARTY_NOTICES_REL_PATH} to be drift-free, got: ${noticesDrift.reasons.join('; ')}`,
   );
+  const rootLicense = fs.readFileSync(path.join(REPO_ROOT, 'LICENSE'), 'utf8');
+  for (const bundledSkillName of ['reporig', 'reporig-audit']) {
+    const skillLicensePath = path.join(REPO_ROOT, 'skills', bundledSkillName, 'LICENSE');
+    assert.equal(
+      fs.existsSync(skillLicensePath),
+      true,
+      `Expected bundled LICENSE to exist at skills/${bundledSkillName}/LICENSE`,
+    );
+    assert.equal(
+      fs.readFileSync(skillLicensePath, 'utf8'),
+      rootLicense,
+      `Expected skills/${bundledSkillName}/LICENSE to match root LICENSE byte-for-byte`,
+    );
+  }
 
   const agentsMd = fs.readFileSync(AGENTS_MD_PATH, 'utf8');
   assert.equal(hasValidReporigFence(agentsMd), true);
