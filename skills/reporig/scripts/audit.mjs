@@ -2,7 +2,12 @@ import { Buffer } from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { CURATED_SKILLS, CURATED_SPINES } from './catalog.mjs';
+import {
+  CURATED_SKILLS,
+  CURATED_SPINES,
+  REPORIG_SELF_LICENSE,
+  SELF_SKILL_NAMES,
+} from './catalog.mjs';
 import { findCaseInsensitiveRootFile } from './inspect.mjs';
 import {
   THIRD_PARTY_NOTICES_REL_PATH,
@@ -1279,6 +1284,38 @@ export function auditRepo(cwd) {
     });
   }
 
+  const hasSelfSkills =
+    SELF_SKILL_NAMES.some((name) =>
+      isFile(path.join(rootDir, '.agents', 'skills', name, 'SKILL.md')),
+    ) || Boolean(parsedConfig.valid && parsedConfig.config?.skills?.selfLicense);
+  if (
+    hasSelfSkills &&
+    !licensingPacks.some((entry) => entry.source === 'timothyjordan/reporig')
+  ) {
+    const selfLicense =
+      (parsedConfig.valid ? parsedConfig.config?.skills?.selfLicense : null) ??
+      REPORIG_SELF_LICENSE;
+    const selfCompat = evaluateLicenseCompatibility(
+      hostLicense,
+      selfLicense,
+      'timothyjordan/reporig',
+    );
+    licensingPacks.push({
+      source: 'timothyjordan/reporig',
+      spdx: selfLicense.spdx ?? REPORIG_SELF_LICENSE.spdx,
+      licenseFile:
+        selfLicense.licenseFile ??
+        (selfLicense.hasLicenseFile ? 'LICENSE' : null),
+      noticeFile:
+        selfLicense.noticeFile ??
+        (selfLicense.hasNoticeFile ? 'NOTICE' : null),
+      compatibility: selfCompat.status,
+      severity: selfCompat.severity,
+      code: selfCompat.code,
+      message: selfCompat.message,
+    });
+  }
+
   const noticesDrift = parsedConfig.valid
     ? checkThirdPartyNoticesDrift(rootDir, parsedConfig.config)
     : { drifted: false, missing: false, reasons: [], requiresSkillSync: false };
@@ -1286,7 +1323,7 @@ export function auditRepo(cwd) {
     thirdPartyNoticesMode === 'file'
       ? isFile(path.join(rootDir, THIRD_PARTY_NOTICES_REL_PATH))
       : thirdPartyNoticesMode === 'per-skill'
-        ? !noticesDrift.missing && configuredPacks.length > 0
+        ? !noticesDrift.missing && (configuredPacks.length > 0 || hasSelfSkills)
         : false;
 
   const incompatiblePacks = licensingPacks.filter(

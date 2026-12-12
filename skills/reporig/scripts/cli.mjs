@@ -8,6 +8,7 @@ import {
   CURATED_SKILLS,
   CURATED_SPINES,
   REPORIG_REPO_URL,
+  REPORIG_SELF_LICENSE,
   REPORIG_VERSION,
   SELF_SKILL_NAMES,
   matchesCatalogCondition,
@@ -1237,6 +1238,46 @@ function removeLegacyFilesOnDisk(cwd, legacyFilesToRemove, mutationFlags) {
   return removed.sort(lexCompare);
 }
 
+function collectConfiguredLicenseWarnings(hostLicense, config, includeSelf = false) {
+  const warnings = [];
+  const packs = Array.isArray(config?.skills?.packs) ? config.skills.packs : [];
+  for (const pack of packs) {
+    const curated = CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source];
+    const effectivePackLicense = pack.license ?? curated?.license ?? null;
+    if (effectivePackLicense) {
+      const compat = evaluateLicenseCompatibility(
+        hostLicense,
+        effectivePackLicense,
+        pack.source,
+      );
+      if (
+        (compat.status === 'incompatible' || compat.status === 'warning') &&
+        compat.severity !== 'info'
+      ) {
+        warnings.push(compat.message);
+      }
+    }
+  }
+  if (
+    includeSelf &&
+    !packs.some((pack) => pack.source === 'timothyjordan/reporig')
+  ) {
+    const selfLicense = config?.skills?.selfLicense ?? REPORIG_SELF_LICENSE;
+    const selfCompat = evaluateLicenseCompatibility(
+      hostLicense,
+      selfLicense,
+      'timothyjordan/reporig',
+    );
+    if (
+      (selfCompat.status === 'incompatible' || selfCompat.status === 'warning') &&
+      selfCompat.severity !== 'info'
+    ) {
+      warnings.push(selfCompat.message);
+    }
+  }
+  return warnings;
+}
+
 async function handleApply(restArgs) {
   const values = parseSubcommandFlags(restArgs, {
     cwd: { type: 'string' },
@@ -1439,24 +1480,14 @@ async function handleApply(restArgs) {
   const eslintWarning = checkEslintIgnoreHygiene(cwd);
   const wouldMarkInternalDirs = listUnmarkedManagedSkills(cwd, config);
   const hostLicense = detectRepoLicense(cwd);
-  const licenseWarnings = [];
-  for (const pack of config.skills.packs) {
-    const curated = CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source];
-    const effectivePackLicense = pack.license ?? curated?.license ?? null;
-    if (effectivePackLicense) {
-      const compat = evaluateLicenseCompatibility(
-        hostLicense,
-        effectivePackLicense,
-        pack.source,
-      );
-      if (
-        (compat.status === 'incompatible' || compat.status === 'warning') &&
-        compat.severity !== 'info'
-      ) {
-        licenseWarnings.push(compat.message);
-      }
-    }
-  }
+  const hasSelfSkillsOnDisk = SELF_SKILL_NAMES.some((name) =>
+    isFile(path.join(cwd, '.agents', 'skills', name, 'SKILL.md')),
+  );
+  const licenseWarnings = collectConfiguredLicenseWarnings(
+    hostLicense,
+    config,
+    !skipSkills || hasSelfSkillsOnDisk || Boolean(config.skills.selfLicense),
+  );
   const noticesMode = config.skills.thirdPartyNotices ?? 'none';
   const existingNoticesText = readTextIfExists(
     path.join(cwd, THIRD_PARTY_NOTICES_REL_PATH),
@@ -1835,24 +1866,14 @@ async function handleApply(restArgs) {
     restorePreApplySnapshot(cwd, preApplySnapshot, mutationFlags);
     throw err;
   }
-  const finalLicenseWarnings = [];
-  for (const pack of persistedConfig.skills.packs) {
-    const curated = CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source];
-    const effectivePackLicense = pack.license ?? curated?.license ?? null;
-    if (effectivePackLicense) {
-      const compat = evaluateLicenseCompatibility(
-        hostLicense,
-        effectivePackLicense,
-        pack.source,
-      );
-      if (
-        (compat.status === 'incompatible' || compat.status === 'warning') &&
-        compat.severity !== 'info'
-      ) {
-        finalLicenseWarnings.push(compat.message);
-      }
-    }
-  }
+  const hasFinalSelfSkills = SELF_SKILL_NAMES.some((name) =>
+    isFile(path.join(cwd, '.agents', 'skills', name, 'SKILL.md')),
+  );
+  const finalLicenseWarnings = collectConfiguredLicenseWarnings(
+    hostLicense,
+    persistedConfig,
+    !skipSkills || hasFinalSelfSkills || Boolean(persistedConfig.skills.selfLicense),
+  );
   const finalWarnings = [
     ...agentsMdWarnings,
     ...(claudeBridgeDisabledWarning ? [claudeBridgeDisabledWarning] : []),
@@ -2204,6 +2225,17 @@ async function handleUpdateSkills(restArgs) {
     'utf8',
   );
 
+  const hostLicense = detectRepoLicense(cwd);
+  const hasSelfSkillsAfterUpdate =
+    SELF_SKILL_NAMES.some((name) =>
+      isFile(path.join(cwd, '.agents', 'skills', name, 'SKILL.md')),
+    ) || Boolean(nextValidation.value.skills.selfLicense);
+  const licenseWarnings = collectConfiguredLicenseWarnings(
+    hostLicense,
+    nextValidation.value,
+    hasSelfSkillsAfterUpdate,
+  );
+
   writeJson(
     {
       ok: true,
@@ -2212,6 +2244,7 @@ async function handleUpdateSkills(restArgs) {
       updatedSources: updateResult.updatedSources,
       selfUpdated: updateResult.selfUpdated,
       thirdPartyNotices: updateResult.thirdPartyNotices,
+      licenseWarnings,
     },
     0,
   );

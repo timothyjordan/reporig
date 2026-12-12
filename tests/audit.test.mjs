@@ -598,6 +598,60 @@ test('TJ-2277: auditRepo reports license compatibility status and missing third-
     assert.ok(findingIds.includes('missing-pack-license'));
     assert.ok(findingIds.includes('missing-third-party-notices'));
   });
+
+  withTempDir('reporig-audit-gpl2-self-conflict-', (dir) => {
+    const config = buildConfigFromPreset('lightweight', {
+      skills: {
+        thirdPartyNotices: 'file',
+        packs: [],
+        spinePrecedence: null,
+      },
+    });
+    const scaffolded = applyAgentsMd({ existingContent: null, config });
+    writeFiles(dir, {
+      LICENSE:
+        'GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n\nCopyright (C) 1989, 1991 Free Software Foundation, Inc.\n',
+      '.agents/reporig.json': JSON.stringify(config, null, 2),
+      '.agents/skills/reporig/SKILL.md':
+        '---\nname: reporig\ndescription: Rig repos.\nmetadata:\n  internal: true\n---\n# reporig\n',
+      'AGENTS.md': scaffolded.content,
+      'CLAUDE.md': '@AGENTS.md\n',
+    });
+
+    const report = auditRepo(dir);
+    assert.equal(report.licensing.hostLicense.spdx, 'GPL-2.0-only');
+    const selfEntry = report.licensing.packs.find(
+      (p) => p.source === 'timothyjordan/reporig',
+    );
+    assert.ok(selfEntry, 'Expected timothyjordan/reporig in licensing.packs');
+    assert.equal(selfEntry.compatibility, 'incompatible');
+    assert.equal(selfEntry.code, 'copyleft-version-conflict');
+    const incompatibleFinding = report.findings.find(
+      (f) => f.id === 'incompatible-pack-license',
+    );
+    assert.ok(incompatibleFinding, 'Expected incompatible-pack-license finding');
+    assert.match(incompatibleFinding.detail, /timothyjordan\/reporig/);
+
+    const dryRunOut = execFileSync(
+      process.execPath,
+      [
+        CLI_PATH,
+        'apply',
+        '--cwd',
+        dir,
+        '--config',
+        path.join(dir, '.agents', 'reporig.json'),
+        '--dry-run',
+      ],
+      { encoding: 'utf8', timeout: 15000 },
+    );
+    const dryRunParsed = JSON.parse(dryRunOut);
+    assert.equal(dryRunParsed.ok, true);
+    assert.ok(
+      dryRunParsed.licenseWarnings.some((w) => w.includes('timothyjordan/reporig')),
+      'Expected apply --dry-run licenseWarnings to flag timothyjordan/reporig on GPL-2.0-only host',
+    );
+  });
 });
 
 test('cli.mjs audit succeeds on reporig repository itself with clean licensing status and obeys prose style rules', () => {

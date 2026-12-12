@@ -4,6 +4,7 @@ import path from 'node:path';
 import {
   CURATED_SKILLS,
   CURATED_SPINES,
+  REPORIG_SELF_LICENSE,
   SELF_SKILL_NAMES,
 } from './catalog.mjs';
 
@@ -1973,6 +1974,10 @@ export function evaluateCatalogCompatibility(hostLicense, curatedSpines, curated
   const allEntries = [
     ...Object.values(curatedSpines ?? {}),
     ...Object.values(curatedSkills ?? {}),
+    {
+      source: 'timothyjordan/reporig',
+      license: REPORIG_SELF_LICENSE,
+    },
   ];
 
   for (const entry of allEntries) {

@@ -12,6 +12,7 @@ import {
   classifyLicenseFamily,
   detectReadmeLicense,
   detectRepoLicense,
+  evaluateCatalogCompatibility,
   evaluateLicenseCompatibility,
   extractCopyrightLines,
   filterRelevantNoticeContent,
@@ -1231,6 +1232,24 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
   );
   assert.equal(dualInGpl2Only.status, 'notice');
   assert.equal(dualInGpl2Only.code, 'permissive-attribution');
+
+  const gpl2Advisories = evaluateCatalogCompatibility(gpl2OnlyHost, {}, {});
+  const selfGpl2Advisory = gpl2Advisories.find(
+    (a) => a.source === 'timothyjordan/reporig',
+  );
+  assert.ok(selfGpl2Advisory, 'Expected timothyjordan/reporig advisory on GPL-2.0-only host');
+  assert.equal(selfGpl2Advisory.status, 'incompatible');
+  assert.equal(selfGpl2Advisory.code, 'copyleft-version-conflict');
+
+  const apacheHostAdvisories = evaluateCatalogCompatibility(
+    { spdx: 'Apache-2.0', source: 'LICENSE', isOpenSource: true },
+    {},
+    {},
+  );
+  assert.equal(
+    apacheHostAdvisories.some((a) => a.source === 'timothyjordan/reporig'),
+    false,
+  );
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {
