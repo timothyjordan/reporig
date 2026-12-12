@@ -101,3 +101,49 @@ test('README.md and AGENTS.md link open-source docs and keep reporig self-audit 
   assert.ok(audit.tier1.agentsMd.totalLines <= 100, `Expected AGENTS.md <= 100 lines, got ${audit.tier1.agentsMd.totalLines}`);
   assert.ok(audit.tier1.agentsMd.managedLines <= 85, `Expected managed block <= 85 lines, got ${audit.tier1.agentsMd.managedLines}`);
 });
+
+test('GitHub issue forms, PR template, CODEOWNERS, and dependabot.yml exist and obey repo conventions', () => {
+  const githubFiles = [
+    '.github/ISSUE_TEMPLATE/bug_report.yml',
+    '.github/ISSUE_TEMPLATE/feature_request.yml',
+    '.github/ISSUE_TEMPLATE/skill_pack_request.yml',
+    '.github/ISSUE_TEMPLATE/config.yml',
+    '.github/PULL_REQUEST_TEMPLATE.md',
+    '.github/CODEOWNERS',
+    '.github/dependabot.yml',
+  ];
+
+  for (const relPath of githubFiles) {
+    const absPath = path.join(REPO_ROOT, relPath);
+    assert.equal(fs.existsSync(absPath), true, `Missing required GitHub file: ${relPath}`);
+    assertProseHygiene(relPath, fs.readFileSync(absPath, 'utf8'));
+  }
+
+  const bugForm = readRepoFile('.github/ISSUE_TEMPLATE/bug_report.yml');
+  assert.match(bugForm, /^name:\s+Bug report/m);
+  assert.match(bugForm, /security\/advisories\/new/);
+
+  const featureForm = readRepoFile('.github/ISSUE_TEMPLATE/feature_request.yml');
+  assert.match(featureForm, /^name:\s+Feature request/m);
+
+  const packForm = readRepoFile('.github/ISSUE_TEMPLATE/skill_pack_request.yml');
+  assert.match(packForm, /^name:\s+Curated skill pack request/m);
+  assert.match(packForm, /MIT, Apache-2\.0, BSD, or ISC/);
+
+  const configYml = readRepoFile('.github/ISSUE_TEMPLATE/config.yml');
+  assert.match(configYml, /blank_issues_enabled:\s*false/);
+  assert.match(configYml, /security\/advisories\/new/);
+
+  const prTemplate = readRepoFile('.github/PULL_REQUEST_TEMPLATE.md');
+  assert.match(prTemplate, /Conventional Commits/);
+  assert.match(prTemplate, /npm test/);
+
+  const codeowners = readRepoFile('.github/CODEOWNERS');
+  assert.match(codeowners, /^\*\s+@timothyjordan\s*$/m);
+
+  const dependabot = readRepoFile('.github/dependabot.yml');
+  assert.match(dependabot, /package-ecosystem:\s*"github-actions"/);
+  assert.match(dependabot, /package-ecosystem:\s*"npm"/);
+  assert.match(dependabot, /directory:\s*"\/site"/);
+});
+
