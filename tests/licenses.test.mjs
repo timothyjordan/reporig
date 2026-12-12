@@ -888,6 +888,85 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     assert.equal(inspected.metadata.licenseFile, null);
     assert.equal(inspected.metadata.spdx, 'unknown');
   });
+
+  // 14. Legacy pack without pack.license field still triggers drift when curated entry expects verbatim LICENSE text
+  withTempDir('reporig-legacy-pack-missing-text-drift-', (dir) => {
+    const renderedMissingText = renderThirdPartyNotices({
+      entries: [
+        {
+          source: 'obra/superpowers',
+          url: 'https://github.com/obra/superpowers.git',
+          commitSha: '22f0b463e7a5e579904dd6211a520321035526f7',
+          installedDirs: ['brainstorming'],
+          license: { spdx: 'MIT', licenseFile: 'LICENSE', noticeFile: null, copyright: null },
+          licenseText: null,
+          noticeText: null,
+        },
+      ],
+    });
+    writeFiles(dir, { [THIRD_PARTY_NOTICES_REL_PATH]: renderedMissingText });
+    const legacyDrift = checkThirdPartyNoticesDrift(dir, {
+      skills: {
+        thirdPartyNotices: 'file',
+        packs: [
+          {
+            source: 'obra/superpowers',
+            url: 'https://github.com/obra/superpowers.git',
+            kind: 'spine',
+            installedDirs: ['brainstorming'],
+            commitSha: '22f0b463e7a5e579904dd6211a520321035526f7',
+          },
+        ],
+      },
+    });
+    assert.equal(legacyDrift.drifted, true);
+    assert.equal(legacyDrift.requiresSkillSync, true);
+  });
+
+  // 15. Empty/whitespace-only LICENSE and NOTICE files are omitted from metadata so drift checks never loop
+  withTempDir('reporig-empty-license-and-notice-', (dir) => {
+    writeFiles(dir, {
+      LICENSE: '   \n\t\n',
+      NOTICE: '   \n',
+      'skills/demo/SKILL.md': '---\nname: demo\n---\n',
+    });
+    const inspected = inspectUpstreamPackLicense(dir, {
+      skillSourceDirs: ['skills/demo'],
+    });
+    assert.equal(inspected.metadata.licenseFile, null);
+    assert.equal(inspected.metadata.noticeFile, null);
+    assert.equal(inspected.licenseText, null);
+    assert.equal(inspected.noticeText, null);
+  });
+
+  // 16. Multi-plugin ancestor NOTICE files are all collected, labeled in pack noticeText, and mapped per-skill
+  withTempDir('reporig-multi-plugin-notices-', (dir) => {
+    writeFiles(dir, {
+      'plugins/a/LICENSE': APACHE_TEXT,
+      'plugins/a/NOTICE': 'Attribution for Plugin A (Author A).\n',
+      'plugins/a/skills/x/SKILL.md': '---\nname: x\n---\n',
+      'plugins/b/LICENSE': APACHE_TEXT,
+      'plugins/b/NOTICE': 'Attribution for Plugin B (Author B).\n',
+      'plugins/b/skills/y/SKILL.md': '---\nname: y\n---\n',
+    });
+    const inspected = inspectUpstreamPackLicense(dir, {
+      skillSourceDirs: ['plugins/a/skills/x', 'plugins/b/skills/y'],
+    });
+    assert.ok(inspected.noticeText.includes('plugins/a/NOTICE'));
+    assert.ok(inspected.noticeText.includes('Author A'));
+    assert.ok(inspected.noticeText.includes('plugins/b/NOTICE'));
+    assert.ok(inspected.noticeText.includes('Author B'));
+    assert.ok(
+      inspected.perSkillLicenses.get('plugins/a/skills/x')?.noticeText?.includes('Author A'),
+    );
+    assert.equal(
+      inspected.perSkillLicenses.get('plugins/a/skills/x')?.noticeText?.includes('Author B'),
+      false,
+    );
+    assert.ok(
+      inspected.perSkillLicenses.get('plugins/b/skills/y')?.noticeText?.includes('Author B'),
+    );
+  });
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {
