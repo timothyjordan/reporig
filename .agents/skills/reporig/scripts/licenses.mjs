@@ -905,6 +905,24 @@ export function detectRepoLicense(rootDir, manifests = {}) {
   const licenseFilename = licenseFiles[0] ?? null;
   let fallbackSource = licenseFilename;
 
+  if (
+    licenseFiles.length > 0 &&
+    licenseFiles.every((name) => NON_CODE_SCOPED_LICENSE_RE.test(name))
+  ) {
+    const manifestResult = resolveManifestLicense(
+      resolvedRoot,
+      manifests,
+      realRoot,
+    );
+    if (manifestResult) {
+      return {
+        spdx: manifestResult.spdx,
+        source: manifestResult.source,
+        isOpenSource: isOpenSourceSpdx(manifestResult.spdx),
+      };
+    }
+  }
+
   if (licenseFilename) {
     if (licenseFiles.length > 1 && licenseFileRank(licenseFilename) > 2) {
       const firstCodeFile =

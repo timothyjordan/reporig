@@ -1107,6 +1107,31 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     assert.equal(hostWithManifest.isOpenSource, true);
   });
 
+  withTempDir('reporig-docs-only-root-with-manifest-', (dir) => {
+    writeFiles(dir, {
+      'LICENSE-docs':
+        'Creative Commons Attribution-ShareAlike 4.0 International\nhttps://creativecommons.org/licenses/by-sa/4.0/\n',
+    });
+    const docsOnlyNoManifest = detectRepoLicense(dir);
+    assert.equal(docsOnlyNoManifest.spdx, 'CC-BY-SA-4.0');
+    assert.equal(docsOnlyNoManifest.source, 'LICENSE-docs');
+
+    writeFiles(dir, {
+      'package.json': JSON.stringify({ name: 'demo', license: 'MIT' }),
+    });
+    const docsOnlyWithManifest = detectRepoLicense(dir);
+    assert.equal(docsOnlyWithManifest.spdx, 'MIT');
+    assert.equal(docsOnlyWithManifest.source, 'package.json');
+
+    writeFiles(dir, {
+      'LICENSE-assets':
+        'Creative Commons Attribution 4.0 International\nhttps://creativecommons.org/licenses/by/4.0/\n',
+    });
+    const multiDocsWithManifest = detectRepoLicense(dir);
+    assert.equal(multiDocsWithManifest.spdx, 'MIT');
+    assert.equal(multiDocsWithManifest.source, 'package.json');
+  });
+
   // 21. Symlink escape guard: symlinks pointing outside the clone root are rejected while in-repo symlinks remain readable
   withTempDir('reporig-symlink-outside-secret-', (outsideDir) => {
     const secretLicensePath = path.join(outsideDir, 'secret-env');
