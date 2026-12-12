@@ -6,10 +6,12 @@ import { promisify } from 'node:util';
 import {
   CURATED_SKILLS,
   CURATED_SPINES,
+  RETIRED_PACKS,
   SPINE_STAGES,
   REPORIG_REPO_URL,
   REPORIG_SELF_LICENSE,
   SELF_SKILL_NAMES,
+  lookupKnownPackEntry,
   lookupKnownPackLicense,
 } from './catalog.mjs';
 import {
@@ -2022,7 +2024,7 @@ async function vendorSelfSkillDirectory(selfSkillDir, skillsRootDir, options = {
 }
 
 function discoverAndFilterPackSkills(cloneDir, pack, allPacks, spinePrecedence) {
-  const curatedEntry = CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source];
+  const curatedEntry = lookupKnownPackEntry(pack.source);
   const includePaths = pack.includePaths ?? curatedEntry?.includePaths ?? [];
   const excludePaths = pack.excludePaths ?? curatedEntry?.excludePaths ?? [];
   const fallbackName = extractFallbackNameFromPack(pack);
@@ -2123,8 +2125,8 @@ function collectKnownCatalogSkillsForPacks(configuredPacks, spinePrecedence) {
           known.add(item.name);
         }
       }
-    } else if (CURATED_SKILLS[source]) {
-      const curatedSkill = CURATED_SKILLS[source];
+    } else if (CURATED_SKILLS[source] || RETIRED_PACKS[source]) {
+      const curatedSkill = CURATED_SKILLS[source] ?? RETIRED_PACKS[source];
       const baseNames =
         Array.isArray(curatedSkill.skillNames) && curatedSkill.skillNames.length > 0
           ? curatedSkill.skillNames

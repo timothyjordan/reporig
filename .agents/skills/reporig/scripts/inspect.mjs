@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CURATED_SKILLS, CURATED_SPINES, SELF_SKILL_NAMES } from './catalog.mjs';
+import {
+  CURATED_SKILLS,
+  CURATED_SPINES,
+  RETIRED_PACKS,
+  SELF_SKILL_NAMES,
+} from './catalog.mjs';
 import {
   detectRepoLicense,
   evaluateCatalogCompatibility,
@@ -1360,16 +1365,20 @@ function resolvePackMetaFromLock(source, sourceType, sourceUrl, skillName) {
       kind: 'spine',
     };
   }
-  if (CURATED_SKILLS[source]) {
+  if (CURATED_SKILLS[source] || RETIRED_PACKS[source]) {
+    const entry = CURATED_SKILLS[source] ?? RETIRED_PACKS[source];
     return {
       source,
-      url: CURATED_SKILLS[source].url,
-      kind: CURATED_SKILLS[source].kind,
+      url: entry.url,
+      kind: entry.kind,
     };
   }
 
   if (typeof skillName === 'string' && skillName.length > 0 && !source.includes('#')) {
-    const matchingSubpacks = Object.values(CURATED_SKILLS).filter((pack) => {
+    const matchingSubpacks = [
+      ...Object.values(CURATED_SKILLS),
+      ...Object.values(RETIRED_PACKS),
+    ].filter((pack) => {
       if (typeof pack?.source !== 'string' || !pack.source.includes('#')) {
         return false;
       }

@@ -714,30 +714,72 @@ export const CURATED_SKILLS = {
   },
 };
 
-export const LEGACY_PACK_LICENSES = {
+export const RETIRED_PACKS = {
   'trailofbits/skills#appsec': {
-    spdx: 'CC-BY-SA-4.0',
-    hasLicenseFile: true,
-    hasNoticeFile: false,
-    notes:
-      'Removed from curated catalog due to CC-BY-SA-4.0 ShareAlike terms; incompatible with permissive OSS repositories when vendored SKILL.md files are modified (metadata.internal: true).',
+    source: 'trailofbits/skills#appsec',
+    url: 'https://github.com/trailofbits/skills.git',
+    kind: 'verification',
+    license: {
+      spdx: 'CC-BY-SA-4.0',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes:
+        'Removed from curated catalog due to CC-BY-SA-4.0 ShareAlike terms; incompatible with permissive OSS repositories when vendored SKILL.md files are modified (metadata.internal: true).',
+    },
+    includePaths: [
+      'plugins/differential-review/skills/**',
+      'plugins/sharp-edges/skills/**',
+      'plugins/property-based-testing/skills/**',
+      'plugins/supply-chain-risk-auditor/skills/**',
+      'plugins/spec-to-code-compliance/skills/**',
+      'plugins/fp-check/skills/**',
+      'plugins/static-analysis/skills/**',
+    ],
+    excludePaths: [],
+    skillNames: [
+      'codeql',
+      'differential-review',
+      'fp-check',
+      'property-based-testing',
+      'sarif-parsing',
+      'semgrep',
+      'sharp-edges',
+      'spec-to-code-compliance',
+      'supply-chain-risk-auditor',
+    ],
   },
   'trailofbits/skills#modern-python': {
-    spdx: 'CC-BY-SA-4.0',
-    hasLicenseFile: true,
-    hasNoticeFile: false,
-    notes:
-      'Removed from curated catalog due to CC-BY-SA-4.0 ShareAlike terms; incompatible with permissive OSS repositories when vendored SKILL.md files are modified (metadata.internal: true).',
+    source: 'trailofbits/skills#modern-python',
+    url: 'https://github.com/trailofbits/skills.git',
+    kind: 'craft',
+    license: {
+      spdx: 'CC-BY-SA-4.0',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes:
+        'Removed from curated catalog due to CC-BY-SA-4.0 ShareAlike terms; incompatible with permissive OSS repositories when vendored SKILL.md files are modified (metadata.internal: true).',
+    },
+    includePaths: ['plugins/modern-python/skills/**'],
+    excludePaths: [],
+    skillNames: ['modern-python'],
   },
 };
 
-export function lookupKnownPackLicense(source) {
+export const LEGACY_PACK_LICENSES = Object.fromEntries(
+  Object.entries(RETIRED_PACKS).map(([source, entry]) => [source, entry.license]),
+);
+
+export function lookupKnownPackEntry(source) {
   return (
-    CURATED_SPINES[source]?.license ??
-    CURATED_SKILLS[source]?.license ??
-    LEGACY_PACK_LICENSES[source] ??
+    CURATED_SPINES[source] ??
+    CURATED_SKILLS[source] ??
+    RETIRED_PACKS[source] ??
     null
   );
+}
+
+export function lookupKnownPackLicense(source) {
+  return lookupKnownPackEntry(source)?.license ?? null;
 }
 
 const FULL_AUTONOMY_BOUNDARIES = {

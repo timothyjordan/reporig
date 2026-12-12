@@ -3365,6 +3365,76 @@ test('TJ-2277 review fixes: vendored selfSkillDir preserves selfLicense/notices 
   assert.equal(driftAfterNoticeOnly.drifted, false);
 });
 
+test('TJ-2277: retired Trail of Bits packs without explicit includePaths preserve exact subpack path filters on sync and update', async (t) => {
+  const sharedTobRepo = createGitFixtureRepo(t, 'tob-retired-legacy-', {
+    'plugins/differential-review/skills/differential-review/SKILL.md':
+      '---\nname: differential-review\ndescription: Diff review\n---\n# Diff Review\n',
+    'plugins/sharp-edges/skills/sharp-edges/SKILL.md':
+      '---\nname: sharp-edges\ndescription: Sharp edges\n---\n# Sharp Edges\n',
+    'plugins/modern-python/skills/modern-python/SKILL.md':
+      '---\nname: modern-python\ndescription: Modern Python\n---\n# Modern Python\n',
+    'plugins/unrelated-other/skills/unrelated-skill/SKILL.md':
+      '---\nname: unrelated-skill\ndescription: Unrelated\n---\n# Unrelated\n',
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-retired-legacy-target-');
+  const legacyCfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'trailofbits/skills#appsec',
+            url: sharedTobRepo.url,
+            kind: 'verification',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+          {
+            source: 'trailofbits/skills#modern-python',
+            url: sharedTobRepo.url,
+            kind: 'craft',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+        ],
+        spinePrecedence: null,
+        thirdPartyNotices: 'none',
+      },
+    }),
+  ).value;
+
+  const synced = await syncSkillPacks({ cwd: targetRepo, config: legacyCfg });
+  assert.deepEqual(synced.packs[0].installedDirs, ['differential-review', 'sharp-edges']);
+  assert.deepEqual(synced.packs[1].installedDirs, ['modern-python']);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'unrelated-skill')),
+    false,
+    'Unrelated plugin skills must not be installed when retired pack omits includePaths',
+  );
+
+  // Advance upstream commit and run updateInstalledPacks to confirm updates also keep subpack scoping
+  fs.writeFileSync(
+    path.join(sharedTobRepo.repoDir, 'plugins/differential-review/skills/differential-review/SKILL.md'),
+    '---\nname: differential-review\ndescription: Diff review v2\n---\n# Diff Review v2\n',
+    'utf8',
+  );
+  gitRun(sharedTobRepo.repoDir, ['add', '-A']);
+  gitRun(sharedTobRepo.repoDir, ['commit', '-m', 'update differential-review']);
+
+  const updated = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: { ...legacyCfg, skills: { ...legacyCfg.skills, packs: synced.packs } },
+  });
+  assert.deepEqual(updated.packs[0].installedDirs, ['differential-review', 'sharp-edges']);
+  assert.deepEqual(updated.packs[1].installedDirs, ['modern-python']);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'unrelated-skill')),
+    false,
+  );
+});
+
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'skills-manager.mjs'),
