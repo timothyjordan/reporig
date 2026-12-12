@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { REPORIG_VERSION } from './catalog.mjs';
+import {
+  CURATED_SKILLS,
+  CURATED_SPINES,
+  REPORIG_VERSION,
+} from './catalog.mjs';
+import { isPackCompatibleForDefault } from './licenses.mjs';
 import { validateConfig } from './schema.mjs';
 
 const RESERVED_PROFILE_NAMES = new Set([
@@ -264,6 +269,46 @@ export function adaptPreferencesForInspection(preferences, inspection) {
       to: 'playwright',
       reason: 'Playwright detected in repository.',
     });
+  }
+
+  const hostLicense = isPlainObject(inspection.license)
+    ? inspection.license
+    : null;
+  if (hostLicense) {
+    if (
+      hostLicense.isOpenSource === true &&
+      normalized.skills.thirdPartyNotices === 'none'
+    ) {
+      normalized.skills.thirdPartyNotices = 'file';
+      adaptations.push({
+        field: 'skills.thirdPartyNotices',
+        from: 'none',
+        to: 'file',
+        reason: `Open-source repository license detected (${hostLicense.spdx}).`,
+      });
+    }
+
+    const keptPacks = [];
+    for (const pack of normalized.skills.packs) {
+      const curated = CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source];
+      if (curated && !isPackCompatibleForDefault(hostLicense, curated)) {
+        adaptations.push({
+          field: 'skills.packs',
+          from: pack.source,
+          to: null,
+          reason: `Excluded ${pack.source} (${curated.license?.spdx ?? 'incompatible'}) due to license incompatibility with ${hostLicense.spdx}.`,
+        });
+        continue;
+      }
+      keptPacks.push(pack);
+    }
+    if (keptPacks.length !== normalized.skills.packs.length) {
+      normalized.skills.packs = keptPacks;
+      const keptSpines = keptPacks.filter((p) => p.kind === 'spine');
+      if (keptSpines.length <= 1) {
+        normalized.skills.spinePrecedence = null;
+      }
+    }
   }
 
   return {

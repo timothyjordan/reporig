@@ -1125,27 +1125,156 @@ function findPackLocalFile(cloneDir, skillSourceDirs, regex, rankFn) {
   return null;
 }
 
+function collectPackLicenseCandidates(cloneDir, skillSourceDirs) {
+  const resolvedRoot = path.resolve(cloneDir);
+  const rootLicense = findBestMatchingFileInDir(
+    resolvedRoot,
+    LICENSE_FILE_RE,
+    licenseFileRank,
+  );
+  if (skillSourceDirs.length === 0) {
+    return rootLicense ? [rootLicense] : [];
+  }
+
+  const candidateRelPaths = new Set();
+  for (const rawDir of skillSourceDirs) {
+    const relDir = toPosixPath(rawDir);
+    if (!relDir) {
+      if (rootLicense) {
+        candidateRelPaths.add(rootLicense);
+      }
+      continue;
+    }
+    let foundLocal = null;
+    let currentRel = relDir;
+    while (currentRel && currentRel !== '.') {
+      const fullDir = path.join(resolvedRoot, currentRel);
+      const found = findBestMatchingFileInDir(
+        fullDir,
+        LICENSE_FILE_RE,
+        licenseFileRank,
+      );
+      if (found) {
+        foundLocal = `${currentRel}/${found}`;
+        break;
+      }
+      const parent = path.posix.dirname(currentRel);
+      if (parent === currentRel || parent === '.') {
+        break;
+      }
+      currentRel = parent;
+    }
+    if (foundLocal) {
+      candidateRelPaths.add(foundLocal);
+    } else if (rootLicense) {
+      candidateRelPaths.add(rootLicense);
+    }
+  }
+
+  return [...candidateRelPaths].sort(lexCompare);
+}
+
+function licenseRestrictivenessRank(spdx) {
+  if (spdx === 'proprietary') return 6;
+  const family = classifyLicenseFamily(spdx);
+  if (family === 'non-commercial') return 5;
+  if (family === 'non-oss') {
+    return spdx === 'unknown' || spdx === 'unlicensed' ? 2 : 6;
+  }
+  if (family === 'strong-copyleft') return 4;
+  if (family === 'share-alike') return 3;
+  if (family === 'weak-copyleft') return 1;
+  return 0;
+}
+
 export function inspectUpstreamPackLicense(cloneDir, options = {}) {
   const resolvedRoot = path.resolve(cloneDir);
   const skillSourceDirs = Array.isArray(options.skillSourceDirs)
     ? options.skillSourceDirs.map(toPosixPath)
     : [];
 
-  // 1. Prefer pack-local LICENSE* / COPYING* file when present, then repo root
-  let licenseRelPath = findPackLocalFile(
+  // 1. Inspect every LICENSE* / COPYING* file covering kept skills and keep the most restrictive one when skills use mixed licenses
+  const licenseCandidates = collectPackLicenseCandidates(
     resolvedRoot,
     skillSourceDirs,
-    LICENSE_FILE_RE,
-    licenseFileRank,
   );
-  if (!licenseRelPath) {
-    const rootLicense = findBestMatchingFileInDir(
-      resolvedRoot,
-      LICENSE_FILE_RE,
-      licenseFileRank,
-    );
-    if (rootLicense) {
-      licenseRelPath = rootLicense;
+
+  let licenseRelPath = null;
+  let spdx = 'unknown';
+  let copyright = null;
+  let licenseText = null;
+  let noticeText = null;
+
+  if (licenseCandidates.length > 0) {
+    const evaluatedCandidates = [];
+    for (const relPath of licenseCandidates) {
+      const rawLicenseText = readTextIfExists(path.join(resolvedRoot, relPath));
+      if (rawLicenseText === null) {
+        continue;
+      }
+      const trimmedText = rawLicenseText.replace(/\r\n/g, '\n').trim();
+      let candidateSpdx = identifyLicenseFromText(trimmedText);
+      if (
+        /^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(candidateSpdx) &&
+        (!relPath.includes('/') || licenseCandidates.length === 1)
+      ) {
+        const expectedOrLater = candidateSpdx.replace(/-only$/, '-or-later');
+        const manifestResult = resolveManifestLicense(resolvedRoot);
+        if (manifestResult && manifestResult.spdx === expectedOrLater) {
+          candidateSpdx = expectedOrLater;
+        }
+      }
+      evaluatedCandidates.push({
+        relPath,
+        spdx: candidateSpdx,
+        rank: licenseRestrictivenessRank(candidateSpdx),
+        copyright: extractCopyrightLines(trimmedText),
+        licenseText: trimmedText,
+      });
+    }
+    if (evaluatedCandidates.length > 0) {
+      evaluatedCandidates.sort((a, b) => {
+        if (a.rank !== b.rank) {
+          return a.rank > b.rank ? -1 : 1;
+        }
+        return lexCompare(a.relPath, b.relPath);
+      });
+      let chosen = evaluatedCandidates[0];
+      const uniqueSpdx = new Set(evaluatedCandidates.map((c) => c.spdx));
+      if (uniqueSpdx.size === 1 && evaluatedCandidates.length > 1) {
+        const rootLicense = findBestMatchingFileInDir(
+          resolvedRoot,
+          LICENSE_FILE_RE,
+          licenseFileRank,
+        );
+        if (rootLicense) {
+          const rawRoot = readTextIfExists(path.join(resolvedRoot, rootLicense));
+          if (rawRoot !== null) {
+            const trimmedRoot = rawRoot.replace(/\r\n/g, '\n').trim();
+            let rootSpdx = identifyLicenseFromText(trimmedRoot);
+            if (/^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(rootSpdx)) {
+              const expectedOrLater = rootSpdx.replace(/-only$/, '-or-later');
+              const manifestResult = resolveManifestLicense(resolvedRoot);
+              if (manifestResult && manifestResult.spdx === expectedOrLater) {
+                rootSpdx = expectedOrLater;
+              }
+            }
+            if (rootSpdx === chosen.spdx) {
+              chosen = {
+                relPath: rootLicense,
+                spdx: rootSpdx,
+                rank: chosen.rank,
+                copyright: extractCopyrightLines(trimmedRoot) ?? chosen.copyright,
+                licenseText: trimmedRoot,
+              };
+            }
+          }
+        }
+      }
+      licenseRelPath = chosen.relPath;
+      spdx = chosen.spdx;
+      copyright = chosen.copyright;
+      licenseText = chosen.licenseText;
     }
   }
 
@@ -1164,27 +1293,6 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
     );
     if (rootNotice) {
       noticeRelPath = rootNotice;
-    }
-  }
-
-  let spdx = 'unknown';
-  let copyright = null;
-  let licenseText = null;
-  let noticeText = null;
-
-  if (licenseRelPath) {
-    const rawLicenseText = readTextIfExists(path.join(resolvedRoot, licenseRelPath));
-    if (rawLicenseText !== null) {
-      licenseText = rawLicenseText.replace(/\r\n/g, '\n').trim();
-      spdx = identifyLicenseFromText(licenseText);
-      if (/^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(spdx)) {
-        const expectedOrLater = spdx.replace(/-only$/, '-or-later');
-        const manifestResult = resolveManifestLicense(resolvedRoot);
-        if (manifestResult && manifestResult.spdx === expectedOrLater) {
-          spdx = expectedOrLater;
-        }
-      }
-      copyright = extractCopyrightLines(licenseText);
     }
   }
 
@@ -1821,6 +1929,19 @@ export function checkThirdPartyNoticesDrift(cwd, config) {
 
   // mode === 'file'
   if (!hasAnyVendored) {
+    if (
+      existingContent !== null &&
+      existingContent.includes(THIRD_PARTY_NOTICES_MARKER)
+    ) {
+      return {
+        drifted: true,
+        missing: false,
+        reasons: [
+          'Managed .agents/THIRD_PARTY_NOTICES.md exists with no vendored packs or skills.',
+        ],
+        requiresSkillSync: false,
+      };
+    }
     return {
       drifted: false,
       missing: false,

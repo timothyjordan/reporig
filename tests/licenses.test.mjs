@@ -766,6 +766,52 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     assert.equal(packInspected.metadata.spdx, 'MIT');
     assert.equal(packInspected.metadata.licenseFile, 'LICENSE-MIT');
   });
+
+  // 8. Mixed per-skill licenses (Apache-2.0 + proprietary, or local MIT + root GPL-3.0) pick the most restrictive license
+  withTempDir('reporig-mixed-per-skill-licenses-', (dir) => {
+    writeFiles(dir, {
+      'skills/a/SKILL.md': '---\nname: a\n---\n',
+      'skills/a/LICENSE.txt': APACHE_TEXT,
+      'skills/b/SKILL.md': '---\nname: b\n---\n',
+      'skills/b/LICENSE.txt': 'Copyright (c) 2026 Proprietary Corp. All rights reserved.\n',
+    });
+    const inspected = inspectUpstreamPackLicense(dir, {
+      skillSourceDirs: ['skills/a', 'skills/b'],
+    });
+    assert.equal(inspected.metadata.spdx, 'proprietary');
+    assert.equal(inspected.metadata.licenseFile, 'skills/b/LICENSE.txt');
+    const compat = evaluateLicenseCompatibility(mitHost, inspected.metadata, 'acme/mixed');
+    assert.equal(compat.status, 'incompatible');
+    assert.equal(compat.code, 'proprietary-in-oss');
+  });
+
+  withTempDir('reporig-mixed-local-and-root-license-', (dir) => {
+    writeFiles(dir, {
+      LICENSE: fullGpl3,
+      'skills/a/SKILL.md': '---\nname: a\n---\n',
+      'skills/a/LICENSE.txt': MIT_TEXT,
+      'skills/b/SKILL.md': '---\nname: b\n---\n',
+    });
+    const inspected = inspectUpstreamPackLicense(dir, {
+      skillSourceDirs: ['skills/a', 'skills/b'],
+    });
+    assert.equal(inspected.metadata.spdx, 'GPL-3.0-only');
+    assert.equal(inspected.metadata.licenseFile, 'LICENSE');
+  });
+
+  // 9. Stale managed THIRD_PARTY_NOTICES.md in file mode with zero vendored packs/skills reports drift
+  withTempDir('reporig-stale-empty-notices-', (dir) => {
+    const emptyFileCfg = { skills: { thirdPartyNotices: 'file', packs: [] } };
+    assert.equal(checkThirdPartyNoticesDrift(dir, emptyFileCfg).drifted, false);
+
+    writeFiles(dir, {
+      [THIRD_PARTY_NOTICES_REL_PATH]: `${THIRD_PARTY_NOTICES_MARKER}\n\n# Third-Party Notices\n`,
+    });
+    const staleDrift = checkThirdPartyNoticesDrift(dir, emptyFileCfg);
+    assert.equal(staleDrift.drifted, true);
+    assert.equal(staleDrift.missing, false);
+    assert.equal(staleDrift.requiresSkillSync, false);
+  });
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {
