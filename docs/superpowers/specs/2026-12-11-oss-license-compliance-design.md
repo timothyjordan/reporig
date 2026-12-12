@@ -78,12 +78,12 @@ Adding deterministic license detection, compatibility evaluation, and optional t
     - **Incompatible (`status: 'incompatible'`, `severity: 'high'`):**
       - Copyleft or ShareAlike pack (`CC-BY-SA-*`, `GPL-*`, `AGPL-*`) in a permissive OSS host (`Apache-2.0`, `MIT`, `BSD-*`, `ISC`, etc.): explicitly notes that `reporig` modifies vendored `SKILL.md` frontmatter (`metadata.internal: true`), creating an adaptation/derivative under ShareAlike/copyleft terms that conflicts with the host's permissive license.
       - Non-commercial pack (`CC-BY-NC-*`) in any OSS host.
-      - Cross-copyleft conflict (for example `CC-BY-SA-*` in `GPL-2.0-only`).
+      - Cross-copyleft or version conflict (for example `CC-BY-SA-*`, `Apache-2.0`, `LGPL-3.0-*`, or `GPL-3.0-*` in `GPL-2.0-only` / `LGPL-2.1-only`, and `GPL-2.0-only` in `GPL-3.0-*` / `AGPL-3.0-*`).
     - **Missing / ambiguous license (`status: 'warning'`):**
       - README-only declaration (`licenseFile === null` / `hasLicenseFile === false` with recognized `spdx`, e.g. `MIT`): `code: 'readme-only-license'`, `severity: 'low'` (OSS host) or `'info'` (non-OSS host). Clearly distinguishes README-only declarations from unlicensed repos.
       - Truly unlicensed or unknown (`spdx === 'unknown' || spdx === 'unlicensed'`): `code: 'missing-license'`, `severity: 'medium'` (OSS host) or `'low'` (non-OSS host).
     - **Permissive attribution notice (`status: 'notice'`, `severity: 'info'`):**
-      - `Apache-2.0` in OSS host: `code: 'apache-attribution'`, noting `LICENSE`, relevant `NOTICE` preservation, and modification disclosure (`metadata.internal: true`).
+      - `Apache-2.0` in a compatible OSS host (such as permissive, `GPL-2.0-or-later`, or `GPL-3.0-*` hosts): `code: 'apache-attribution'`, noting `LICENSE`, relevant `NOTICE` preservation, and modification disclosure (`metadata.internal: true`).
       - `MIT` / `BSD-*` / `ISC` in OSS host: `code: 'permissive-attribution'`, noting copyright and permission notice preservation.
     - **Compatible (`status: 'compatible'`, `severity: 'info'`):** matching or non-conflicting cases (or non-OSS private host repos with permissive packs).
   - `isPackCompatibleForDefault(hostLicense, catalogEntry)`: returns `false` when `evaluateLicenseCompatibility` returns `status === 'incompatible'`.

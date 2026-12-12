@@ -1178,6 +1178,59 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
       assert.ok(inspected.licenseText?.includes('Permission is hereby granted'));
     });
   });
+
+  // 22. GPL-2.0-only and LGPL-2.1-only hosts flag Apache-2.0 and LGPL-3.0 packs as incompatible, while GPL-2.0-or-later, MIT, and Apache-2.0 OR MIT stay compatible
+  const gpl2OnlyHost = { spdx: 'GPL-2.0-only', source: 'LICENSE', isOpenSource: true };
+  const lgpl21OnlyHost = { spdx: 'LGPL-2.1-only', source: 'LICENSE', isOpenSource: true };
+  const gpl2OrLaterHost = { spdx: 'GPL-2.0-or-later', source: 'package.json', isOpenSource: true };
+
+  const apacheInGpl2 = evaluateLicenseCompatibility(
+    gpl2OnlyHost,
+    { spdx: 'Apache-2.0', licenseFile: 'LICENSE', noticeFile: null },
+    'pbakaus/impeccable',
+  );
+  assert.equal(apacheInGpl2.status, 'incompatible');
+  assert.equal(apacheInGpl2.code, 'copyleft-version-conflict');
+
+  const lgpl3InGpl2 = evaluateLicenseCompatibility(
+    gpl2OnlyHost,
+    { spdx: 'LGPL-3.0-only', licenseFile: 'LICENSE', noticeFile: null },
+    'acme/lgpl3-pack',
+  );
+  assert.equal(lgpl3InGpl2.status, 'incompatible');
+  assert.equal(lgpl3InGpl2.code, 'copyleft-version-conflict');
+
+  const apacheInLgpl21 = evaluateLicenseCompatibility(
+    lgpl21OnlyHost,
+    { spdx: 'Apache-2.0', licenseFile: 'LICENSE', noticeFile: null },
+    'pbakaus/impeccable',
+  );
+  assert.equal(apacheInLgpl21.status, 'incompatible');
+  assert.equal(apacheInLgpl21.code, 'copyleft-version-conflict');
+
+  const apacheInGpl2OrLater = evaluateLicenseCompatibility(
+    gpl2OrLaterHost,
+    { spdx: 'Apache-2.0', licenseFile: 'LICENSE', noticeFile: null },
+    'pbakaus/impeccable',
+  );
+  assert.equal(apacheInGpl2OrLater.status, 'notice');
+  assert.equal(apacheInGpl2OrLater.code, 'apache-attribution');
+
+  const mitInGpl2Only = evaluateLicenseCompatibility(
+    gpl2OnlyHost,
+    { spdx: 'MIT', licenseFile: 'LICENSE', noticeFile: null },
+    'obra/superpowers',
+  );
+  assert.equal(mitInGpl2Only.status, 'notice');
+  assert.equal(mitInGpl2Only.code, 'permissive-attribution');
+
+  const dualInGpl2Only = evaluateLicenseCompatibility(
+    gpl2OnlyHost,
+    { spdx: 'Apache-2.0 OR MIT', licenseFile: 'LICENSE', noticeFile: null },
+    'acme/dual-pack',
+  );
+  assert.equal(dualInGpl2Only.status, 'notice');
+  assert.equal(dualInGpl2Only.code, 'permissive-attribution');
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {

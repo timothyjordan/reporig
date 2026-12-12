@@ -1789,29 +1789,6 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
       };
     }
 
-    const packSpdxParts = splitTopLevelSpdx(packSpdx, 'AND').map(
-      stripOuterSpdxParens,
-    );
-    const packHasGpl3OrAgpl = packSpdxParts.some(
-      (p) => p.startsWith('GPL-3.0') || p.startsWith('AGPL-3.0'),
-    );
-    const packHasGpl2Only = packSpdxParts.includes('GPL-2.0-only');
-    if (
-      hostIsOss &&
-      packFamily === 'strong-copyleft' &&
-      hostSpdx !== packSpdx &&
-      ((hostSpdx === 'GPL-2.0-only' && packHasGpl3OrAgpl) ||
-        (packHasGpl2Only &&
-          (hostSpdx.startsWith('GPL-3.0') || hostSpdx.startsWith('AGPL-3.0'))))
-    ) {
-      return {
-        status: 'incompatible',
-        severity: 'high',
-        code: 'copyleft-version-conflict',
-        message: `${packSource} uses ${packSpdx}, which is incompatible with ${hostSpdx}.`,
-      };
-    }
-
     if (!hostIsOss) {
       return {
         status: 'warning',
@@ -1821,6 +1798,50 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
             ? 'non-commercial-in-proprietary'
             : 'copyleft-in-proprietary',
         message: `${packSource} is licensed under ${packSpdx}. reporig modifies vendored SKILL.md frontmatter (metadata.internal: true), which triggers ShareAlike, copyleft, or non-commercial obligations if this repository is distributed externally.`,
+      };
+    }
+  }
+
+  // 1b. Cross-version GNU/Apache-2.0 conflicts (e.g. Apache-2.0, LGPL-3.0, GPL-3.0, AGPL-3.0 in GPL-2.0-only or LGPL-2.1-only; GPL-2.0-only in GPL-3.0/AGPL-3.0)
+  if (hostIsOss && hostSpdx !== packSpdx) {
+    const hostAndParts = splitTopLevelSpdx(hostSpdx, 'AND').map(
+      stripOuterSpdxParens,
+    );
+    const packAndParts = splitTopLevelSpdx(packSpdx, 'AND').map(
+      stripOuterSpdxParens,
+    );
+    const hostHasGpl2Only = hostAndParts.some(
+      (part) => part === 'GPL-2.0-only' || part === 'LGPL-2.1-only',
+    );
+    const hostHasGpl3OrAgpl = hostAndParts.some(
+      (part) => part.startsWith('GPL-3.0') || part.startsWith('AGPL-3.0'),
+    );
+    const packRequiresGpl2Incompatible = packAndParts.some((part) => {
+      const orAlts = splitTopLevelSpdx(part, 'OR').map(stripOuterSpdxParens);
+      return (
+        orAlts.length > 0 &&
+        orAlts.every(
+          (alt) =>
+            alt === 'Apache-2.0' ||
+            alt.startsWith('LGPL-3.0') ||
+            alt.startsWith('GPL-3.0') ||
+            alt.startsWith('AGPL-3.0'),
+        )
+      );
+    });
+    const packRequiresGpl2Only = packAndParts.some((part) => {
+      const orAlts = splitTopLevelSpdx(part, 'OR').map(stripOuterSpdxParens);
+      return orAlts.length > 0 && orAlts.every((alt) => alt === 'GPL-2.0-only');
+    });
+    if (
+      (hostHasGpl2Only && packRequiresGpl2Incompatible) ||
+      (hostHasGpl3OrAgpl && packRequiresGpl2Only)
+    ) {
+      return {
+        status: 'incompatible',
+        severity: 'high',
+        code: 'copyleft-version-conflict',
+        message: `${packSource} uses ${packSpdx}, which is incompatible with ${hostSpdx}.`,
       };
     }
   }
@@ -1903,9 +1924,19 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
       };
     }
     if (
-      permissiveParts.some(
-        (p) => p === 'MIT' || p === 'ISC' || p.startsWith('BSD-'),
-      )
+      permissiveParts.some((part) => {
+        const orAlts = splitTopLevelSpdx(part, 'OR').map(stripOuterSpdxParens);
+        return (
+          orAlts.length > 0 &&
+          orAlts.every(
+            (alt) =>
+              alt === 'MIT' ||
+              alt === 'ISC' ||
+              alt.startsWith('BSD-') ||
+              alt === 'Apache-2.0',
+          )
+        );
+      })
     ) {
       return {
         status: 'notice',
