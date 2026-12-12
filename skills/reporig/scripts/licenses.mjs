@@ -852,7 +852,19 @@ export function detectRepoLicense(rootDir, manifests = {}) {
       }
       if (detectedIds.length > 0) {
         detectedIds.sort(lexCompare);
-        let combinedSpdx = detectedIds.join(' OR ');
+        const hasScopedSuffix = licenseFiles.some((name) =>
+          /[-_.](?:code|docs|content|text|full)(?:\.(?:md|markdown|txt|rst))?$/i.test(
+            name,
+          ),
+        );
+        const combinator = hasScopedSuffix ? ' AND ' : ' OR ';
+        let combinedSpdx = detectedIds
+          .map((id) =>
+            hasScopedSuffix && splitTopLevelSpdx(id, 'OR').length > 1
+              ? `(${id})`
+              : id,
+          )
+          .join(combinator);
         if (
           detectedIds.length === 1 &&
           /^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(combinedSpdx)
@@ -1382,10 +1394,6 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
       }
     }
 
-    const uncoveredSkillDirs = skillSourceDirs
-      .filter((dir) => !perSkillLicenses.has(dir))
-      .sort(lexCompare);
-
     if (evaluatedCandidates.length > 0) {
       evaluatedCandidates.sort((a, b) => {
         if (a.rank !== b.rank) {
@@ -1466,13 +1474,6 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
           .map((c) => `=== ${c.relPath} (${c.spdx}) ===\n\n${c.licenseText}`)
           .join('\n\n');
       }
-
-      if (
-        uncoveredSkillDirs.length > 0 &&
-        chosen.rank < licenseRestrictivenessRank('unknown')
-      ) {
-        spdx = 'unknown';
-      }
     }
   }
 
@@ -1528,6 +1529,9 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
       licenseFile: licenseRelPath ?? null,
       noticeFile: noticeRelPath ?? null,
       copyright,
+      ...(hasNonEmptyLicenseFile && finalUncoveredSkillDirs.length > 0
+        ? { uncoveredSkills: finalUncoveredSkillDirs }
+        : {}),
     },
     licenseText,
     noticeText,
@@ -1639,24 +1643,12 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
     }
   }
 
-  // 2. Missing, proprietary, or ambiguous license checks
-  if (packSpdx === 'unknown' || packSpdx === 'unlicensed') {
-    const licenseFileName =
-      typeof packLicense?.licenseFile === 'string' &&
-      packLicense.licenseFile.trim().length > 0
-        ? packLicense.licenseFile.trim()
-        : null;
-    return {
-      status: 'warning',
-      severity: hostIsOss ? 'medium' : 'low',
-      code: 'missing-license',
-      message: hasLicenseFile
-        ? `${packSource} has an upstream ${licenseFileName ?? 'LICENSE'} file whose license could not be identified; review it manually.`
-        : `${packSource} has no upstream LICENSE file and no detectable license declaration (all rights reserved by default under copyright law).`,
-    };
-  }
-
-  if (packFamily === 'non-oss') {
+  // 2. Proprietary, partial, missing, or ambiguous license checks
+  if (
+    packFamily === 'non-oss' &&
+    packSpdx !== 'unknown' &&
+    packSpdx !== 'unlicensed'
+  ) {
     if (hostIsOss) {
       return {
         status: 'incompatible',
@@ -1670,6 +1662,36 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
       severity: 'medium',
       code: 'proprietary-pack-license',
       message: `${packSource} is marked ${packSpdx} with no open-source redistribution grant; verify permission before vendoring or redistributing.`,
+    };
+  }
+
+  const uncoveredSkills = Array.isArray(packLicense?.uncoveredSkills)
+    ? packLicense.uncoveredSkills.filter(
+        (s) => typeof s === 'string' && s.trim().length > 0,
+      )
+    : [];
+  if (uncoveredSkills.length > 0) {
+    return {
+      status: 'warning',
+      severity: hostIsOss ? 'medium' : 'low',
+      code: 'partial-license-coverage',
+      message: `${packSource} has vendored skills with no covering upstream LICENSE (${uncoveredSkills.join(', ')}); all rights are reserved by default on uncovered files.`,
+    };
+  }
+
+  if (packSpdx === 'unknown' || packSpdx === 'unlicensed') {
+    const licenseFileName =
+      typeof packLicense?.licenseFile === 'string' &&
+      packLicense.licenseFile.trim().length > 0
+        ? packLicense.licenseFile.trim()
+        : null;
+    return {
+      status: 'warning',
+      severity: hostIsOss ? 'medium' : 'low',
+      code: 'missing-license',
+      message: hasLicenseFile
+        ? `${packSource} has an upstream ${licenseFileName ?? 'LICENSE'} file whose license could not be identified; review it manually.`
+        : `${packSource} has no upstream LICENSE file and no detectable license declaration (all rights reserved by default under copyright law).`,
     };
   }
 
@@ -1786,6 +1808,14 @@ export function formatShortSha(commitSha) {
 
 export function formatLicenseTableLabel(license) {
   const spdx = license?.spdx ?? 'unknown';
+  const uncovered = Array.isArray(license?.uncoveredSkills)
+    ? license.uncoveredSkills.filter(
+        (s) => typeof s === 'string' && s.trim().length > 0,
+      )
+    : [];
+  if (uncovered.length > 0) {
+    return `${spdx} (partial; uncovered: ${uncovered.join(', ')})`;
+  }
   const hasFile =
     typeof license?.licenseFile === 'string' &&
     license.licenseFile.trim().length > 0;

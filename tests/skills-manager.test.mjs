@@ -3237,7 +3237,8 @@ test('TJ-2277 review fixes: vendored selfSkillDir preserves selfLicense/notices 
     config: partialPerSkillCfg,
     selfSkillDir: standaloneReporigDir,
   });
-  assert.equal(partialRes.packs[0].license?.spdx, 'unknown');
+  assert.equal(partialRes.packs[0].license?.spdx, 'MIT');
+  assert.deepEqual(partialRes.packs[0].license?.uncoveredSkills, ['skills/only-y']);
   assert.equal(
     fs.existsSync(path.join(partialTarget, '.agents', 'skills', 'only-x', 'LICENSE')),
     true,

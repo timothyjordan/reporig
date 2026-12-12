@@ -1302,6 +1302,46 @@ test('TJ-2277: evaluateRepoUpgrades surfaces incompatible pack, missing license,
       unidentifiedQ.options.find((o) => o.recommended)?.id,
       'keep-acknowledged',
     );
+
+    // Pack with partial per-skill license coverage names uncovered skills and recommends remove-pack
+    const partialCfg = validateConfig({
+      ...config,
+      skills: {
+        ...config.skills,
+        packs: [
+          {
+            source: 'acme/partial-lic-pack',
+            url: 'https://github.com/acme/partial-lic-pack.git',
+            kind: 'custom',
+            installedDirs: ['x', 'y'],
+            commitSha: '1234567',
+            installedAt: '2026-12-01T00:00:00.000Z',
+            license: {
+              spdx: 'MIT',
+              licenseFile: 'skills/x/LICENSE',
+              noticeFile: null,
+              copyright: null,
+              uncoveredSkills: ['skills/y'],
+            },
+          },
+        ],
+      },
+    }).value;
+    const evalPartial = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: partialCfg,
+      config: partialCfg,
+      inspection,
+    });
+    const partialQ = evalPartial.questionnaireItems.find(
+      (i) => i.id === 'license:missing:acme/partial-lic-pack',
+    );
+    assert.ok(partialQ, 'Expected questionnaire for partial license coverage');
+    assert.match(partialQ.question, /skills\/y/);
+    assert.equal(
+      partialQ.options.find((o) => o.recommended)?.id,
+      'remove-pack',
+    );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

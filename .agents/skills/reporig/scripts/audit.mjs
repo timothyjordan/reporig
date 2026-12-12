@@ -1305,15 +1305,21 @@ export function auditRepo(cwd) {
   }
 
   const unlicensedPacks = licensingPacks.filter(
-    (p) => p.code === 'missing-license',
+    (p) => p.code === 'missing-license' || p.code === 'partial-license-coverage',
   );
   if (unlicensedPacks.length > 0) {
     findings.push({
       id: 'missing-pack-license',
       severity: hostLicense.isOpenSource ? 'medium' : 'low',
       tier: 2,
-      title: 'Vendored skill packs lack a detectable upstream license',
-      detail: unlicensedPacks.map((p) => `${p.source} (${p.spdx})`).join(', '),
+      title: 'Vendored skill packs lack complete upstream license coverage',
+      detail: unlicensedPacks
+        .map((p) =>
+          p.code === 'partial-license-coverage'
+            ? p.message
+            : `${p.source} (${p.spdx})`,
+        )
+        .join(', '),
       recommendation:
         'Verify upstream license terms or remove unlicensed packs before redistributing this repository.',
     });

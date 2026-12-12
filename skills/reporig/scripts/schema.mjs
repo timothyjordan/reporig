@@ -659,6 +659,24 @@ export function validateConfig(raw) {
                 `skills.packs[${index}].license.copyright must be a string or null.`,
               );
             }
+            let normalizedUncoveredSkills = undefined;
+            if (pack.license.uncoveredSkills !== undefined) {
+              if (
+                !Array.isArray(pack.license.uncoveredSkills) ||
+                !pack.license.uncoveredSkills.every((s) => isNonEmptyString(s))
+              ) {
+                errors.push(
+                  `skills.packs[${index}].license.uncoveredSkills must be an array of non-empty strings when provided.`,
+                );
+              } else {
+                const uniqueUncovered = [
+                  ...new Set(pack.license.uncoveredSkills.map((s) => s.trim())),
+                ].sort();
+                if (uniqueUncovered.length > 0) {
+                  normalizedUncoveredSkills = uniqueUncovered;
+                }
+              }
+            }
             if (isNonEmptyString(pack.license.spdx)) {
               normalizedPackLicense = {
                 spdx: pack.license.spdx.trim(),
@@ -671,6 +689,9 @@ export function validateConfig(raw) {
                 copyright: isNonEmptyString(pack.license.copyright)
                   ? pack.license.copyright.trim()
                   : null,
+                ...(normalizedUncoveredSkills
+                  ? { uncoveredSkills: normalizedUncoveredSkills }
+                  : {}),
               };
             }
           }

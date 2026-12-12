@@ -1032,7 +1032,7 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     assert.equal(missingNoticeDrift.missing, true);
   });
 
-  // 19. Partial per-skill LICENSE coverage (skills/x/LICENSE MIT, skills/y uncovered, no root LICENSE) surfaces unknown/missing-license
+  // 19. Partial per-skill LICENSE coverage (skills/x/LICENSE MIT, skills/y uncovered, no root LICENSE) surfaces partial-license-coverage naming skills/y
   withTempDir('reporig-partial-perskill-license-', (dir) => {
     writeFiles(dir, {
       'skills/x/SKILL.md': '---\nname: x\n---\n',
@@ -1045,10 +1045,25 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     assert.equal(inspected.perSkillLicenses.has('skills/x'), true);
     assert.equal(inspected.perSkillLicenses.has('skills/y'), false);
     assert.deepEqual(inspected.uncoveredSkillDirs, ['skills/y']);
-    assert.equal(inspected.metadata.spdx, 'unknown');
+    assert.equal(inspected.metadata.spdx, 'MIT');
+    assert.deepEqual(inspected.metadata.uncoveredSkills, ['skills/y']);
     const compat = evaluateLicenseCompatibility(mitHost, inspected.metadata, 'acme/partial');
     assert.equal(compat.status, 'warning');
-    assert.equal(compat.code, 'missing-license');
+    assert.equal(compat.code, 'partial-license-coverage');
+    assert.match(compat.message, /skills\/y/);
+    assert.equal(compat.message.includes('could not be identified'), false);
+  });
+
+  // 20. Scoped root license files (LICENSE-code GPL-3.0 + LICENSE-docs CC-BY-4.0) combine with AND so host stays strong-copyleft
+  withTempDir('reporig-scoped-code-and-docs-license-', (dir) => {
+    writeFiles(dir, {
+      'LICENSE-code': fullGpl3,
+      'LICENSE-docs': 'Creative Commons Attribution 4.0 International\nhttps://creativecommons.org/licenses/by/4.0/\n',
+    });
+    const host = detectRepoLicense(dir);
+    assert.equal(host.spdx, 'CC-BY-4.0 AND GPL-3.0-only');
+    assert.equal(classifyLicenseFamily(host.spdx), 'strong-copyleft');
+    assert.equal(host.isOpenSource, true);
   });
 });
 

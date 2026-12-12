@@ -655,6 +655,40 @@ function detectLiveSignals({ cwd, config, inspection }) {
           removePackFromDraft(draft, pack.source);
         },
       });
+    } else if (
+      compat.code === 'partial-license-coverage' &&
+      hostLicense.isOpenSource
+    ) {
+      const uncoveredList = Array.isArray(effectivePackLicense.uncoveredSkills)
+        ? effectivePackLicense.uncoveredSkills
+        : [];
+      items.push({
+        id: `license:missing:${pack.source}`,
+        kind: 'questionnaire',
+        category: 'license',
+        introducedIn: 'unreleased',
+        title: `Partially licensed skill pack ${pack.source}`,
+        question: `${pack.source} includes vendored skills without a covering upstream LICENSE (${uncoveredList.join(', ')}). How should this repository handle it?`,
+        rationale: compat.message,
+        trackInEvaluated: true,
+        options: [
+          {
+            id: 'remove-pack',
+            label: `Remove ${pack.source} from skills.packs`,
+            recommended: true,
+          },
+          {
+            id: 'keep-acknowledged',
+            label: `Keep ${pack.source} and acknowledge the partial license coverage warning`,
+            recommended: false,
+          },
+        ],
+        applyAnswer: (draft, answerId) => {
+          if (answerId === 'remove-pack') {
+            removePackFromDraft(draft, pack.source);
+          }
+        },
+      });
     } else if (compat.code === 'missing-license' && hostLicense.isOpenSource) {
       const licenseFileName =
         typeof effectivePackLicense.licenseFile === 'string' &&
