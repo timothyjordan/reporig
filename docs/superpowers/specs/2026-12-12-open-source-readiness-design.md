@@ -39,7 +39,7 @@
   - In-scope surfaces: `reporig` CLI and scripts, vendored skill installer and supply-chain handling, bundled `linear-cli.mjs` template, and `reporig.dev`.
   - Target response cadence (initial acknowledgment within 7 days, coordinated disclosure after a fix is available).
 - **`CODE_OF_CONDUCT.md`**:
-  - Contributor Covenant v2.1 text adapted to `timothyjordan/reporig` with no email address: reports go privately to `@timothyjordan` via GitHub profile contact links (`https://github.com/timothyjordan`) or GitHub's abuse/report tools if needed.
+  - Contributor Covenant v2.1 text adapted to `timothyjordan/reporig` with no email address: reports go privately to `@timothyjordan` via GitHub's private reporting form (`https://github.com/timothyjordan/reporig/security/advisories/new`, prefixed `[Code of Conduct]`, visible only to repository maintainers) or GitHub's Report Abuse form if needed.
 - **`SUPPORT.md`**:
   - Concise routing table directing documentation questions, bug reports, feature and skill-pack proposals, and security reports to the right URLs (without referencing Discussions or Wiki).
 - **`README.md` and `AGENTS.md`**:

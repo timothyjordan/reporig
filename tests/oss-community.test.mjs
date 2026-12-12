@@ -64,7 +64,8 @@ test('core open-source governance and community docs exist with required section
 
   const coc = readRepoFile('CODE_OF_CONDUCT.md');
   assert.match(coc, /Contributor Covenant/);
-  assert.match(coc, /https:\/\/github\.com\/timothyjordan/);
+  assert.match(coc, /https:\/\/github\.com\/timothyjordan\/reporig\/security\/advisories\/new/);
+  assert.match(coc, /\[Code of Conduct\]/);
 
   const support = readRepoFile('SUPPORT.md');
   assert.match(support, /bug_report\.yml/);
@@ -122,6 +123,8 @@ test('GitHub issue forms, PR template, CODEOWNERS, and dependabot.yml exist and 
   const bugForm = readRepoFile('.github/ISSUE_TEMPLATE/bug_report.yml');
   assert.match(bugForm, /^name:\s+Bug report/m);
   assert.match(bugForm, /security\/advisories\/new/);
+  assert.equal(bugForm.includes('reporig --version'), false, 'bug_report.yml must not reference unsupported --version flag');
+  assert.match(bugForm, /currentConfig\.reporigVersion/);
 
   const featureForm = readRepoFile('.github/ISSUE_TEMPLATE/feature_request.yml');
   assert.match(featureForm, /^name:\s+Feature request/m);

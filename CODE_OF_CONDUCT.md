@@ -36,7 +36,7 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported privately to the project maintainer (`@timothyjordan`) through the contact links on [github.com/timothyjordan](https://github.com/timothyjordan). For severe harassment or abuse occurring on GitHub, you may also use [GitHub's Report Abuse form](https://support.github.com/contact/report-abuse).
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported privately to the project maintainer (`@timothyjordan`) without opening a public issue by submitting a private report through [GitHub's private reporting form](https://github.com/timothyjordan/reporig/security/advisories/new) (prefix the title with `[Code of Conduct]`; private reports are visible only to repository maintainers and are never published). For severe harassment or abuse occurring on GitHub, you may also use [GitHub's Report Abuse form](https://support.github.com/contact/report-abuse).
 
 All complaints will be reviewed and investigated promptly and fairly. All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 
