@@ -222,14 +222,73 @@ function toPosixPath(inputPath) {
     .replace(/^\/+|\/+$/g, '');
 }
 
+function stripOuterSpdxParens(expr) {
+  let s = expr.trim();
+  while (s.startsWith('(') && s.endsWith(')')) {
+    let depth = 0;
+    let enclosesWhole = true;
+    for (let i = 0; i < s.length; i += 1) {
+      const ch = s[i];
+      if (ch === '(') {
+        depth += 1;
+      } else if (ch === ')') {
+        depth -= 1;
+        if (depth === 0 && i + 1 < s.length) {
+          enclosesWhole = false;
+          break;
+        }
+        if (depth < 0) {
+          enclosesWhole = false;
+          break;
+        }
+      }
+    }
+    if (!enclosesWhole || depth !== 0) {
+      break;
+    }
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function splitTopLevelSpdx(expr, operator) {
+  const s = stripOuterSpdxParens(expr);
+  const opRe =
+    operator === 'OR' ? /^\s+OR\s+/i : /^\s+AND\s+/i;
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i];
+    if (ch === '(') {
+      depth += 1;
+      continue;
+    }
+    if (ch === ')') {
+      if (depth > 0) {
+        depth -= 1;
+      }
+      continue;
+    }
+    if (depth === 0 && /\s/.test(ch)) {
+      const match = s.slice(i).match(opRe);
+      if (match) {
+        parts.push(s.slice(start, i).trim());
+        i += match[0].length;
+        start = i;
+        i -= 1;
+      }
+    }
+  }
+  parts.push(s.slice(start).trim());
+  return parts.filter((part) => part.length > 0);
+}
+
 export function normalizeSpdxId(raw) {
   if (typeof raw !== 'string') {
     return null;
   }
-  const trimmed = raw
-    .trim()
-    .replace(/^\(+|\)+$/g, '')
-    .replace(/\s+/g, ' ');
+  const trimmed = stripOuterSpdxParens(raw.trim().replace(/\s+/g, ' '));
   if (trimmed.length === 0) {
     return null;
   }
@@ -237,22 +296,33 @@ export function normalizeSpdxId(raw) {
     return null;
   }
 
-  // Handle compound SPDX expressions like "MIT OR Apache-2.0" or "MIT/Apache-2.0"
-  if (/\s+(?:OR|AND)\s+/i.test(trimmed)) {
-    const tokens = trimmed.split(/(\s+(?:OR|AND)\s+)/i);
-    const rebuilt = [];
-    for (let i = 0; i < tokens.length; i += 1) {
-      if (i % 2 === 1) {
-        rebuilt.push(tokens[i].trim().toUpperCase());
-      } else {
-        const part = normalizeSpdxId(tokens[i]);
-        if (!part) {
-          return null;
-        }
-        rebuilt.push(part);
+  // Handle compound SPDX expressions respecting parentheses and precedence (AND binds tighter than OR)
+  const orParts = splitTopLevelSpdx(trimmed, 'OR');
+  if (orParts.length > 1) {
+    const normalizedParts = [];
+    for (const part of orParts) {
+      const norm = normalizeSpdxId(part);
+      if (!norm) {
+        return null;
       }
+      normalizedParts.push(norm);
     }
-    return rebuilt.join(' ');
+    return normalizedParts.join(' OR ');
+  }
+
+  const andParts = splitTopLevelSpdx(trimmed, 'AND');
+  if (andParts.length > 1) {
+    const normalizedParts = [];
+    for (const part of andParts) {
+      const norm = normalizeSpdxId(part);
+      if (!norm) {
+        return null;
+      }
+      normalizedParts.push(
+        splitTopLevelSpdx(norm, 'OR').length > 1 ? `(${norm})` : norm,
+      );
+    }
+    return normalizedParts.join(' AND ');
   }
 
   if (trimmed.includes('/') && !trimmed.includes(' ')) {
@@ -305,12 +375,11 @@ export function classifyLicenseFamily(spdx) {
   if (typeof spdx !== 'string' || spdx.trim().length === 0) {
     return 'non-oss';
   }
-  const normalized = normalizeSpdxId(spdx) ?? spdx.trim();
+  const normalized = stripOuterSpdxParens(normalizeSpdxId(spdx) ?? spdx.trim());
 
-  if (normalized.includes(' OR ')) {
-    const families = normalized
-      .split(/\s+OR\s+/)
-      .map((part) => classifySingleSpdx(part.trim()));
+  const orParts = splitTopLevelSpdx(normalized, 'OR');
+  if (orParts.length > 1) {
+    const families = orParts.map((part) => classifyLicenseFamily(part));
     families.sort((a, b) =>
       FAMILY_STRICTNESS[a] < FAMILY_STRICTNESS[b]
         ? -1
@@ -321,10 +390,9 @@ export function classifyLicenseFamily(spdx) {
     return families[0] ?? 'non-oss';
   }
 
-  if (normalized.includes(' AND ')) {
-    const families = normalized
-      .split(/\s+AND\s+/)
-      .map((part) => classifySingleSpdx(part.trim()));
+  const andParts = splitTopLevelSpdx(normalized, 'AND');
+  if (andParts.length > 1) {
+    const families = andParts.map((part) => classifyLicenseFamily(part));
     families.sort((a, b) =>
       FAMILY_STRICTNESS[b] < FAMILY_STRICTNESS[a]
         ? -1
@@ -342,16 +410,14 @@ export function isOpenSourceSpdx(spdx) {
   if (typeof spdx !== 'string' || spdx.trim().length === 0) {
     return false;
   }
-  const normalized = normalizeSpdxId(spdx) ?? spdx.trim();
-  if (normalized.includes(' OR ')) {
-    return normalized
-      .split(/\s+OR\s+/)
-      .some((part) => isOpenSourceSpdx(part.trim()));
+  const normalized = stripOuterSpdxParens(normalizeSpdxId(spdx) ?? spdx.trim());
+  const orParts = splitTopLevelSpdx(normalized, 'OR');
+  if (orParts.length > 1) {
+    return orParts.some((part) => isOpenSourceSpdx(part));
   }
-  if (normalized.includes(' AND ')) {
-    return normalized
-      .split(/\s+AND\s+/)
-      .every((part) => isOpenSourceSpdx(part.trim()));
+  const andParts = splitTopLevelSpdx(normalized, 'AND');
+  if (andParts.length > 1) {
+    return andParts.every((part) => isOpenSourceSpdx(part));
   }
   const family = classifySingleSpdx(normalized);
   return (
@@ -1362,7 +1428,11 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
           !distinctSpdx.includes('unknown') &&
           !distinctSpdx.includes('unlicensed')
         ) {
-          spdx = distinctSpdx.join(' AND ');
+          spdx = distinctSpdx
+            .map((id) =>
+              splitTopLevelSpdx(id, 'OR').length > 1 ? `(${id})` : id,
+            )
+            .join(' AND ');
         } else {
           spdx = chosen.spdx;
         }
@@ -1517,7 +1587,9 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
       };
     }
 
-    const packSpdxParts = packSpdx.split(/\s+AND\s+/).map((p) => p.trim());
+    const packSpdxParts = splitTopLevelSpdx(packSpdx, 'AND').map(
+      stripOuterSpdxParens,
+    );
     const packHasGpl3OrAgpl = packSpdxParts.some(
       (p) => p.startsWith('GPL-3.0') || p.startsWith('AGPL-3.0'),
     );
@@ -1596,7 +1668,9 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
 
   // 3. Permissive attribution notices in OSS hosts
   if (hostIsOss && packFamily === 'permissive') {
-    const permissiveParts = packSpdx.split(/\s+AND\s+/).map((p) => p.trim());
+    const permissiveParts = splitTopLevelSpdx(packSpdx, 'AND').map(
+      stripOuterSpdxParens,
+    );
     if (permissiveParts.includes('Apache-2.0')) {
       const noticeClause = hasNoticeFile
         ? 'preserve upstream NOTICE attributions, '
@@ -1976,15 +2050,21 @@ export function checkThirdPartyNoticesDrift(cwd, config) {
         pack.license === undefined ||
         pack.license === null ||
         typeof pack.license.licenseFile === 'string';
-      const expectsNoticeFile =
+      const noticeRel =
         typeof pack.license?.noticeFile === 'string' &&
-        pack.license.noticeFile.length > 0;
+        pack.license.noticeFile.length > 0
+          ? pack.license.noticeFile
+          : null;
+      const isRootNotice = noticeRel !== null && !noticeRel.includes('/');
+      const existingSkillDirs = [];
+      let anyDirHasNotice = false;
 
       for (const dirName of dirs) {
         const skillDir = path.join(cwd, '.agents', 'skills', dirName);
         if (!isDirectory(skillDir)) {
           continue;
         }
+        existingSkillDirs.push(dirName);
         if (
           expectsLicenseFile &&
           !findBestMatchingFileInDir(skillDir, LICENSE_FILE_RE, licenseFileRank)
@@ -1993,14 +2073,30 @@ export function checkThirdPartyNoticesDrift(cwd, config) {
           requiresSkillSync = true;
           reasons.push(`Missing upstream LICENSE file in .agents/skills/${dirName}/ (pack ${pack.source}).`);
         }
-        if (
-          expectsNoticeFile &&
-          !findBestMatchingFileInDir(skillDir, NOTICE_FILE_RE, noticeFileRank)
-        ) {
+        const hasNoticeHere = Boolean(
+          findBestMatchingFileInDir(skillDir, NOTICE_FILE_RE, noticeFileRank),
+        );
+        if (hasNoticeHere) {
+          anyDirHasNotice = true;
+        }
+        if (isRootNotice && !hasNoticeHere) {
           missing = true;
           requiresSkillSync = true;
           reasons.push(`Missing upstream NOTICE file in .agents/skills/${dirName}/ (pack ${pack.source}).`);
         }
+      }
+
+      if (
+        noticeRel !== null &&
+        !isRootNotice &&
+        existingSkillDirs.length > 0 &&
+        !anyDirHasNotice
+      ) {
+        missing = true;
+        requiresSkillSync = true;
+        reasons.push(
+          `Missing upstream NOTICE file for pack ${pack.source} (${noticeRel}).`,
+        );
       }
     }
 

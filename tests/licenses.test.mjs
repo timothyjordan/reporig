@@ -975,6 +975,62 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
       inspected.perSkillLicenses.get('plugins/b/skills/y')?.noticeText?.includes('Author B'),
     );
   });
+
+  // 17. Mixed pack combining GPL-3.0-only with an OR compound (MIT OR Apache-2.0) parenthesizes OR and evaluates as incompatible on MIT host
+  withTempDir('reporig-mixed-gpl-and-or-compound-', (dir) => {
+    writeFiles(dir, {
+      'skills/a/SKILL.md': '---\nname: a\n---\n',
+      'skills/a/LICENSE': fullGpl3,
+      'skills/b/SKILL.md': '---\nname: b\n---\n',
+      'skills/b/LICENSE': 'SPDX-License-Identifier: MIT OR Apache-2.0\n',
+    });
+    const inspected = inspectUpstreamPackLicense(dir, {
+      skillSourceDirs: ['skills/a', 'skills/b'],
+    });
+    assert.equal(inspected.metadata.spdx, 'GPL-3.0-only AND (MIT OR Apache-2.0)');
+    assert.equal(classifyLicenseFamily(inspected.metadata.spdx), 'strong-copyleft');
+    const compat = evaluateLicenseCompatibility(mitHost, inspected.metadata, 'acme/gpl-and-or');
+    assert.equal(compat.status, 'incompatible');
+    assert.equal(compat.code, 'copyleft-in-permissive');
+  });
+
+  // 18. Per-skill drift with a nested skill-local NOTICE does not falsely flag uncovered sibling skills, while missing NOTICE still flags drift
+  withTempDir('reporig-perskill-partial-notice-', (dir) => {
+    writeFiles(dir, {
+      '.agents/skills/x/SKILL.md': '---\nname: x\n---\n',
+      '.agents/skills/x/LICENSE': MIT_TEXT,
+      '.agents/skills/x/NOTICE': 'Attribution for skill x.\n',
+      '.agents/skills/y/SKILL.md': '---\nname: y\n---\n',
+      '.agents/skills/y/LICENSE': MIT_TEXT,
+    });
+    const cfg = {
+      skills: {
+        thirdPartyNotices: 'per-skill',
+        packs: [
+          {
+            source: 'acme/partial-notice',
+            url: 'https://github.com/acme/partial-notice.git',
+            kind: 'craft',
+            installedDirs: ['x', 'y'],
+            commitSha: '1234567',
+            license: {
+              spdx: 'MIT',
+              licenseFile: 'LICENSE',
+              noticeFile: 'skills/x/NOTICE',
+              copyright: null,
+            },
+          },
+        ],
+      },
+    };
+    const cleanDrift = checkThirdPartyNoticesDrift(dir, cfg);
+    assert.equal(cleanDrift.drifted, false);
+
+    fs.rmSync(path.join(dir, '.agents/skills/x/NOTICE'));
+    const missingNoticeDrift = checkThirdPartyNoticesDrift(dir, cfg);
+    assert.equal(missingNoticeDrift.drifted, true);
+    assert.equal(missingNoticeDrift.missing, true);
+  });
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {
