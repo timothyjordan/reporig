@@ -892,6 +892,10 @@ const NON_CODE_SCOPED_LICENSE_RE =
 const ANY_SCOPED_LICENSE_RE =
   /[-_.](?:code|src|software|docs?|content|media|assets|text|full)(?:\.(?:md|markdown|txt|rst))?$/i;
 
+function isCreativeCommonsContentSpdx(spdx) {
+  return typeof spdx === 'string' && /^CC-BY(?:-|$)/i.test(spdx);
+}
+
 export function detectRepoLicense(rootDir, manifests = {}) {
   const resolvedRoot = path.resolve(rootDir);
   const realRoot = resolveRealPath(resolvedRoot);
@@ -949,22 +953,29 @@ export function detectRepoLicense(rootDir, manifests = {}) {
         const nonDocsEntries = detectedEntries.filter(
           (entry) => !NON_CODE_SCOPED_LICENSE_RE.test(entry.file),
         );
+        const softwareEntries = nonDocsEntries.filter(
+          (entry) => !isCreativeCommonsContentSpdx(entry.spdx),
+        );
         const hasAnyCodeFile = firstCodeFile !== null;
         const selectedEntries =
           codeEntries.length > 0
             ? codeEntries
-            : !hasAnyCodeFile && nonDocsEntries.length > 0
-              ? nonDocsEntries
-              : !hasAnyCodeFile
-                ? detectedEntries
-                : [];
+            : !hasAnyCodeFile && softwareEntries.length > 0
+              ? softwareEntries
+              : !hasAnyCodeFile && nonDocsEntries.length > 0
+                ? nonDocsEntries
+                : !hasAnyCodeFile
+                  ? detectedEntries
+                  : [];
 
         if (selectedEntries.length > 0) {
           const detectedIds = [
             ...new Set(selectedEntries.map((entry) => entry.spdx)),
           ].sort(lexCompare);
-          const hasScopedSuffix = selectedEntries.some((entry) =>
-            ANY_SCOPED_LICENSE_RE.test(entry.file),
+          const hasScopedSuffix = selectedEntries.some(
+            (entry) =>
+              ANY_SCOPED_LICENSE_RE.test(entry.file) ||
+              isCreativeCommonsContentSpdx(entry.spdx),
           );
           const combinator = hasScopedSuffix ? ' AND ' : ' OR ';
           let combinedSpdx = detectedIds
@@ -1586,6 +1597,7 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
           rank: licenseRestrictivenessRank(single.spdx),
           copyright: single.copyright,
           licenseText: single.licenseText,
+          licenseFiles: [{ relPath: single.relPath, text: single.licenseText }],
         };
       } else {
         const knownSpdx = [
@@ -1601,8 +1613,20 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
               ),
           ),
         ].sort(lexCompare);
+        const hasContentLicense = knownSpdx.some((id) =>
+          isCreativeCommonsContentSpdx(id),
+        );
+        const combinator = hasContentLicense ? ' AND ' : ' OR ';
         const combinedSpdx =
-          knownSpdx.length > 0 ? knownSpdx.join(' OR ') : groupEntries[0].spdx;
+          knownSpdx.length > 0
+            ? knownSpdx
+                .map((id) =>
+                  hasContentLicense && splitTopLevelSpdx(id, 'OR').length > 1
+                    ? `(${id})`
+                    : id,
+                )
+                .join(combinator)
+            : groupEntries[0].spdx;
         const distinctTexts = [];
         const seenGroupTexts = new Set();
         const groupCopyrights = [];
@@ -1636,6 +1660,10 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
               : distinctTexts
                   .map((entry) => `=== ${entry.relPath} (${entry.spdx}) ===\n\n${entry.licenseText}`)
                   .join('\n\n'),
+          licenseFiles: distinctTexts.map((entry) => ({
+            relPath: entry.relPath,
+            text: entry.licenseText,
+          })),
         };
       }
       evaluatedCandidates.push(candidateObj);
@@ -1657,6 +1685,7 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
             copyright: cov.copyright,
           },
           licenseText: cov.licenseText,
+          licenseFiles: cov.licenseFiles,
           noticeText: skillNoticeObj ? skillNoticeObj.noticeText : null,
         });
       }
@@ -2654,11 +2683,42 @@ export function checkThirdPartyNoticesDrift(cwd, config) {
   };
 }
 
-export function writePerSkillLicenseFiles(skillDir, { license, licenseText, noticeText } = {}) {
+export function writePerSkillLicenseFiles(
+  skillDir,
+  { license, licenseText, licenseFiles, noticeText } = {},
+) {
   if (!isDirectory(skillDir)) {
     return;
   }
-  if (
+  const hasMultipleLicenseFiles =
+    Array.isArray(licenseFiles) && licenseFiles.length > 1;
+  if (hasMultipleLicenseFiles) {
+    const existingLicense = findBestMatchingFileInDir(
+      skillDir,
+      LICENSE_FILE_RE,
+      licenseFileRank,
+    );
+    if (!existingLicense) {
+      for (const entry of licenseFiles) {
+        if (
+          !entry?.relPath ||
+          typeof entry.text !== 'string' ||
+          entry.text.trim().length === 0
+        ) {
+          continue;
+        }
+        const targetName = path.posix.basename(toPosixPath(entry.relPath));
+        const targetPath = path.join(skillDir, targetName);
+        if (!fs.existsSync(targetPath)) {
+          fs.writeFileSync(
+            targetPath,
+            `${entry.text.replace(/\r\n/g, '\n').trim()}\n`,
+            'utf8',
+          );
+        }
+      }
+    }
+  } else if (
     license?.licenseFile &&
     typeof licenseText === 'string' &&
     licenseText.trim().length > 0

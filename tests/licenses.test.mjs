@@ -1272,6 +1272,46 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     assert.notEqual(compat.status, 'incompatible');
     assert.equal(compat.status, 'notice');
     assert.equal(compat.code, 'permissive-attribution');
+
+    // Per-skill mode writes separate LICENSE-APACHE and LICENSE-MIT files with each file's own text
+    withTempDir('reporig-dual-perskill-out-', (outDir) => {
+      const targetSkillDir = path.join(outDir, '.agents', 'skills', 'rust-skill');
+      fs.mkdirSync(targetSkillDir, { recursive: true });
+      const perSkillEntry = inspected.perSkillLicenses.get('skills/rust-skill');
+      writePerSkillLicenseFiles(targetSkillDir, perSkillEntry);
+      const apacheOut = fs.readFileSync(path.join(targetSkillDir, 'LICENSE-APACHE'), 'utf8');
+      const mitOut = fs.readFileSync(path.join(targetSkillDir, 'LICENSE-MIT'), 'utf8');
+      assert.ok(apacheOut.includes('Apache License'));
+      assert.equal(apacheOut.includes('Permission is hereby granted'), false);
+      assert.ok(mitOut.includes('Permission is hereby granted'));
+      assert.equal(mitOut.includes('Apache License'), false);
+    });
+  });
+
+  // 24. Upstream pack with LICENSE-MIT + LICENSE-CC-BY-SA combines with AND (share-alike) and conflicts with permissive hosts
+  withTempDir('reporig-ccbysa-plus-mit-pack-', (cloneDir) => {
+    writeFiles(cloneDir, {
+      'LICENSE-MIT': MIT_TEXT,
+      'LICENSE-CC-BY-SA':
+        'Creative Commons Attribution-ShareAlike 4.0 International\nhttps://creativecommons.org/licenses/by-sa/4.0/\n',
+      'skills/prose-skill/SKILL.md': '---\nname: prose-skill\n---\n',
+    });
+    const inspected = inspectUpstreamPackLicense(cloneDir, {
+      skillSourceDirs: ['skills/prose-skill'],
+    });
+    assert.equal(inspected.metadata.spdx, 'CC-BY-SA-4.0 AND MIT');
+    assert.equal(classifyLicenseFamily(inspected.metadata.spdx), 'share-alike');
+    const compat = evaluateLicenseCompatibility(
+      mitHost,
+      inspected.metadata,
+      'acme/mixed-cc-mit',
+    );
+    assert.equal(compat.status, 'incompatible');
+    assert.equal(compat.code, 'copyleft-in-permissive');
+
+    // On a host repo with LICENSE-MIT + LICENSE-CC-BY-SA, host code license stays MIT (permissive)
+    const hostDetected = detectRepoLicense(cloneDir);
+    assert.equal(hostDetected.spdx, 'MIT');
   });
 });
 
