@@ -2567,6 +2567,8 @@ test('TJ-1960: E2E three-tier progressive disclosure migration, dry-run preview,
   const scratchDir = createTempDir(t, 'reporig-e2e-pd-scratch-');
 
   const packRepo = createGitFixtureRepo(t, 'pd-spine-pack', {
+    LICENSE:
+      'MIT License\n\nCopyright (c) 2025 Example Spine\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction.\n',
     'skills/brainstorming/SKILL.md':
       '---\nname: brainstorming\ndescription: Use when brainstorming.\n---\n# Brainstorming\n',
   });

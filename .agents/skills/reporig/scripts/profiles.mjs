@@ -69,6 +69,7 @@ function extractFromNormalizedConfig(validated) {
     skills: {
       packs: validated.skills.packs.map(stripPackRuntimeFields),
       spinePrecedence: structuredClone(validated.skills.spinePrecedence),
+      thirdPartyNotices: validated.skills.thirdPartyNotices,
     },
   };
 }
@@ -324,6 +325,7 @@ export function draftConfigFromProfile({ profile, inspection }) {
         installedAt: null,
       })),
       spinePrecedence: structuredClone(adapted.skills.spinePrecedence),
+      thirdPartyNotices: adapted.skills.thirdPartyNotices,
     },
   };
 
@@ -425,6 +427,7 @@ function canonicalizePreferences(preferences) {
         p.skills.spinePrecedence === null
           ? null
           : sortPlainObjectKeys(p.skills.spinePrecedence),
+      thirdPartyNotices: p.skills.thirdPartyNotices,
     },
   });
 }

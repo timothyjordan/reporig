@@ -600,7 +600,7 @@ test('TJ-2277: auditRepo reports license compatibility status and missing third-
   });
 });
 
-test('cli.mjs audit succeeds with healthy status on reporig repository itself and obeys prose style rules', () => {
+test('cli.mjs audit succeeds on reporig repository itself with clean licensing status and obeys prose style rules', () => {
   const stdout = execFileSync(
     process.execPath,
     [CLI_PATH, 'audit', '--cwd', REPO_ROOT],
@@ -608,13 +608,26 @@ test('cli.mjs audit succeeds with healthy status on reporig repository itself an
   );
   const parsed = JSON.parse(stdout);
   assert.equal(parsed.ok, true);
-  assert.equal(
-    parsed.status,
-    'healthy',
-    `Expected reporig repo audit to be healthy, got findings: ${JSON.stringify(parsed.findings)}`,
-  );
   assert.equal(parsed.needsProgressiveDisclosureMigration, false);
-  assert.deepEqual(parsed.findings, []);
+  assert.equal(parsed.licensing.hostLicense.spdx, 'Apache-2.0');
+  assert.equal(parsed.licensing.hostLicense.isOpenSource, true);
+  assert.equal(parsed.licensing.thirdPartyNoticesMode, 'file');
+  assert.equal(parsed.licensing.noticesPresent, true);
+  assert.equal(parsed.licensing.noticesDrifted, false);
+  assert.deepEqual(parsed.licensing.noticesDriftReasons, []);
+
+  const nonLowFindings = parsed.findings.filter((f) => f.severity !== 'low');
+  assert.deepEqual(
+    nonLowFindings,
+    [],
+    `Expected zero high or medium findings on reporig repo, got: ${JSON.stringify(nonLowFindings)}`,
+  );
+  assert.deepEqual(
+    parsed.findings.map((f) => f.id),
+    ['readme-only-pack-license'],
+    `Expected only the low README-only license advisory on reporig repo, got: ${JSON.stringify(parsed.findings)}`,
+  );
+  assert.match(parsed.findings[0].detail, /vercel-labs\/agent-skills#writing-guidelines/);
 
   for (const checkFile of [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'audit.mjs'),

@@ -532,7 +532,11 @@ export function extractCopyrightLines(text) {
     if (!line || line.length > 200) {
       continue;
     }
-    if (!/^(?:copyright\b|©)/i.test(line)) {
+    if (
+      !/^(?:copyright(?:\s*(?:\(c\)|©))?\s+(?:\d{4}\b|by\b)|copyright\s*:\s*\S+|©\s*(?:\d{4}\b|\S+)|copyright\s*(?:\(c\)|©)\s+\S+)/i.test(
+        line,
+      )
+    ) {
       continue;
     }
     // Skip Apache-2.0 appendix and generic template placeholders

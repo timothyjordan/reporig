@@ -2,7 +2,14 @@ import { Buffer } from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { CURATED_SKILLS, CURATED_SPINES } from './catalog.mjs';
 import { findCaseInsensitiveRootFile } from './inspect.mjs';
+import {
+  THIRD_PARTY_NOTICES_REL_PATH,
+  checkThirdPartyNoticesDrift,
+  detectRepoLicense,
+  evaluateLicenseCompatibility,
+} from './licenses.mjs';
 import {
   FENCE_END,
   FENCE_START,
@@ -1232,6 +1239,125 @@ export function auditRepo(cwd) {
     });
   }
 
+  // Licensing and third-party notices evaluation
+  const hostLicense = detectRepoLicense(rootDir);
+  const configuredPacks =
+    parsedConfig.valid && Array.isArray(parsedConfig.config?.skills?.packs)
+      ? parsedConfig.config.skills.packs
+      : [];
+  const thirdPartyNoticesMode = parsedConfig.valid
+    ? (parsedConfig.config?.skills?.thirdPartyNotices ?? 'none')
+    : 'none';
+  const licensingPacks = [];
+
+  for (const pack of configuredPacks) {
+    const curated = CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source];
+    const effectivePackLicense = pack.license ?? curated?.license ?? {
+      spdx: 'unknown',
+      licenseFile: null,
+      noticeFile: null,
+      copyright: null,
+    };
+    const compat = evaluateLicenseCompatibility(
+      hostLicense,
+      effectivePackLicense,
+      pack.source,
+    );
+    licensingPacks.push({
+      source: pack.source,
+      spdx: effectivePackLicense.spdx ?? 'unknown',
+      licenseFile:
+        effectivePackLicense.licenseFile ??
+        (effectivePackLicense.hasLicenseFile ? 'LICENSE' : null),
+      noticeFile:
+        effectivePackLicense.noticeFile ??
+        (effectivePackLicense.hasNoticeFile ? 'NOTICE' : null),
+      compatibility: compat.status,
+      severity: compat.severity,
+      code: compat.code,
+      message: compat.message,
+    });
+  }
+
+  const noticesDrift = parsedConfig.valid
+    ? checkThirdPartyNoticesDrift(rootDir, parsedConfig.config)
+    : { drifted: false, missing: false, reasons: [], requiresSkillSync: false };
+  const noticesPresent =
+    thirdPartyNoticesMode === 'file'
+      ? isFile(path.join(rootDir, THIRD_PARTY_NOTICES_REL_PATH))
+      : thirdPartyNoticesMode === 'per-skill'
+        ? !noticesDrift.missing && configuredPacks.length > 0
+        : false;
+
+  const incompatiblePacks = licensingPacks.filter(
+    (p) => p.compatibility === 'incompatible',
+  );
+  if (incompatiblePacks.length > 0) {
+    findings.push({
+      id: 'incompatible-pack-license',
+      severity: 'high',
+      tier: 2,
+      title: 'Vendored skill packs conflict with host repository license',
+      detail: incompatiblePacks.map((p) => p.message).join(' '),
+      recommendation:
+        'Remove incompatible copyleft, ShareAlike, or non-commercial packs via /reporig or review redistribution terms before shipping.',
+    });
+  }
+
+  const unlicensedPacks = licensingPacks.filter(
+    (p) => p.code === 'missing-license',
+  );
+  if (unlicensedPacks.length > 0) {
+    findings.push({
+      id: 'missing-pack-license',
+      severity: hostLicense.isOpenSource ? 'medium' : 'low',
+      tier: 2,
+      title: 'Vendored skill packs lack a detectable upstream license',
+      detail: unlicensedPacks.map((p) => `${p.source} (${p.spdx})`).join(', '),
+      recommendation:
+        'Verify upstream license terms or remove unlicensed packs before redistributing this repository.',
+    });
+  }
+
+  const readmeOnlyPacks = licensingPacks.filter(
+    (p) => p.code === 'readme-only-license',
+  );
+  if (hostLicense.isOpenSource && readmeOnlyPacks.length > 0) {
+    findings.push({
+      id: 'readme-only-pack-license',
+      severity: 'low',
+      tier: 2,
+      title: 'Vendored skill packs declare license in README only without a root LICENSE file',
+      detail: readmeOnlyPacks.map((p) => `${p.source} (${p.spdx} in README only)`).join(', '),
+      recommendation:
+        'Review upstream redistribution terms or note the README-only license declaration in .agents/THIRD_PARTY_NOTICES.md.',
+    });
+  }
+
+  if (hostLicense.isOpenSource && configuredPacks.length > 0) {
+    if (thirdPartyNoticesMode === 'none') {
+      findings.push({
+        id: 'missing-third-party-notices',
+        severity: 'medium',
+        tier: 2,
+        title: 'Third-party license notices are not configured for open-source repository',
+        detail: `Repository is licensed under ${hostLicense.spdx} and vendors ${configuredPacks.length} skill pack(s) with skills.thirdPartyNotices set to "none".`,
+        recommendation:
+          'Run /reporig and set skills.thirdPartyNotices to "file" (.agents/THIRD_PARTY_NOTICES.md) or "per-skill" to preserve upstream copyright, NOTICE, and modification disclosures.',
+      });
+    } else if (noticesDrift.drifted) {
+      findings.push({
+        id: 'missing-third-party-notices',
+        severity: 'medium',
+        tier: 2,
+        title: 'Third-party license notices are missing or out of sync',
+        detail: noticesDrift.reasons.join(' '),
+        recommendation:
+          'Run /reporig apply (or update-skills) to regenerate third-party license notices.',
+      });
+    }
+  }
+
   const migrationTriggerIds = new Set([
     'malformed-reporig-fence',
     'tier1-over-ceiling',
@@ -1306,6 +1432,14 @@ export function auditRepo(cwd) {
       managedReferences,
       customReferences,
       repoDocs,
+    },
+    licensing: {
+      hostLicense,
+      thirdPartyNoticesMode,
+      noticesPresent,
+      noticesDrifted: noticesDrift.drifted,
+      noticesDriftReasons: noticesDrift.reasons,
+      packs: licensingPacks,
     },
     findings,
   };

@@ -4,6 +4,15 @@ export const REPORIG_REPO_URL = 'https://github.com/timothyjordan/reporig.git';
 
 export const SELF_SKILL_NAMES = ['reporig', 'reporig-audit'];
 
+export const THIRD_PARTY_NOTICE_MODES = ['file', 'per-skill', 'none'];
+
+export const REPORIG_SELF_LICENSE = {
+  spdx: 'Apache-2.0',
+  hasLicenseFile: true,
+  hasNoticeFile: false,
+  notes: null,
+};
+
 export const SPINE_STAGES = [
   'discoverySpec',
   'taskBreakdown',
@@ -27,6 +36,12 @@ export const CURATED_SPINES = {
       'Brainstorming, specs, implementation plans, TDD, systematic debugging, and verification before completion.',
     recommended: true,
     callout: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: [],
     excludePaths: [],
     stageSkills: {
@@ -61,6 +76,12 @@ export const CURATED_SPINES = {
       'Design grilling with docs, spec synthesis, vertical-slice ticket breakdown, TDD implementation, and code review.',
     recommended: false,
     callout: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: [
       'skills/engineering/**',
       'skills/productivity/grill-me/**',
@@ -106,6 +127,12 @@ export const CURATED_SPINES = {
       'Define, plan, incremental build, verification, security and performance review, and ship gates.',
     recommended: false,
     callout: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: [],
     excludePaths: [],
     stageSkills: {
@@ -153,6 +180,12 @@ export const CURATED_SPINES = {
       'Brainstorm, plan, work, review, and capture institutional learnings in docs/solutions/.',
     recommended: false,
     callout: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: ['skills/**'],
     excludePaths: ['skills/ce-riffrec-feedback-analysis/**'],
     stageSkills: {
@@ -203,6 +236,12 @@ export const CURATED_SPINES = {
     recommended: false,
     callout:
       'Filtered to portable Markdown-only skills; excludes Bun and compiled browser-binary skills (browse, qa, setup, ship).',
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: [
       'office-hours/**',
       'spec/**',
@@ -243,6 +282,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'always',
     defaultWhen: 'always',
     choiceGroup: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: ['skills/security-audit/**'],
     excludePaths: [],
     skillNames: ['security-audit'],
@@ -258,6 +303,13 @@ export const CURATED_SKILLS = {
     suggestWhen: 'always',
     defaultWhen: 'always',
     choiceGroup: null,
+    license: {
+      spdx: 'CC-BY-SA-4.0',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes:
+        'ShareAlike license; incompatible with permissive OSS repositories when vendored SKILL.md files are modified (metadata.internal: true).',
+    },
     includePaths: [
       'plugins/differential-review/skills/**',
       'plugins/sharp-edges/skills/**',
@@ -291,6 +343,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'always',
     defaultWhen: 'always',
     choiceGroup: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: [],
     excludePaths: [],
     skillNames: ['humanizer'],
@@ -306,6 +364,13 @@ export const CURATED_SKILLS = {
     suggestWhen: 'hasFrontendUi',
     defaultWhen: 'hasFrontendUi',
     choiceGroup: null,
+    license: {
+      spdx: 'Apache-2.0',
+      hasLicenseFile: true,
+      hasNoticeFile: true,
+      notes:
+        'Apache-2.0 with upstream NOTICE.md attributions relevant to vendored platform reference files.',
+    },
     includePaths: [
       '.agents/skills/impeccable/**',
       '.claude/skills/impeccable/**',
@@ -326,6 +391,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'hasFrontendUi',
     defaultWhen: 'hasFrontendUi',
     choiceGroup: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: ['skills/**'],
     excludePaths: ['skills/ask-emil/**', 'skills/ask-sonner/**'],
     skillNames: [
@@ -361,6 +432,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'hasFrontendUi',
     defaultWhen: null,
     choiceGroup: null,
+    license: {
+      spdx: 'Apache-2.0',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: 'Per-skill Apache-2.0 license in skills/frontend-design/LICENSE.txt.',
+    },
     includePaths: ['skills/frontend-design/**'],
     excludePaths: [],
     skillNames: ['frontend-design'],
@@ -376,6 +453,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'hasWebSurface',
     defaultWhen: 'hasWebSurface',
     choiceGroup: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: ['skills/**'],
     excludePaths: [],
     skillNames: [
@@ -398,6 +481,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'hasWebSurface',
     defaultWhen: 'hasWebSurface',
     choiceGroup: null,
+    license: {
+      spdx: 'Apache-2.0',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: [],
     excludePaths: [],
     skillNames: ['a14y'],
@@ -414,6 +503,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'hasPlaywrightOrWeb',
     defaultWhen: 'hasPlaywright',
     choiceGroup: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: ['playwright-best-practices/**'],
     excludePaths: [],
     skillNames: ['playwright-best-practices'],
@@ -429,6 +524,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'always',
     defaultWhen: 'always',
     choiceGroup: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: false,
+      hasNoticeFile: false,
+      notes: 'Declares MIT in README.md only; no root LICENSE file in upstream repository.',
+    },
     includePaths: ['skills/writing-guidelines/**'],
     excludePaths: [],
     skillNames: ['writing-guidelines'],
@@ -445,6 +546,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'hasReact',
     defaultWhen: 'hasReact',
     choiceGroup: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: false,
+      hasNoticeFile: false,
+      notes: 'Declares MIT in README.md only; no root LICENSE file in upstream repository.',
+    },
     includePaths: [
       'skills/react-best-practices/**',
       'skills/composition-patterns/**',
@@ -471,6 +578,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'hasPostgres',
     defaultWhen: 'hasPostgres',
     choiceGroup: 'postgres',
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: ['skills/supabase-postgres-best-practices/**'],
     excludePaths: [],
     skillNames: ['supabase-postgres-best-practices'],
@@ -487,6 +600,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'hasPostgres',
     defaultWhen: null,
     choiceGroup: 'postgres',
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: ['plugin/skills/postgresql-best-practices/**'],
     excludePaths: [],
     skillNames: ['postgresql-best-practices'],
@@ -502,6 +621,13 @@ export const CURATED_SKILLS = {
     suggestWhen: 'hasPython',
     defaultWhen: 'hasPython',
     choiceGroup: null,
+    license: {
+      spdx: 'CC-BY-SA-4.0',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes:
+        'ShareAlike license; incompatible with permissive OSS repositories when vendored SKILL.md files are modified (metadata.internal: true).',
+    },
     includePaths: ['plugins/modern-python/skills/**'],
     excludePaths: [],
     skillNames: ['modern-python'],
@@ -517,6 +643,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'hasGo',
     defaultWhen: 'hasGo',
     choiceGroup: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: ['skills/**'],
     excludePaths: ['skills/golang-samber-*/**'],
     skillNames: [
@@ -572,6 +704,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'hasRust',
     defaultWhen: 'hasRust',
     choiceGroup: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: ['skills/**'],
     excludePaths: [],
     skillNames: ['rust-best-practices', 'rust-port', 'rust-review'],
@@ -587,6 +725,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'hasReactNative',
     defaultWhen: 'hasReactNative',
     choiceGroup: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: [
       'skills/react-native-best-practices/**',
       'skills/react-navigation/**',
@@ -618,6 +762,12 @@ export const CURATED_SKILLS = {
     suggestWhen: 'hasSwift',
     defaultWhen: 'hasSwift',
     choiceGroup: null,
+    license: {
+      spdx: 'MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes: null,
+    },
     includePaths: ['skills/swiftui-expert-skill/**'],
     excludePaths: [],
     skillNames: ['swiftui-expert-skill'],

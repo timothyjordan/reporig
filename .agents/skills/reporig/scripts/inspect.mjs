@@ -1,6 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CURATED_SKILLS, CURATED_SPINES, SELF_SKILL_NAMES } from './catalog.mjs';
+import {
+  detectRepoLicense,
+  evaluateCatalogCompatibility,
+} from './licenses.mjs';
 import { parseConfigFile } from './schema.mjs';
 import { hasValidReporigFence } from './render-agents-md.mjs';
 
@@ -1740,6 +1744,16 @@ export async function inspectRepo(cwd) {
   });
   const gitRemoteHost = detectGitRemoteHost(rootDir);
   const ciProvider = detectCiProvider(rootDir);
+  const license = detectRepoLicense(rootDir, {
+    pkgJson,
+    pyprojectText,
+    cargoText,
+  });
+  const catalogLicenseAdvisories = evaluateCatalogCompatibility(
+    license,
+    CURATED_SPINES,
+    CURATED_SKILLS,
+  );
 
   const agentsMdDetail = inspectAgentsMdDetail(rootDir);
   const claudeMdDetail = inspectClaudeMdDetail(rootDir);
@@ -1778,6 +1792,8 @@ export async function inspectRepo(cwd) {
     commands,
     gitRemoteHost,
     ciProvider,
+    license,
+    catalogLicenseAdvisories,
     existingFiles,
     installedSkills,
     brownfield,
