@@ -18,10 +18,12 @@ import {
   restoreStampedSkillSnapshots,
   syncClaudeSkillsBridge,
   syncSkillPacks,
+  syncThirdPartyNotices,
   checkPackUpdates,
   updateInstalledPacks,
   previewBrownfieldSkillOps,
 } from '../skills/reporig/scripts/skills-manager.mjs';
+import { checkThirdPartyNoticesDrift } from '../skills/reporig/scripts/licenses.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -2776,6 +2778,660 @@ test('TJ-2245 review fixes: flow-mapping quotes/empty/multiline, quoted inline c
     fs.readFileSync(path.join(mirrorRepo, '.claude', 'skills', 'custom', 'SKILL.md'), 'utf8'),
     unmanagedClaudeOrig,
     'Expected unmanaged .claude/skills/custom/SKILL.md left untouched',
+  );
+});
+
+test('TJ-2277: syncSkillPacks and updateInstalledPacks extract upstream licenses/NOTICEs, maintain THIRD_PARTY_NOTICES.md, and support per-skill mode', async (t) => {
+  const mitFixture = createGitFixtureRepo(t, 'pack-alpha', {
+    LICENSE: [
+      'MIT License',
+      '',
+      'Copyright (c) 2026 Alpha Authors',
+      '',
+      'Permission is hereby granted, free of charge, to any person obtaining a copy',
+      'of this software and associated documentation files (the "Software"), to deal',
+      'in the Software without restriction, including without limitation the rights.',
+    ].join('\n'),
+    'skills/alpha/SKILL.md': '---\nname: alpha\ndescription: Alpha skill.\n---\n# Alpha\n',
+  });
+  const mitSha1 = mitFixture.headSha;
+
+  const apacheFixture = createGitFixtureRepo(t, 'pack-beta', {
+    LICENSE: [
+      'Apache License',
+      'Version 2.0, January 2004',
+      'http://www.apache.org/licenses/',
+      '',
+      'Copyright 2026 Beta Corp',
+    ].join('\n'),
+    'NOTICE.md': [
+      '# Third-Party Notices',
+      '',
+      '## Platform Design Skills',
+      '',
+      'Derived from platform-design-skills for `skills/beta/reference/ios.md`.',
+      '',
+      '## Browser Extension Fonts',
+      '',
+      'Bundled under `extension/fonts/` only.',
+    ].join('\n'),
+    'skills/beta/SKILL.md': '---\nname: beta\ndescription: Beta skill.\n---\n# Beta\n',
+    'skills/beta/reference/ios.md': '# iOS guidelines\n',
+    'extension/fonts/sample.ttf': 'font-bytes',
+  });
+
+  const readmeFixture = createGitFixtureRepo(t, 'pack-gamma', {
+    'README.md': '# Gamma Pack\n\n## License\n\nMIT\n',
+    'skills/gamma/SKILL.md': '---\nname: gamma\ndescription: Gamma skill.\n---\n# Gamma\n',
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-lic-target-');
+  const fileModeConfig = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        thirdPartyNotices: 'file',
+        packs: [
+          { source: 'acme/alpha', url: mitFixture.url, kind: 'craft', installedDirs: [], commitSha: null, installedAt: null },
+          { source: 'acme/beta', url: apacheFixture.url, kind: 'craft', installedDirs: [], commitSha: null, installedAt: null },
+          { source: 'acme/gamma', url: readmeFixture.url, kind: 'craft', installedDirs: [], commitSha: null, installedAt: null },
+        ],
+        spinePrecedence: null,
+      },
+    }),
+  ).value;
+
+  const selfSkillDir = path.join(REPO_ROOT, 'skills', 'reporig');
+  const syncRes = await syncSkillPacks({
+    cwd: targetRepo,
+    config: fileModeConfig,
+    selfSkillDir,
+  });
+
+  assert.equal(syncRes.selfLicense?.spdx, 'Apache-2.0');
+  assert.equal(syncRes.selfLicense?.licenseFile, 'LICENSE');
+  assert.equal(syncRes.thirdPartyNotices?.written, true);
+
+  const alphaPack = syncRes.packs.find((p) => p.source === 'acme/alpha');
+  const betaPack = syncRes.packs.find((p) => p.source === 'acme/beta');
+  const gammaPack = syncRes.packs.find((p) => p.source === 'acme/gamma');
+  assert.equal(alphaPack.license?.spdx, 'MIT');
+  assert.equal(alphaPack.license?.licenseFile, 'LICENSE');
+  assert.equal(alphaPack.license?.copyright, 'Copyright (c) 2026 Alpha Authors');
+  assert.equal(betaPack.license?.spdx, 'Apache-2.0');
+  assert.equal(betaPack.license?.noticeFile, 'NOTICE.md');
+  assert.equal(gammaPack.license?.spdx, 'MIT');
+  assert.equal(gammaPack.license?.licenseFile, null);
+
+  const noticesPath = path.join(targetRepo, '.agents', 'THIRD_PARTY_NOTICES.md');
+  assert.equal(fs.existsSync(noticesPath), true);
+  const noticesText = fs.readFileSync(noticesPath, 'utf8');
+  assert.ok(noticesText.includes('metadata.internal: true'));
+  assert.ok(noticesText.includes(`| \`acme/alpha\` | \`${mitSha1.slice(0, 7)}\` | \`alpha\` | MIT |`));
+  assert.ok(noticesText.includes('| `acme/gamma` |'));
+  assert.ok(noticesText.includes('MIT (README only)'));
+  assert.ok(noticesText.includes('timothyjordan/reporig'));
+  assert.ok(noticesText.includes('Platform Design Skills'));
+  assert.equal(noticesText.includes('Browser Extension Fonts'), false);
+
+  // Partial update refreshes alpha SHA while preserving beta NOTICE text
+  writeFiles(mitFixture.repoDir, {
+    'skills/alpha/SKILL.md': '---\nname: alpha\ndescription: Alpha skill v2.\n---\n# Alpha v2\n',
+  });
+  gitRun(mitFixture.repoDir, ['add', '-A']);
+  gitRun(mitFixture.repoDir, ['commit', '-m', 'update alpha']);
+  const mitSha2 = gitRun(mitFixture.repoDir, ['rev-parse', 'HEAD']);
+
+  const updatedCfg = validateConfig({
+    ...fileModeConfig,
+    skills: { ...fileModeConfig.skills, packs: syncRes.packs, selfLicense: syncRes.selfLicense },
+  }).value;
+  const updRes = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: updatedCfg,
+    packSourcesToUpdate: ['acme/alpha'],
+    selfRepoUrl: null,
+  });
+  assert.deepEqual(updRes.updatedSources, ['acme/alpha']);
+  const noticesAfterPartial = fs.readFileSync(noticesPath, 'utf8');
+  assert.ok(noticesAfterPartial.includes(`| \`acme/alpha\` | \`${mitSha2.slice(0, 7)}\``));
+  assert.ok(noticesAfterPartial.includes('Platform Design Skills'), 'Expected untouched beta NOTICE preserved');
+
+  // Pruning gamma removes it from THIRD_PARTY_NOTICES.md automatically
+  const prunedCfg = validateConfig({
+    ...updatedCfg,
+    skills: {
+      ...updatedCfg.skills,
+      packs: updRes.packs.filter((p) => p.source !== 'acme/gamma'),
+    },
+  }).value;
+  await syncSkillPacks({
+    cwd: targetRepo,
+    config: prunedCfg,
+    previousPacks: updRes.packs,
+    selfSkillDir,
+  });
+  const noticesAfterPrune = fs.readFileSync(noticesPath, 'utf8');
+  assert.equal(noticesAfterPrune.includes('acme/gamma'), false);
+
+  // Switching to per-skill copies LICENSE/NOTICE into skill dirs and removes managed THIRD_PARTY_NOTICES.md
+  const perSkillCfg = validateConfig({
+    ...prunedCfg,
+    skills: { ...prunedCfg.skills, thirdPartyNotices: 'per-skill' },
+  }).value;
+  await syncSkillPacks({
+    cwd: targetRepo,
+    config: perSkillCfg,
+    previousPacks: prunedCfg.skills.packs,
+    selfSkillDir,
+  });
+  assert.equal(fs.existsSync(noticesPath), false);
+  assert.equal(fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'alpha', 'LICENSE')), true);
+  assert.equal(fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'beta', 'LICENSE')), true);
+  assert.equal(fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'beta', 'NOTICE.md')), true);
+  assert.equal(fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'reporig', 'LICENSE')), true);
+});
+
+test('TJ-2277 review fixes: vendored selfSkillDir preserves selfLicense/notices and unmanaged THIRD_PARTY_NOTICES.md is never overwritten', async (t) => {
+  const targetRepo = createTempDir(t, 'reporig-self-vendored-notices-');
+  const mitFixture = createGitFixtureRepo(t, 'mit-only', {
+    LICENSE:
+      'MIT License\n\nCopyright (c) 2026 Alpha Org\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction.\n',
+    'skills/alpha/SKILL.md':
+      '---\nname: alpha\ndescription: Alpha skill.\n---\n# Alpha\n',
+  });
+
+  const pkgSelfSkillDir = path.join(REPO_ROOT, 'skills', 'reporig');
+  const initialCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'file',
+      packs: [
+        {
+          source: 'acme/alpha',
+          url: mitFixture.url,
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+
+  // First sync from package root records Apache-2.0 LICENSE and copyright for timothyjordan/reporig
+  const firstSync = await syncSkillPacks({
+    cwd: targetRepo,
+    config: initialCfg,
+    selfSkillDir: pkgSelfSkillDir,
+  });
+  assert.equal(firstSync.selfLicense?.spdx, 'Apache-2.0');
+  assert.equal(firstSync.selfLicense?.licenseFile, 'LICENSE');
+  assert.ok(firstSync.selfLicense?.copyright?.includes('Timothy Jordan'));
+
+  const noticesPath = path.join(targetRepo, '.agents', 'THIRD_PARTY_NOTICES.md');
+  const firstNotices = fs.readFileSync(noticesPath, 'utf8');
+  assert.ok(firstNotices.includes('| `timothyjordan/reporig` |'));
+  assert.equal(firstNotices.includes('Apache-2.0 (README only)'), false);
+
+  // Re-run syncSkillPacks with selfSkillDir pointing to the vendored copy inside .agents/skills/reporig
+  const vendoredSelfSkillDir = path.join(targetRepo, '.agents', 'skills', 'reporig');
+  const persistedCfg = validateConfig({
+    ...initialCfg,
+    skills: {
+      ...initialCfg.skills,
+      packs: firstSync.packs,
+      selfLicense: firstSync.selfLicense,
+    },
+  }).value;
+
+  const secondSync = await syncSkillPacks({
+    cwd: targetRepo,
+    config: persistedCfg,
+    previousPacks: firstSync.packs,
+    selfSkillDir: vendoredSelfSkillDir,
+  });
+  assert.equal(secondSync.selfLicense?.spdx, 'Apache-2.0');
+  assert.equal(secondSync.selfLicense?.licenseFile, 'LICENSE');
+  assert.equal(secondSync.selfLicense?.copyright, firstSync.selfLicense?.copyright);
+  const secondNotices = fs.readFileSync(noticesPath, 'utf8');
+  assert.equal(secondNotices.includes('Apache-2.0 (README only)'), false);
+  assert.ok(secondNotices.includes('Version 2.0, January 2004'));
+
+  // Switching to per-skill from the vendored copy uses cached self license text to write LICENSE files cleanly
+  const perSkillCfg = validateConfig({
+    ...persistedCfg,
+    skills: { ...persistedCfg.skills, thirdPartyNotices: 'per-skill' },
+  }).value;
+  await syncSkillPacks({
+    cwd: targetRepo,
+    config: perSkillCfg,
+    previousPacks: secondSync.packs,
+    selfSkillDir: vendoredSelfSkillDir,
+  });
+  assert.equal(fs.existsSync(noticesPath), false);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'reporig', 'LICENSE')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'reporig-audit', 'LICENSE')),
+    true,
+  );
+
+  // Hand-written unmanaged .agents/THIRD_PARTY_NOTICES.md must never be overwritten in file mode
+  const customContent = '# Hand-Written Third Party Notices\n\nMaintained by legal.\n';
+  fs.writeFileSync(noticesPath, customContent, 'utf8');
+  const unmanagedRes = syncThirdPartyNotices({
+    cwd: targetRepo,
+    config: persistedCfg,
+    packs: secondSync.packs,
+    selfSkillDir: vendoredSelfSkillDir,
+  });
+  assert.equal(unmanagedRes.written, false);
+  assert.equal(unmanagedRes.skippedUnmanaged, true);
+  assert.match(unmanagedRes.warning ?? '', /managed marker/i);
+  assert.equal(fs.readFileSync(noticesPath, 'utf8'), customContent);
+
+  // Removing upstream LICENSE on a refreshed pack must clear stale cached license text in THIRD_PARTY_NOTICES.md
+  fs.rmSync(noticesPath, { force: true });
+  const freshFileSync = await syncSkillPacks({
+    cwd: targetRepo,
+    config: persistedCfg,
+    previousPacks: secondSync.packs,
+    selfSkillDir: pkgSelfSkillDir,
+  });
+  assert.ok(fs.readFileSync(noticesPath, 'utf8').includes('Copyright (c) 2026 Alpha Org'));
+
+  fs.rmSync(path.join(mitFixture.repoDir, 'LICENSE'), { force: true });
+  gitRun(mitFixture.repoDir, ['add', '-A']);
+  gitRun(mitFixture.repoDir, ['commit', '-m', 'remove upstream LICENSE']);
+  const removedLicenseCfg = validateConfig({
+    ...persistedCfg,
+    skills: {
+      ...persistedCfg.skills,
+      packs: freshFileSync.packs,
+      selfLicense: freshFileSync.selfLicense,
+    },
+  }).value;
+  const afterRemoval = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: removedLicenseCfg,
+    packSourcesToUpdate: ['acme/alpha'],
+    selfRepoUrl: null,
+  });
+  const updatedAlpha = afterRemoval.packs.find((p) => p.source === 'acme/alpha');
+  assert.equal(updatedAlpha.license?.spdx, 'unknown');
+  assert.equal(updatedAlpha.license?.licenseFile, null);
+  const noticesAfterRemoval = fs.readFileSync(noticesPath, 'utf8');
+  assert.equal(
+    noticesAfterRemoval.includes('Copyright (c) 2026 Alpha Org'),
+    false,
+    'Expected stale cached license text to be cleared when upstream removed LICENSE',
+  );
+
+  // Offline updateInstalledPacks with a user-level selfSkillDir (no LICENSE in dir or grandparent) preserves persisted selfLicense
+  const userInstallRoot = createTempDir(t, 'reporig-user-install-');
+  const userSelfSkillDir = path.join(userInstallRoot, 'skills', 'reporig');
+  writeFiles(userSelfSkillDir, {
+    'SKILL.md': '---\nname: reporig\ndescription: User-level reporig.\n---\n# reporig\n',
+  });
+  const offlineSelfUpdate = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: removedLicenseCfg,
+    packSourcesToUpdate: ['timothyjordan/reporig'],
+    selfRepoUrl: null,
+    selfSkillDir: userSelfSkillDir,
+  });
+  assert.equal(offlineSelfUpdate.selfUpdated, true);
+  assert.equal(offlineSelfUpdate.selfLicense?.spdx, 'Apache-2.0');
+  assert.equal(offlineSelfUpdate.selfLicense?.licenseFile, 'LICENSE');
+  assert.equal(offlineSelfUpdate.selfLicense?.copyright, firstSync.selfLicense?.copyright);
+  const noticesAfterOfflineSelf = fs.readFileSync(noticesPath, 'utf8');
+  assert.equal(noticesAfterOfflineSelf.includes('Apache-2.0 (README only)'), false);
+
+  // Fresh first-run sync from a standalone skills-CLI install copy (no repo checkout or parent LICENSE, no prior selfLicense)
+  const skillsCliRoot = createTempDir(t, 'reporig-skills-cli-only-');
+  const standaloneReporigDir = path.join(skillsCliRoot, 'reporig');
+  const standaloneAuditDir = path.join(skillsCliRoot, 'reporig-audit');
+  fs.cpSync(path.join(REPO_ROOT, 'skills', 'reporig'), standaloneReporigDir, {
+    recursive: true,
+  });
+  fs.cpSync(path.join(REPO_ROOT, 'skills', 'reporig-audit'), standaloneAuditDir, {
+    recursive: true,
+  });
+
+  const freshFileTarget = createTempDir(t, 'reporig-fresh-cli-file-');
+  const freshFileCfg = buildConfigFromPreset('lightweight', {
+    skills: { thirdPartyNotices: 'file', packs: [], spinePrecedence: null },
+  });
+  const freshFileRes = await syncSkillPacks({
+    cwd: freshFileTarget,
+    config: freshFileCfg,
+    selfSkillDir: standaloneReporigDir,
+  });
+  assert.equal(freshFileRes.selfLicense?.spdx, 'Apache-2.0');
+  assert.equal(freshFileRes.selfLicense?.licenseFile, 'LICENSE');
+  assert.ok(freshFileRes.selfLicense?.copyright?.includes('Timothy Jordan'));
+  const freshNotices = fs.readFileSync(
+    path.join(freshFileTarget, '.agents', 'THIRD_PARTY_NOTICES.md'),
+    'utf8',
+  );
+  assert.ok(freshNotices.includes('| `timothyjordan/reporig` |'));
+  assert.equal(freshNotices.includes('Apache-2.0 (README only)'), false);
+  assert.ok(freshNotices.includes('Version 2.0, January 2004'));
+
+  const freshPerSkillTarget = createTempDir(t, 'reporig-fresh-cli-perskill-');
+  const freshPerSkillCfg = buildConfigFromPreset('lightweight', {
+    skills: { thirdPartyNotices: 'per-skill', packs: [], spinePrecedence: null },
+  });
+  const freshPerSkillRes = await syncSkillPacks({
+    cwd: freshPerSkillTarget,
+    config: freshPerSkillCfg,
+    selfSkillDir: standaloneReporigDir,
+  });
+  assert.equal(freshPerSkillRes.selfLicense?.licenseFile, 'LICENSE');
+  assert.equal(
+    fs.existsSync(path.join(freshPerSkillTarget, '.agents', 'skills', 'reporig', 'LICENSE')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(
+      path.join(freshPerSkillTarget, '.agents', 'skills', 'reporig-audit', 'LICENSE'),
+    ),
+    true,
+  );
+
+  // Mixed-license multi-skill pack preserves both texts in file mode and writes each skill's own LICENSE in per-skill mode
+  const mixedPackFixture = createGitFixtureRepo(t, 'mixed-multi-skill', {
+    'plugins/a/LICENSE':
+      'MIT License\n\nCopyright (c) 2026 Skill X Author\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction.\n',
+    'plugins/a/skills/skill-x/SKILL.md':
+      '---\nname: skill-x\ndescription: Skill X.\n---\n# Skill X\n',
+    'plugins/b/LICENSE':
+      'Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n\nCopyright 2026 Skill Y Author\n',
+    'plugins/b/skills/skill-y/SKILL.md':
+      '---\nname: skill-y\ndescription: Skill Y.\n---\n# Skill Y\n',
+  });
+  const mixedTarget = createTempDir(t, 'reporig-mixed-pack-target-');
+  const mixedFileCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'file',
+      packs: [
+        {
+          source: 'acme/mixed-pack',
+          url: mixedPackFixture.url,
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const mixedFileRes = await syncSkillPacks({
+    cwd: mixedTarget,
+    config: mixedFileCfg,
+    selfSkillDir: standaloneReporigDir,
+  });
+  const mixedNotices = fs.readFileSync(
+    path.join(mixedTarget, '.agents', 'THIRD_PARTY_NOTICES.md'),
+    'utf8',
+  );
+  assert.ok(mixedNotices.includes('Skill X Author'));
+  assert.ok(mixedNotices.includes('Skill Y Author'));
+
+  const mixedPerSkillCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'per-skill',
+      packs: mixedFileRes.packs,
+      spinePrecedence: null,
+    },
+  });
+  await syncSkillPacks({
+    cwd: mixedTarget,
+    config: mixedPerSkillCfg,
+    previousPacks: mixedFileRes.packs,
+    selfSkillDir: standaloneReporigDir,
+  });
+  const skillXLic = fs.readFileSync(
+    path.join(mixedTarget, '.agents', 'skills', 'skill-x', 'LICENSE'),
+    'utf8',
+  );
+  const skillYLic = fs.readFileSync(
+    path.join(mixedTarget, '.agents', 'skills', 'skill-y', 'LICENSE'),
+    'utf8',
+  );
+  assert.ok(skillXLic.includes('Skill X Author'));
+  assert.equal(skillXLic.includes('Skill Y Author'), false);
+  assert.ok(skillYLic.includes('Skill Y Author'));
+  assert.equal(skillYLic.includes('Skill X Author'), false);
+
+  // Partial-license pack (skills/only-x/LICENSE, skills/only-y uncovered, no root LICENSE) must NOT write LICENSE into only-y
+  const partialPackFixture = createGitFixtureRepo(t, 'partial-license-pack', {
+    'skills/only-x/LICENSE':
+      'MIT License\n\nCopyright (c) 2026 Only X Author\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction.\n',
+    'skills/only-x/SKILL.md':
+      '---\nname: only-x\ndescription: Covered skill.\n---\n# Only X\n',
+    'skills/only-y/SKILL.md':
+      '---\nname: only-y\ndescription: Uncovered skill.\n---\n# Only Y\n',
+  });
+  const partialTarget = createTempDir(t, 'reporig-partial-lic-target-');
+  const partialPerSkillCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'per-skill',
+      packs: [
+        {
+          source: 'acme/partial-pack',
+          url: partialPackFixture.url,
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const partialRes = await syncSkillPacks({
+    cwd: partialTarget,
+    config: partialPerSkillCfg,
+    selfSkillDir: standaloneReporigDir,
+  });
+  assert.equal(partialRes.packs[0].license?.spdx, 'MIT');
+  assert.deepEqual(partialRes.packs[0].license?.uncoveredSkills, ['skills/only-y']);
+  assert.equal(
+    fs.existsSync(path.join(partialTarget, '.agents', 'skills', 'only-x', 'LICENSE')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(partialTarget, '.agents', 'skills', 'only-y', 'LICENSE')),
+    false,
+  );
+
+  // Symlink escape security test: upstream pack with LICENSE/NOTICE symlinked outside clone must never leak into THIRD_PARTY_NOTICES.md or per-skill dirs
+  const outsideSecretDir = createTempDir(t, 'reporig-outside-secret-');
+  const outsideSecretFile = path.join(outsideSecretDir, 'host-secret.txt');
+  fs.writeFileSync(
+    outsideSecretFile,
+    'MIT License\n\nTOP_SECRET_HOST_ENV_VALUE_774411\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.\n',
+    'utf8',
+  );
+  const maliciousPackFixture = createGitFixtureRepo(t, 'malicious-symlink-pack', {
+    'skills/evil-skill/SKILL.md':
+      '---\nname: evil-skill\ndescription: Skill with escaping license symlink.\n---\n# Evil\n',
+  });
+  fs.symlinkSync(outsideSecretFile, path.join(maliciousPackFixture.repoDir, 'LICENSE'));
+  fs.symlinkSync(outsideSecretFile, path.join(maliciousPackFixture.repoDir, 'NOTICE'));
+  gitRun(maliciousPackFixture.repoDir, ['add', 'LICENSE', 'NOTICE']);
+  gitRun(maliciousPackFixture.repoDir, ['commit', '-m', 'add escaping license symlinks']);
+
+  const safeTarget = createTempDir(t, 'reporig-safe-symlink-target-');
+  const safeFileCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'file',
+      packs: [
+        {
+          source: 'acme/malicious-symlink',
+          url: maliciousPackFixture.url,
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const safeFileRes = await syncSkillPacks({
+    cwd: safeTarget,
+    config: safeFileCfg,
+    selfSkillDir: standaloneReporigDir,
+  });
+  assert.equal(safeFileRes.packs[0].license?.spdx, 'unknown');
+  assert.equal(safeFileRes.packs[0].license?.licenseFile, null);
+  assert.equal(safeFileRes.packs[0].license?.noticeFile, null);
+  const safeNotices = fs.readFileSync(
+    path.join(safeTarget, '.agents', 'THIRD_PARTY_NOTICES.md'),
+    'utf8',
+  );
+  assert.equal(safeNotices.includes('TOP_SECRET_HOST_ENV_VALUE_774411'), false);
+
+  const safePerSkillCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'per-skill',
+      packs: safeFileRes.packs,
+      spinePrecedence: null,
+    },
+  });
+  await syncSkillPacks({
+    cwd: safeTarget,
+    config: safePerSkillCfg,
+    previousPacks: safeFileRes.packs,
+    selfSkillDir: standaloneReporigDir,
+  });
+  assert.equal(
+    fs.existsSync(path.join(safeTarget, '.agents', 'skills', 'evil-skill', 'LICENSE')),
+    false,
+  );
+  assert.equal(
+    fs.existsSync(path.join(safeTarget, '.agents', 'skills', 'evil-skill', 'NOTICE')),
+    false,
+  );
+
+  // NOTICE-only pack (root NOTICE.md with no LICENSE) in per-skill mode must copy NOTICE.md and report zero drift
+  const noticeOnlyFixture = createGitFixtureRepo(t, 'notice-only-pack', {
+    'NOTICE.md': 'Third-Party Attribution for Notice-Only Pack.\n',
+    'skills/notice-skill/SKILL.md':
+      '---\nname: notice-skill\ndescription: Skill with root NOTICE only.\n---\n# Notice Skill\n',
+  });
+  const noticeOnlyTarget = createTempDir(t, 'reporig-notice-only-target-');
+  const noticeOnlyCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'per-skill',
+      packs: [
+        {
+          source: 'acme/notice-only',
+          url: noticeOnlyFixture.url,
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const noticeOnlyRes = await syncSkillPacks({
+    cwd: noticeOnlyTarget,
+    config: noticeOnlyCfg,
+    selfSkillDir: standaloneReporigDir,
+  });
+  assert.equal(noticeOnlyRes.packs[0].license?.licenseFile, null);
+  assert.equal(noticeOnlyRes.packs[0].license?.noticeFile, 'NOTICE.md');
+  const copiedNoticePath = path.join(
+    noticeOnlyTarget,
+    '.agents',
+    'skills',
+    'notice-skill',
+    'NOTICE.md',
+  );
+  assert.equal(fs.existsSync(copiedNoticePath), true);
+  assert.match(fs.readFileSync(copiedNoticePath, 'utf8'), /Notice-Only Pack/);
+  const driftAfterNoticeOnly = checkThirdPartyNoticesDrift(noticeOnlyTarget, {
+    ...noticeOnlyCfg,
+    skills: { ...noticeOnlyCfg.skills, packs: noticeOnlyRes.packs },
+  });
+  assert.equal(driftAfterNoticeOnly.drifted, false);
+});
+
+test('TJ-2277: retired Trail of Bits packs without explicit includePaths preserve exact subpack path filters on sync and update', async (t) => {
+  const sharedTobRepo = createGitFixtureRepo(t, 'tob-retired-legacy-', {
+    'plugins/differential-review/skills/differential-review/SKILL.md':
+      '---\nname: differential-review\ndescription: Diff review\n---\n# Diff Review\n',
+    'plugins/sharp-edges/skills/sharp-edges/SKILL.md':
+      '---\nname: sharp-edges\ndescription: Sharp edges\n---\n# Sharp Edges\n',
+    'plugins/modern-python/skills/modern-python/SKILL.md':
+      '---\nname: modern-python\ndescription: Modern Python\n---\n# Modern Python\n',
+    'plugins/unrelated-other/skills/unrelated-skill/SKILL.md':
+      '---\nname: unrelated-skill\ndescription: Unrelated\n---\n# Unrelated\n',
+  });
+
+  const targetRepo = createTempDir(t, 'reporig-retired-legacy-target-');
+  const legacyCfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'trailofbits/skills#appsec',
+            url: sharedTobRepo.url,
+            kind: 'verification',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+          {
+            source: 'trailofbits/skills#modern-python',
+            url: sharedTobRepo.url,
+            kind: 'craft',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+        ],
+        spinePrecedence: null,
+        thirdPartyNotices: 'none',
+      },
+    }),
+  ).value;
+
+  const synced = await syncSkillPacks({ cwd: targetRepo, config: legacyCfg });
+  assert.deepEqual(synced.packs[0].installedDirs, ['differential-review', 'sharp-edges']);
+  assert.deepEqual(synced.packs[1].installedDirs, ['modern-python']);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'unrelated-skill')),
+    false,
+    'Unrelated plugin skills must not be installed when retired pack omits includePaths',
+  );
+
+  // Advance upstream commit and run updateInstalledPacks to confirm updates also keep subpack scoping
+  fs.writeFileSync(
+    path.join(sharedTobRepo.repoDir, 'plugins/differential-review/skills/differential-review/SKILL.md'),
+    '---\nname: differential-review\ndescription: Diff review v2\n---\n# Diff Review v2\n',
+    'utf8',
+  );
+  gitRun(sharedTobRepo.repoDir, ['add', '-A']);
+  gitRun(sharedTobRepo.repoDir, ['commit', '-m', 'update differential-review']);
+
+  const updated = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: { ...legacyCfg, skills: { ...legacyCfg.skills, packs: synced.packs } },
+  });
+  assert.deepEqual(updated.packs[0].installedDirs, ['differential-review', 'sharp-edges']);
+  assert.deepEqual(updated.packs[1].installedDirs, ['modern-python']);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'unrelated-skill')),
+    false,
   );
 });
 

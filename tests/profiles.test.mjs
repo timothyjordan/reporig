@@ -805,6 +805,117 @@ test('profiles preserve claudeBridge, default legacy profiles to true, and disti
   );
 });
 
+test('TJ-2277: profiles preserve skills.thirdPartyNotices while stripping runtime pack.license and selfLicense', (t) => {
+  const dir = createTempDir(t);
+  const profilesPath = path.join(dir, 'profiles.json');
+  const cfg = buildConfigFromPreset('lightweight', {
+    project: { name: 'oss-one', packageManager: 'npm' },
+    skills: {
+      thirdPartyNotices: 'file',
+      selfLicense: {
+        spdx: 'Apache-2.0',
+        licenseFile: 'LICENSE',
+        noticeFile: null,
+        copyright: 'Copyright 2026 Timothy Jordan',
+      },
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: 'https://github.com/obra/superpowers.git',
+          kind: 'spine',
+          installedDirs: ['brainstorming'],
+          commitSha: '22f0b46',
+          installedAt: '2026-12-11T00:00:00.000Z',
+          license: {
+            spdx: 'MIT',
+            licenseFile: 'LICENSE',
+            noticeFile: null,
+            copyright: 'Copyright (c) 2025 Jesse Vincent',
+          },
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+
+  const extracted = extractPortablePreferences(cfg);
+  assert.equal(extracted.skills.thirdPartyNotices, 'file');
+  assert.equal(Object.prototype.hasOwnProperty.call(extracted.skills, 'selfLicense'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(extracted.skills.packs[0], 'license'), false);
+
+  saveNamedProfile({ name: 'oss-notices', config: cfg, profilesPath });
+  const matched = matchSavedProfiles({ config: cfg, profilesPath });
+  assert.equal(matched.matched, true);
+
+  const drafted = draftNamedProfile({
+    name: 'oss-notices',
+    inspection: {
+      projectName: 'oss-two',
+      packageManager: 'npm',
+      commands: {},
+      hasFrontendUi: false,
+      hasPlaywright: false,
+    },
+    profilesPath,
+  });
+  assert.equal(drafted.config.skills.thirdPartyNotices, 'file');
+
+  // Drafting a proprietary profile (thirdPartyNotices: none, includes CC-BY-SA pack) on an OSS repo adapts notices to file and drops incompatible packs
+  const privateCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'none',
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: 'https://github.com/obra/superpowers.git',
+          kind: 'spine',
+          installedDirs: ['brainstorming'],
+          commitSha: '22f0b46',
+          installedAt: '2026-12-11T00:00:00.000Z',
+        },
+        {
+          source: 'trailofbits/skills#appsec',
+          url: 'https://github.com/trailofbits/skills.git',
+          kind: 'verification',
+          installedDirs: ['differential-review'],
+          commitSha: '149d7b2',
+          installedAt: '2026-12-11T00:00:00.000Z',
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  saveNamedProfile({ name: 'private-default', config: privateCfg, profilesPath });
+
+  const draftedOnMit = draftNamedProfile({
+    name: 'private-default',
+    inspection: {
+      projectName: 'mit-app',
+      packageManager: 'npm',
+      commands: {},
+      hasFrontendUi: false,
+      hasPlaywright: false,
+      license: { spdx: 'MIT', source: 'LICENSE', isOpenSource: true },
+    },
+    profilesPath,
+  });
+  assert.equal(draftedOnMit.config.skills.thirdPartyNotices, 'file');
+  assert.deepEqual(
+    draftedOnMit.config.skills.packs.map((p) => p.source),
+    ['obra/superpowers'],
+  );
+  assert.ok(
+    draftedOnMit.adaptations.some(
+      (a) => a.field === 'skills.thirdPartyNotices' && a.from === 'none' && a.to === 'file',
+    ),
+  );
+  assert.ok(
+    draftedOnMit.adaptations.some(
+      (a) => a.field === 'skills.packs' && a.from === 'trailofbits/skills#appsec' && a.to === null,
+    ),
+  );
+});
+
 test('profiles.mjs and profiles.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   for (const filePath of [PROFILES_MJS_PATH, SELF_PATH]) {
     const text = fs.readFileSync(filePath, 'utf8');

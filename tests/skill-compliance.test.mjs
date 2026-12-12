@@ -30,6 +30,10 @@ import {
 } from '../skills/reporig/scripts/upgrades.mjs';
 import { inspectRepo } from '../skills/reporig/scripts/inspect.mjs';
 import { hasMetadataInternal } from '../skills/reporig/scripts/skills-manager.mjs';
+import {
+  THIRD_PARTY_NOTICES_REL_PATH,
+  checkThirdPartyNoticesDrift,
+} from '../skills/reporig/scripts/licenses.mjs';
 
 const REPO_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -737,12 +741,45 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
     [
       'obra/superpowers',
       'cloudflare/security-audit-skill',
-      'trailofbits/skills#appsec',
       'blader/humanizer',
       'vercel-labs/agent-skills#writing-guidelines',
       'pbakaus/impeccable',
     ],
   );
+  assert.equal(cfg.skills.thirdPartyNotices, 'file');
+  assert.equal(cfg.skills.selfLicense?.spdx, 'Apache-2.0');
+  for (const pack of cfg.skills.packs) {
+    assert.ok(
+      pack.license && typeof pack.license.spdx === 'string',
+      `Expected dogfood pack ${pack.source} to record license.spdx`,
+    );
+  }
+  const noticesPath = path.join(REPO_ROOT, THIRD_PARTY_NOTICES_REL_PATH);
+  assert.equal(
+    fs.existsSync(noticesPath),
+    true,
+    `Expected dogfooded ${THIRD_PARTY_NOTICES_REL_PATH} to exist`,
+  );
+  const noticesDrift = checkThirdPartyNoticesDrift(REPO_ROOT, cfg);
+  assert.equal(
+    noticesDrift.drifted,
+    false,
+    `Expected dogfooded ${THIRD_PARTY_NOTICES_REL_PATH} to be drift-free, got: ${noticesDrift.reasons.join('; ')}`,
+  );
+  const rootLicense = fs.readFileSync(path.join(REPO_ROOT, 'LICENSE'), 'utf8');
+  for (const bundledSkillName of ['reporig', 'reporig-audit']) {
+    const skillLicensePath = path.join(REPO_ROOT, 'skills', bundledSkillName, 'LICENSE');
+    assert.equal(
+      fs.existsSync(skillLicensePath),
+      true,
+      `Expected bundled LICENSE to exist at skills/${bundledSkillName}/LICENSE`,
+    );
+    assert.equal(
+      fs.readFileSync(skillLicensePath, 'utf8'),
+      rootLicense,
+      `Expected skills/${bundledSkillName}/LICENSE to match root LICENSE byte-for-byte`,
+    );
+  }
 
   const agentsMd = fs.readFileSync(AGENTS_MD_PATH, 'utf8');
   assert.equal(hasValidReporigFence(agentsMd), true);
@@ -958,6 +995,26 @@ test('skills/reporig/SKILL.md and README.md stay neutral, omit testbotpro and em
     validatedExample.value.skills.packs.map((p) => p.source),
     ['obra/superpowers'],
   );
+
+  // License compliance documentation across SKILL.md and reporig-audit/SKILL.md
+  for (const token of [
+    'catalogLicenseAdvisories',
+    'thirdPartyNotices',
+    'THIRD_PARTY_NOTICES.md',
+    'drift:third-party-notices',
+  ]) {
+    assert.ok(
+      skillMd.includes(token),
+      `Expected skills/reporig/SKILL.md to document ${token}`,
+    );
+  }
+  const auditSkillMd = fs.readFileSync(AUDIT_SKILL_MD_PATH, 'utf8');
+  for (const token of ['licensing', 'missing-third-party-notices']) {
+    assert.ok(
+      auditSkillMd.includes(token),
+      `Expected skills/reporig-audit/SKILL.md to document ${token}`,
+    );
+  }
 });
 
 test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero secret tokens across skill, docs, dogfooded files, and test suite', () => {
@@ -979,8 +1036,10 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli-shim.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'audit.mjs'),
+    path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'licenses.mjs'),
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'upgrades.mjs'),
     path.join(REPO_ROOT, 'tests', 'audit.test.mjs'),
+    path.join(REPO_ROOT, 'tests', 'licenses.test.mjs'),
     path.join(REPO_ROOT, 'tests', 'upgrades.test.mjs'),
     path.join(
       REPO_ROOT,

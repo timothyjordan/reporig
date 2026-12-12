@@ -173,7 +173,7 @@ export const SPINES = Object.values(CURATED_SPINES).map((spine) => ({
 const CORE_GROUP_BUCKETS = [
   {
     category: 'Security and AppSec',
-    sources: ['cloudflare/security-audit-skill', 'trailofbits/skills#appsec'],
+    sources: ['cloudflare/security-audit-skill'],
   },
   {
     category: 'UI, motion, and web quality',

@@ -645,7 +645,7 @@ test('TJ-1962: matchesCatalogCondition drives curated-skill signals and signal:p
 
     const vetoIds = evaluated.vetoItems.map((item) => item.id);
     assert.ok(vetoIds.includes('signal:curated-skill:cloudflare/security-audit-skill'));
-    assert.ok(vetoIds.includes('signal:curated-skill:trailofbits/skills#appsec'));
+    assert.equal(vetoIds.includes('signal:curated-skill:trailofbits/skills#appsec'), false);
     assert.ok(vetoIds.includes('signal:curated-skill:blader/humanizer'));
     assert.ok(vetoIds.includes('signal:curated-skill:vercel-labs/agent-skills#writing-guidelines'));
     assert.ok(vetoIds.includes('signal:curated-skill:vercel-labs/agent-skills#react-web'));
@@ -1118,6 +1118,328 @@ test('TJ-2245: evaluateRepoUpgrades detects unmarked vendored skills and draftUp
       false,
     );
     assert.equal(evalClean.hasRecommendations, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('TJ-2277: evaluateRepoUpgrades surfaces incompatible pack, missing license, notice setup, and drift:third-party-notices advisories', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-upgrades-lic-'));
+  try {
+    fs.writeFileSync(
+      path.join(tmp, 'LICENSE'),
+      'Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n',
+      'utf8',
+    );
+    fs.writeFileSync(path.join(tmp, 'CLAUDE.md'), '@AGENTS.md\n', 'utf8');
+    fs.writeFileSync(path.join(tmp, '.gitignore'), '.env*\n!.env.example\n', 'utf8');
+
+    const config = validateConfig(
+      buildConfigFromPreset('lightweight', {
+        reporigVersion: REPORIG_VERSION,
+        evaluatedUpgrades: [
+          '2026-11-13-decouple-testbotpro',
+          '2026-11-13-neutral-no-em-dashes',
+          '2026-11-13-universal-harnesses',
+          'signal:curated-skill:cloudflare/security-audit-skill',
+          'signal:curated-skill:blader/humanizer',
+          'signal:curated-skill:vercel-labs/agent-skills#writing-guidelines',
+        ],
+        skills: {
+          thirdPartyNotices: 'none',
+          packs: [
+            {
+              source: 'trailofbits/skills#appsec',
+              url: 'https://github.com/trailofbits/skills.git',
+              kind: 'verification',
+              installedDirs: ['differential-review'],
+              commitSha: '149d7b21f4067765b82e67029730b42d228ef4b4',
+              installedAt: '2026-12-01T00:00:00.000Z',
+              license: {
+                spdx: 'CC-BY-SA-4.0',
+                licenseFile: 'LICENSE',
+                noticeFile: null,
+                copyright: null,
+              },
+            },
+            {
+              source: 'acme/unlicensed-pack',
+              url: 'https://github.com/acme/unlicensed-pack.git',
+              kind: 'custom',
+              installedDirs: ['mystery'],
+              commitSha: 'abcdef1234567890abcdef1234567890abcdef12',
+              installedAt: '2026-12-01T00:00:00.000Z',
+              license: {
+                spdx: 'unknown',
+                licenseFile: null,
+                noticeFile: null,
+                copyright: null,
+              },
+            },
+          ],
+          spinePrecedence: null,
+        },
+      }),
+    ).value;
+
+    const agents = applyAgentsMd({ existingContent: null, config });
+    fs.writeFileSync(path.join(tmp, 'AGENTS.md'), agents.content, 'utf8');
+
+    const inspection = {
+      license: { spdx: 'Apache-2.0', source: 'LICENSE', isOpenSource: true },
+      languages: ['python'],
+      commands: {},
+    };
+
+    const eval1 = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: config,
+      config,
+      inspection,
+    });
+    assert.equal(eval1.hasRecommendations, true);
+
+    // Incompatible pack veto item
+    const incompatVeto = eval1.vetoItems.find(
+      (i) => i.id === 'license:incompatible:trailofbits/skills#appsec',
+    );
+    assert.ok(incompatVeto, 'Expected license:incompatible veto item');
+    assert.match(incompatVeto.rationale, /CC-BY-SA-4\.0/);
+    assert.match(incompatVeto.rationale, /metadata\.internal: true/);
+
+    // Retired ShareAlike Python pack (trailofbits/skills#modern-python) must NOT be recommended
+    assert.equal(
+      eval1.vetoItems.some(
+        (i) => i.id === 'signal:curated-skill:trailofbits/skills#modern-python',
+      ),
+      false,
+    );
+
+    // Questionnaire items for third-party notices setup and unlicensed pack
+    const noticesQ = eval1.questionnaireItems.find(
+      (q) => q.id === '2026-12-11-third-party-notices',
+    );
+    assert.ok(noticesQ, 'Expected 2026-12-11-third-party-notices questionnaire');
+    const missingLicQ = eval1.questionnaireItems.find(
+      (q) => q.id === 'license:missing:acme/unlicensed-pack',
+    );
+    assert.ok(missingLicQ, 'Expected license:missing questionnaire');
+
+    // Drafting removes trailofbits/skills#appsec, keeps acknowledged unlicensed pack, and enables file notices
+    const drafted = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: config,
+      config,
+      inspection,
+      accept: 'all',
+      answers: {
+        '2026-12-11-third-party-notices': 'file',
+        'license:missing:acme/unlicensed-pack': 'keep-acknowledged',
+      },
+    });
+    assert.equal(drafted.requiresApply, true);
+    assert.equal(drafted.requiresSkillSync, true);
+    assert.equal(drafted.config.skills.thirdPartyNotices, 'file');
+    assert.deepEqual(
+      drafted.config.skills.packs.map((p) => p.source),
+      ['acme/unlicensed-pack'],
+    );
+
+    // Now when thirdPartyNotices is "file" without .agents/THIRD_PARTY_NOTICES.md on disk, drift:third-party-notices fires
+    const evalDrift = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: drafted.config,
+      config: drafted.config,
+      inspection,
+    });
+    const driftItem = evalDrift.vetoItems.find(
+      (i) => i.id === 'drift:third-party-notices',
+    );
+    assert.ok(driftItem, 'Expected drift:third-party-notices veto item');
+    assert.equal(driftItem.requiresApply, true);
+    assert.equal(driftItem.requiresSkillSync, true);
+    assert.equal(driftItem.trackInEvaluated, false);
+
+    // Pack with an unidentified LICENSE file must ask for manual review rather than claiming no detectable license
+    const unidentifiedCfg = validateConfig({
+      ...config,
+      skills: {
+        ...config.skills,
+        packs: [
+          {
+            source: 'acme/custom-lic-pack',
+            url: 'https://github.com/acme/custom-lic-pack.git',
+            kind: 'custom',
+            installedDirs: ['custom-lic'],
+            commitSha: '1234567',
+            installedAt: '2026-12-01T00:00:00.000Z',
+            license: {
+              spdx: 'unknown',
+              licenseFile: 'LICENSE',
+              noticeFile: null,
+              copyright: null,
+            },
+          },
+        ],
+      },
+    }).value;
+    const evalUnidentified = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: unidentifiedCfg,
+      config: unidentifiedCfg,
+      inspection,
+    });
+    const unidentifiedQ = evalUnidentified.questionnaireItems.find(
+      (i) => i.id === 'license:unidentified:acme/custom-lic-pack',
+    );
+    assert.ok(unidentifiedQ, 'Expected questionnaire for unidentified LICENSE file');
+    assert.equal(
+      unidentifiedQ.question.includes('has no detectable upstream license'),
+      false,
+    );
+    assert.match(unidentifiedQ.question, /LICENSE/);
+    assert.equal(
+      unidentifiedQ.options.find((o) => o.recommended)?.id,
+      'keep-acknowledged',
+    );
+
+    // Acknowledging license:unidentified must NOT suppress license:partial or license:missing if the pack degrades later
+    const ackedUnidentifiedCfg = validateConfig({
+      ...unidentifiedCfg,
+      evaluatedUpgrades: ['license:unidentified:acme/custom-lic-pack'],
+      skills: {
+        ...unidentifiedCfg.skills,
+        packs: [
+          {
+            ...unidentifiedCfg.skills.packs[0],
+            license: {
+              spdx: 'unknown',
+              licenseFile: null,
+              noticeFile: null,
+              copyright: null,
+            },
+          },
+        ],
+      },
+    }).value;
+    const evalDegradedToMissing = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: ackedUnidentifiedCfg,
+      config: ackedUnidentifiedCfg,
+      inspection,
+    });
+    assert.ok(
+      evalDegradedToMissing.questionnaireItems.some(
+        (i) => i.id === 'license:missing:acme/custom-lic-pack',
+      ),
+      'Acknowledging license:unidentified must not suppress license:missing',
+    );
+
+    // Pack with partial per-skill license coverage uses license:partial:<source>, names uncovered skills, and recommends remove-pack
+    const partialCfg = validateConfig({
+      ...config,
+      evaluatedUpgrades: ['license:unidentified:acme/partial-lic-pack'],
+      skills: {
+        ...config.skills,
+        packs: [
+          {
+            source: 'acme/partial-lic-pack',
+            url: 'https://github.com/acme/partial-lic-pack.git',
+            kind: 'custom',
+            installedDirs: ['x', 'y'],
+            commitSha: '1234567',
+            installedAt: '2026-12-01T00:00:00.000Z',
+            license: {
+              spdx: 'MIT',
+              licenseFile: 'skills/x/LICENSE',
+              noticeFile: null,
+              copyright: null,
+              uncoveredSkills: ['skills/y'],
+            },
+          },
+        ],
+      },
+    }).value;
+    const evalPartial = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: partialCfg,
+      config: partialCfg,
+      inspection,
+    });
+    const partialQ = evalPartial.questionnaireItems.find(
+      (i) => i.id === 'license:partial:acme/partial-lic-pack',
+    );
+    assert.ok(partialQ, 'Expected questionnaire for partial license coverage');
+    assert.match(partialQ.question, /skills\/y/);
+    assert.equal(
+      partialQ.options.find((o) => o.recommended)?.id,
+      'remove-pack',
+    );
+
+    // Unlicensed repo at setup does NOT suppress 2026-12-11-third-party-notices when an OSS license is added later
+    const unlicensedInspection = {
+      ...inspection,
+      license: { spdx: 'unlicensed', source: 'none', isOpenSource: false },
+    };
+    const unlicensedBaseline = collectBaselineEvaluatedIds(
+      tmp,
+      unlicensedInspection,
+    );
+    assert.equal(
+      unlicensedBaseline.includes('2026-12-11-third-party-notices'),
+      false,
+    );
+    const unlicensedCfg = validateConfig({
+      ...config,
+      evaluatedUpgrades: unlicensedBaseline,
+      skills: {
+        thirdPartyNotices: 'none',
+        packs: [
+          {
+            source: 'obra/superpowers',
+            url: 'https://github.com/obra/superpowers.git',
+            kind: 'spine',
+            installedDirs: ['brainstorming'],
+            commitSha: 'abcdef1',
+            installedAt: '2026-12-01T00:00:00.000Z',
+            license: {
+              spdx: 'MIT',
+              licenseFile: 'LICENSE',
+              noticeFile: null,
+              copyright: null,
+            },
+          },
+        ],
+        spinePrecedence: null,
+      },
+    }).value;
+    const evalWhileUnlicensed = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: unlicensedCfg,
+      config: unlicensedCfg,
+      inspection: unlicensedInspection,
+    });
+    assert.equal(
+      evalWhileUnlicensed.pendingEvaluatedIds.includes(
+        '2026-12-11-third-party-notices',
+      ),
+      false,
+    );
+    const evalAfterAddingMit = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: unlicensedCfg,
+      config: unlicensedCfg,
+      inspection: {
+        ...inspection,
+        license: { spdx: 'MIT', source: 'LICENSE', isOpenSource: true },
+      },
+    });
+    assert.ok(
+      evalAfterAddingMit.questionnaireItems.some(
+        (i) => i.id === '2026-12-11-third-party-notices',
+      ),
+      'Expected 2026-12-11-third-party-notices to surface after adding MIT LICENSE',
+    );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

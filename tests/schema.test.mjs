@@ -20,6 +20,7 @@ import {
   validateConfig,
   parseConfigFile,
 } from '../skills/reporig/scripts/schema.mjs';
+import { classifyLicenseFamily } from '../skills/reporig/scripts/licenses.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -119,7 +120,6 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
 
   assert.deepEqual(Object.keys(CURATED_SKILLS), [
     'cloudflare/security-audit-skill',
-    'trailofbits/skills#appsec',
     'blader/humanizer',
     'pbakaus/impeccable',
     'emilkowalski/skills',
@@ -131,7 +131,6 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     'vercel-labs/agent-skills#react-web',
     'supabase/agent-skills#postgres-best-practices',
     'microsoft/postgres-skills#postgresql-best-practices',
-    'trailofbits/skills#modern-python',
     'samber/cc-skills-golang',
     'morganlinton/BeautifulRust',
     'callstackincubator/agent-skills',
@@ -983,4 +982,87 @@ test('schema supports top-level claudeBridge boolean defaulting to true', () => 
     invalidResult.errors.some((err) => /claudeBridge/i.test(err)),
     `Expected claudeBridge validation error, got: ${JSON.stringify(invalidResult.errors)}`,
   );
+});
+
+test('TJ-2277: catalog includes license metadata and schema validates thirdPartyNotices, pack.license, and selfLicense', () => {
+  assert.deepEqual(catalogMod.THIRD_PARTY_NOTICE_MODES, ['file', 'per-skill', 'none']);
+  assert.equal(catalogMod.REPORIG_SELF_LICENSE.spdx, 'Apache-2.0');
+
+  for (const [source, spine] of Object.entries(catalogMod.CURATED_SPINES)) {
+    assert.ok(spine.license && typeof spine.license.spdx === 'string', `Missing license on spine ${source}`);
+    assert.equal(
+      classifyLicenseFamily(spine.license.spdx),
+      'permissive',
+      `Curated spine ${source} must use a permissive license (got ${spine.license.spdx})`,
+    );
+  }
+  for (const [source, skill] of Object.entries(catalogMod.CURATED_SKILLS)) {
+    assert.ok(skill.license && typeof skill.license.spdx === 'string', `Missing license on skill ${source}`);
+    assert.equal(
+      classifyLicenseFamily(skill.license.spdx),
+      'permissive',
+      `Curated skill ${source} must use a permissive license (got ${skill.license.spdx})`,
+    );
+  }
+  assert.equal(catalogMod.CURATED_SKILLS['trailofbits/skills#appsec'], undefined);
+  assert.equal(catalogMod.CURATED_SKILLS['trailofbits/skills#modern-python'], undefined);
+  assert.equal(catalogMod.lookupKnownPackLicense('trailofbits/skills#appsec')?.spdx, 'CC-BY-SA-4.0');
+  assert.equal(catalogMod.lookupKnownPackLicense('trailofbits/skills#modern-python')?.spdx, 'CC-BY-SA-4.0');
+  assert.equal(catalogMod.CURATED_SKILLS['vercel-labs/agent-skills#writing-guidelines'].license.spdx, 'MIT');
+  assert.equal(catalogMod.CURATED_SKILLS['vercel-labs/agent-skills#writing-guidelines'].license.hasLicenseFile, false);
+  assert.equal(catalogMod.CURATED_SKILLS['pbakaus/impeccable'].license.hasNoticeFile, true);
+
+  const defaultCfg = buildConfigFromPreset('lightweight');
+  assert.equal(defaultCfg.skills.thirdPartyNotices, 'none');
+
+  const withNotices = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'file',
+      selfLicense: {
+        spdx: 'Apache-2.0',
+        licenseFile: 'LICENSE',
+        noticeFile: null,
+        copyright: 'Copyright 2026 Timothy Jordan',
+      },
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: 'https://github.com/obra/superpowers.git',
+          kind: 'spine',
+          installedDirs: ['brainstorming'],
+          commitSha: '22f0b46',
+          installedAt: '2026-12-11T00:00:00.000Z',
+          license: {
+            spdx: 'MIT',
+            licenseFile: 'LICENSE',
+            noticeFile: null,
+            copyright: 'Copyright (c) 2025 Jesse Vincent',
+          },
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const validated = validateConfig(withNotices);
+  assert.equal(validated.valid, true, validated.errors.join('; '));
+  assert.equal(validated.value.skills.thirdPartyNotices, 'file');
+  assert.equal(validated.value.skills.selfLicense.spdx, 'Apache-2.0');
+  assert.equal(validated.value.skills.packs[0].license.spdx, 'MIT');
+
+  const invalidMode = validateConfig({
+    ...defaultCfg,
+    skills: { ...defaultCfg.skills, thirdPartyNotices: 'inline' },
+  });
+  assert.equal(invalidMode.valid, false);
+  assert.ok(invalidMode.errors.some((e) => /thirdPartyNotices/.test(e)));
+
+  const invalidPackLic = validateConfig({
+    ...withNotices,
+    skills: {
+      ...withNotices.skills,
+      packs: [{ ...withNotices.skills.packs[0], license: { spdx: '' } }],
+    },
+  });
+  assert.equal(invalidPackLic.valid, false);
+  assert.ok(invalidPackLic.errors.some((e) => /packs\[0\]\.license\.spdx/.test(e)));
 });

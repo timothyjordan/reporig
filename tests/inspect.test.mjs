@@ -27,6 +27,8 @@ const EXPECTED_TOP_KEYS = [
   'commands',
   'gitRemoteHost',
   'ciProvider',
+  'license',
+  'catalogLicenseAdvisories',
   'existingFiles',
   'installedSkills',
   'brownfield',
@@ -1202,6 +1204,62 @@ test('TJ-1960: excludes both reporig and reporig-audit from brownfield customSki
     assert.equal(withoutLock.brownfield.hasFootprint, false);
     assert.deepEqual(withoutLock.brownfield.skills.customSkills, []);
     assert.deepEqual(withoutLock.installedSkills, ['reporig', 'reporig-audit']);
+  });
+});
+
+test('TJ-2277: inspectRepo detects host repository license and computes catalogLicenseAdvisories', async () => {
+  await withTempDir('reporig-inspect-license-', async (dir) => {
+    writeFiles(dir, {
+      LICENSE: [
+        'Apache License',
+        'Version 2.0, January 2004',
+        'http://www.apache.org/licenses/',
+      ].join('\n'),
+      'package.json': JSON.stringify({ name: 'oss-app', license: 'Apache-2.0' }),
+    });
+
+    const res = await inspectRepo(dir);
+    assert.deepEqual(res.license, {
+      spdx: 'Apache-2.0',
+      source: 'LICENSE',
+      isOpenSource: true,
+    });
+    assert.equal(
+      res.catalogLicenseAdvisories.some((a) => a.source.startsWith('trailofbits/skills')),
+      false,
+      'ShareAlike Trail of Bits packs must not be in the curated catalog',
+    );
+    assert.equal(
+      res.catalogLicenseAdvisories.some((a) => a.status === 'incompatible'),
+      false,
+      'All curated packs should be compatible with an Apache-2.0 host',
+    );
+
+    const vercelAdvisory = res.catalogLicenseAdvisories.find(
+      (a) => a.source === 'vercel-labs/agent-skills#writing-guidelines',
+    );
+    assert.ok(vercelAdvisory, 'Expected README-only license warning for vercel-labs/agent-skills');
+    assert.equal(vercelAdvisory.status, 'warning');
+    assert.equal(vercelAdvisory.code, 'readme-only-license');
+    assert.equal(vercelAdvisory.excludeFromDefaults, false);
+  });
+
+  await withTempDir('reporig-inspect-license-gpl2-', async (dir) => {
+    writeFiles(dir, {
+      LICENSE: [
+        'GNU GENERAL PUBLIC LICENSE',
+        'Version 2, June 1991',
+      ].join('\n'),
+    });
+
+    const res = await inspectRepo(dir);
+    assert.equal(res.license.spdx, 'GPL-2.0-only');
+    const apacheAdvisory = res.catalogLicenseAdvisories.find(
+      (a) => a.source === 'pbakaus/impeccable',
+    );
+    assert.ok(apacheAdvisory, 'Expected GPL-2.0-only incompatibility advisory for Apache-2.0 pack');
+    assert.equal(apacheAdvisory.status, 'incompatible');
+    assert.equal(apacheAdvisory.excludeFromDefaults, true);
   });
 });
 

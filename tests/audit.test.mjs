@@ -542,7 +542,129 @@ test('ignores oversized SKILL.md bodies for upstream vendored pack skills while 
   });
 });
 
-test('cli.mjs audit succeeds with healthy status on reporig repository itself and obeys prose style rules', () => {
+test('TJ-2277: auditRepo reports license compatibility status and missing third-party notices in read-only scorecard', () => {
+  withTempDir('reporig-audit-license-', (dir) => {
+    const config = buildConfigFromPreset('lightweight', {
+      skills: {
+        thirdPartyNotices: 'none',
+        packs: [
+          {
+            source: 'trailofbits/skills#appsec',
+            url: 'https://github.com/trailofbits/skills.git',
+            kind: 'verification',
+            installedDirs: ['differential-review'],
+            commitSha: '149d7b2',
+            installedAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            source: 'vercel-labs/agent-skills#writing-guidelines',
+            url: 'https://github.com/vercel-labs/agent-skills.git',
+            kind: 'craft',
+            installedDirs: ['writing-guidelines'],
+            commitSha: '5a37a63',
+            installedAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            source: 'acme/mystery',
+            url: 'https://github.com/acme/mystery.git',
+            kind: 'custom',
+            installedDirs: ['mystery'],
+            commitSha: 'abcdef1',
+            installedAt: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+        spinePrecedence: null,
+      },
+    });
+    const scaffolded = applyAgentsMd({ existingContent: null, config });
+    writeFiles(dir, {
+      LICENSE: 'Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n',
+      '.agents/reporig.json': JSON.stringify(config, null, 2),
+      'AGENTS.md': scaffolded.content,
+      'CLAUDE.md': '@AGENTS.md\n',
+    });
+
+    const report = auditRepo(dir);
+    assert.equal(report.status, 'needs-recommendations');
+    assert.equal(report.needsProgressiveDisclosureMigration, false);
+    assert.equal(report.licensing.hostLicense.spdx, 'Apache-2.0');
+    assert.equal(report.licensing.hostLicense.isOpenSource, true);
+    assert.equal(report.licensing.thirdPartyNoticesMode, 'none');
+    assert.equal(report.licensing.noticesPresent, false);
+
+    const findingIds = report.findings.map((f) => f.id);
+    assert.ok(findingIds.includes('incompatible-pack-license'));
+    assert.ok(findingIds.includes('readme-only-pack-license'));
+    assert.ok(findingIds.includes('missing-pack-license'));
+    assert.ok(findingIds.includes('missing-third-party-notices'));
+  });
+
+  withTempDir('reporig-audit-gpl2-self-conflict-', (dir) => {
+    const config = buildConfigFromPreset('lightweight', {
+      skills: {
+        thirdPartyNotices: 'file',
+        packs: [],
+        spinePrecedence: null,
+      },
+    });
+    const scaffolded = applyAgentsMd({ existingContent: null, config });
+    writeFiles(dir, {
+      LICENSE:
+        'GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n\nCopyright (C) 1989, 1991 Free Software Foundation, Inc.\n',
+      '.agents/reporig.json': JSON.stringify(config, null, 2),
+      '.agents/skills/reporig/SKILL.md':
+        '---\nname: reporig\ndescription: Rig repos.\nmetadata:\n  internal: true\n---\n# reporig\n',
+      'AGENTS.md': scaffolded.content,
+      'CLAUDE.md': '@AGENTS.md\n',
+    });
+
+    const report = auditRepo(dir);
+    assert.equal(report.licensing.hostLicense.spdx, 'GPL-2.0-only');
+    const selfEntry = report.licensing.packs.find(
+      (p) => p.source === 'timothyjordan/reporig',
+    );
+    assert.ok(selfEntry, 'Expected timothyjordan/reporig in licensing.packs');
+    assert.equal(selfEntry.compatibility, 'incompatible');
+    assert.equal(selfEntry.code, 'copyleft-version-conflict');
+    const incompatibleFinding = report.findings.find(
+      (f) => f.id === 'incompatible-pack-license',
+    );
+    assert.ok(incompatibleFinding, 'Expected incompatible-pack-license finding');
+    assert.match(incompatibleFinding.detail, /timothyjordan\/reporig/);
+    assert.match(incompatibleFinding.recommendation, /Apache-2\.0/);
+    assert.match(incompatibleFinding.recommendation, /GPL-2\.0-or-later/);
+    assert.equal(
+      incompatibleFinding.recommendation.includes('Remove incompatible'),
+      false,
+    );
+    assert.equal(
+      incompatibleFinding.recommendation.includes('--skip-skills'),
+      false,
+    );
+
+    const dryRunOut = execFileSync(
+      process.execPath,
+      [
+        CLI_PATH,
+        'apply',
+        '--cwd',
+        dir,
+        '--config',
+        path.join(dir, '.agents', 'reporig.json'),
+        '--dry-run',
+      ],
+      { encoding: 'utf8', timeout: 15000 },
+    );
+    const dryRunParsed = JSON.parse(dryRunOut);
+    assert.equal(dryRunParsed.ok, true);
+    assert.ok(
+      dryRunParsed.licenseWarnings.some((w) => w.includes('timothyjordan/reporig')),
+      'Expected apply --dry-run licenseWarnings to flag timothyjordan/reporig on GPL-2.0-only host',
+    );
+  });
+});
+
+test('cli.mjs audit succeeds on reporig repository itself with clean licensing status and obeys prose style rules', () => {
   const stdout = execFileSync(
     process.execPath,
     [CLI_PATH, 'audit', '--cwd', REPO_ROOT],
@@ -550,13 +672,26 @@ test('cli.mjs audit succeeds with healthy status on reporig repository itself an
   );
   const parsed = JSON.parse(stdout);
   assert.equal(parsed.ok, true);
-  assert.equal(
-    parsed.status,
-    'healthy',
-    `Expected reporig repo audit to be healthy, got findings: ${JSON.stringify(parsed.findings)}`,
-  );
   assert.equal(parsed.needsProgressiveDisclosureMigration, false);
-  assert.deepEqual(parsed.findings, []);
+  assert.equal(parsed.licensing.hostLicense.spdx, 'Apache-2.0');
+  assert.equal(parsed.licensing.hostLicense.isOpenSource, true);
+  assert.equal(parsed.licensing.thirdPartyNoticesMode, 'file');
+  assert.equal(parsed.licensing.noticesPresent, true);
+  assert.equal(parsed.licensing.noticesDrifted, false);
+  assert.deepEqual(parsed.licensing.noticesDriftReasons, []);
+
+  const nonLowFindings = parsed.findings.filter((f) => f.severity !== 'low');
+  assert.deepEqual(
+    nonLowFindings,
+    [],
+    `Expected zero high or medium findings on reporig repo, got: ${JSON.stringify(nonLowFindings)}`,
+  );
+  assert.deepEqual(
+    parsed.findings.map((f) => f.id),
+    ['readme-only-pack-license'],
+    `Expected only the low README-only license advisory on reporig repo, got: ${JSON.stringify(parsed.findings)}`,
+  );
+  assert.match(parsed.findings[0].detail, /vercel-labs\/agent-skills#writing-guidelines/);
 
   for (const checkFile of [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'audit.mjs'),
