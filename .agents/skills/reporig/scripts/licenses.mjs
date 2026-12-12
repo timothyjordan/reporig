@@ -168,7 +168,7 @@ const SPDX_ALIASES = new Map([
 ]);
 
 const LICENSE_FILE_RE =
-  /^(?:license|licence|copying|unlicense)(?:[-_.](?:mit|apache(?:[-_.]?2(?:\.0)?)?|bsd(?:[-_.]?[23])?|isc|gpl(?:[-_.]?v?[23])?|lgpl(?:[-_.]?v?(?:2\.1|3))?|agpl(?:[-_.]?v?3)?|mpl(?:[-_.]?2(?:\.0)?)?|cc[-_.]?by(?:[-_.]?(?:nc|sa|nd))*|cc0|unlicense|0bsd|zlib|epl|lesser|full|text|code|docs|content|custom))?(?:\.(?:md|markdown|txt|rst))?$/i;
+  /^(?:license|licence|copying|unlicense)(?:[-_.](?:mit|apache(?:[-_.]?2(?:\.0)?)?|bsd(?:[-_.]?[23])?|isc|gpl(?:[-_.]?v?[23])?|lgpl(?:[-_.]?v?(?:2\.1|3))?|agpl(?:[-_.]?v?3)?|mpl(?:[-_.]?2(?:\.0)?)?|cc[-_.]?by(?:[-_.]?(?:nc|sa|nd))*|cc0|unlicense|0bsd|zlib|epl|lesser|full|text|code|src|software|docs?|content|media|assets|custom))?(?:\.(?:md|markdown|txt|rst))?$/i;
 const NOTICE_FILE_RE = /^notice(?:\.[A-Za-z0-9_-]+)?$/i;
 const README_FILE_RE = /^readme(?:\.(?:md|markdown|txt|rst))?$/i;
 
@@ -903,9 +903,15 @@ export function detectRepoLicense(rootDir, manifests = {}) {
       )
     : [];
   const licenseFilename = licenseFiles[0] ?? null;
+  let fallbackSource = licenseFilename;
 
   if (licenseFilename) {
     if (licenseFiles.length > 1 && licenseFileRank(licenseFilename) > 2) {
+      const firstCodeFile =
+        licenseFiles.find((name) => CODE_SCOPED_LICENSE_RE.test(name)) ?? null;
+      if (firstCodeFile) {
+        fallbackSource = firstCodeFile;
+      }
       const detectedEntries = [];
       for (const candidateName of licenseFiles) {
         const text = readTextIfExists(
@@ -924,9 +930,7 @@ export function detectRepoLicense(rootDir, manifests = {}) {
         const nonDocsEntries = detectedEntries.filter(
           (entry) => !NON_CODE_SCOPED_LICENSE_RE.test(entry.file),
         );
-        const hasAnyCodeFile = licenseFiles.some((name) =>
-          CODE_SCOPED_LICENSE_RE.test(name),
-        );
+        const hasAnyCodeFile = firstCodeFile !== null;
         const selectedEntries =
           codeEntries.length > 0
             ? codeEntries
@@ -972,31 +976,31 @@ export function detectRepoLicense(rootDir, manifests = {}) {
           };
         }
       }
-    }
-
-    const text = readTextIfExists(
-      path.join(resolvedRoot, licenseFilename),
-      realRoot,
-    );
-    const fileSpdx = text !== null ? identifyLicenseFromText(text) : 'unknown';
-    if (fileSpdx && fileSpdx !== 'unknown') {
-      let resolvedSpdx = fileSpdx;
-      if (/^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(fileSpdx)) {
-        const expectedOrLater = fileSpdx.replace(/-only$/, '-or-later');
-        const manifestResult = resolveManifestLicense(
-          resolvedRoot,
-          manifests,
-          realRoot,
-        );
-        if (manifestResult && manifestResult.spdx === expectedOrLater) {
-          resolvedSpdx = expectedOrLater;
+    } else {
+      const text = readTextIfExists(
+        path.join(resolvedRoot, licenseFilename),
+        realRoot,
+      );
+      const fileSpdx = text !== null ? identifyLicenseFromText(text) : 'unknown';
+      if (fileSpdx && fileSpdx !== 'unknown') {
+        let resolvedSpdx = fileSpdx;
+        if (/^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(fileSpdx)) {
+          const expectedOrLater = fileSpdx.replace(/-only$/, '-or-later');
+          const manifestResult = resolveManifestLicense(
+            resolvedRoot,
+            manifests,
+            realRoot,
+          );
+          if (manifestResult && manifestResult.spdx === expectedOrLater) {
+            resolvedSpdx = expectedOrLater;
+          }
         }
+        return {
+          spdx: resolvedSpdx,
+          source: licenseFilename,
+          isOpenSource: isOpenSourceSpdx(resolvedSpdx),
+        };
       }
-      return {
-        spdx: resolvedSpdx,
-        source: licenseFilename,
-        isOpenSource: isOpenSourceSpdx(resolvedSpdx),
-      };
     }
   }
 
@@ -1009,10 +1013,10 @@ export function detectRepoLicense(rootDir, manifests = {}) {
     };
   }
 
-  if (licenseFilename) {
+  if (fallbackSource) {
     return {
       spdx: 'unknown',
-      source: licenseFilename,
+      source: fallbackSource,
       isOpenSource: false,
     };
   }
@@ -2349,7 +2353,14 @@ export function checkThirdPartyNoticesDrift(cwd, config) {
 
     for (const selfName of selfDirs) {
       const skillDir = path.join(cwd, '.agents', 'skills', selfName);
-      if (!findBestMatchingFileInDir(skillDir, LICENSE_FILE_RE, licenseFileRank)) {
+      if (
+        !findBestMatchingFileInDir(
+          skillDir,
+          LICENSE_FILE_RE,
+          licenseFileRank,
+          realCwd,
+        )
+      ) {
         missing = true;
         requiresSkillSync = true;
         reasons.push(`Missing LICENSE file in .agents/skills/${selfName}/ (timothyjordan/reporig).`);

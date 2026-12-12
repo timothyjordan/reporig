@@ -1087,6 +1087,26 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     assert.equal(gplCompat.code, 'copyleft-in-permissive');
   });
 
+  withTempDir('reporig-scoped-unknown-software-ccbysa-docs-', (dir) => {
+    writeFiles(dir, {
+      'LICENSE-software': 'Custom Internal Evaluation Terms. Contact legal@example.com.\n',
+      'LICENSE-docs':
+        'Creative Commons Attribution-ShareAlike 4.0 International\nhttps://creativecommons.org/licenses/by-sa/4.0/\n',
+    });
+    const hostWithoutManifest = detectRepoLicense(dir);
+    assert.equal(hostWithoutManifest.spdx, 'unknown');
+    assert.equal(hostWithoutManifest.source, 'LICENSE-software');
+    assert.equal(hostWithoutManifest.isOpenSource, false);
+
+    writeFiles(dir, {
+      'package.json': JSON.stringify({ name: 'demo', license: 'MIT' }),
+    });
+    const hostWithManifest = detectRepoLicense(dir);
+    assert.equal(hostWithManifest.spdx, 'MIT');
+    assert.equal(hostWithManifest.source, 'package.json');
+    assert.equal(hostWithManifest.isOpenSource, true);
+  });
+
   // 21. Symlink escape guard: symlinks pointing outside the clone root are rejected while in-repo symlinks remain readable
   withTempDir('reporig-symlink-outside-secret-', (outsideDir) => {
     const secretLicensePath = path.join(outsideDir, 'secret-env');
