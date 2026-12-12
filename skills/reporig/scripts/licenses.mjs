@@ -60,8 +60,10 @@ const SHARE_ALIKE_SPDX = new Set([
 const NON_COMMERCIAL_SPDX = new Set([
   'CC-BY-NC-4.0',
   'CC-BY-NC-SA-4.0',
+  'CC-BY-NC-ND-4.0',
   'CC-BY-NC-3.0',
   'CC-BY-NC-SA-3.0',
+  'CC-BY-NC-ND-3.0',
   'BUSL-1.1',
 ]);
 
@@ -112,8 +114,14 @@ const SPDX_ALIASES = new Map([
   ['cc by-nc 4.0', 'CC-BY-NC-4.0'],
   ['cc-by-nc-sa-4.0', 'CC-BY-NC-SA-4.0'],
   ['cc by-nc-sa 4.0', 'CC-BY-NC-SA-4.0'],
+  ['cc-by-nc-nd-4.0', 'CC-BY-NC-ND-4.0'],
+  ['cc by-nc-nd 4.0', 'CC-BY-NC-ND-4.0'],
+  ['cc-by-nd-4.0', 'CC-BY-ND-4.0'],
+  ['cc by-nd 4.0', 'CC-BY-ND-4.0'],
   ['cc-by-nc-3.0', 'CC-BY-NC-3.0'],
   ['cc-by-nc-sa-3.0', 'CC-BY-NC-SA-3.0'],
+  ['cc-by-nc-nd-3.0', 'CC-BY-NC-ND-3.0'],
+  ['cc-by-nd-3.0', 'CC-BY-ND-3.0'],
   ['mpl-2.0', 'MPL-2.0'],
   ['mpl 2.0', 'MPL-2.0'],
   ['mozilla public license 2.0', 'MPL-2.0'],
@@ -510,16 +518,52 @@ export function identifyLicenseFromText(text) {
     /creativecommons\.org\/publicdomain\/zero\/1\.0/i.test(preamble)
   ) {
     if (
+      /attribution-noncommercial-noderiv(?:ative)?s\s+4\.0/i.test(preamble) ||
+      /creativecommons\.org\/licenses\/by-nc-nd\/4\.0/i.test(preamble)
+    ) {
+      return 'CC-BY-NC-ND-4.0';
+    }
+    if (
+      /attribution-noncommercial-noderiv(?:ative)?s\s+3\.0/i.test(preamble) ||
+      /creativecommons\.org\/licenses\/by-nc-nd\/3\.0/i.test(preamble)
+    ) {
+      return 'CC-BY-NC-ND-3.0';
+    }
+    if (
       /attribution-noncommercial-sharealike\s+4\.0/i.test(preamble) ||
       /creativecommons\.org\/licenses\/by-nc-sa\/4\.0/i.test(preamble)
     ) {
       return 'CC-BY-NC-SA-4.0';
     }
     if (
+      /attribution-noncommercial-sharealike\s+3\.0/i.test(preamble) ||
+      /creativecommons\.org\/licenses\/by-nc-sa\/3\.0/i.test(preamble)
+    ) {
+      return 'CC-BY-NC-SA-3.0';
+    }
+    if (
       /attribution-noncommercial\s+4\.0/i.test(preamble) ||
       /creativecommons\.org\/licenses\/by-nc\/4\.0/i.test(preamble)
     ) {
       return 'CC-BY-NC-4.0';
+    }
+    if (
+      /attribution-noncommercial\s+3\.0/i.test(preamble) ||
+      /creativecommons\.org\/licenses\/by-nc\/3\.0/i.test(preamble)
+    ) {
+      return 'CC-BY-NC-3.0';
+    }
+    if (
+      /attribution-noderiv(?:ative)?s\s+4\.0/i.test(preamble) ||
+      /creativecommons\.org\/licenses\/by-nd\/4\.0/i.test(preamble)
+    ) {
+      return 'CC-BY-ND-4.0';
+    }
+    if (
+      /attribution-noderiv(?:ative)?s\s+3\.0/i.test(preamble) ||
+      /creativecommons\.org\/licenses\/by-nd\/3\.0/i.test(preamble)
+    ) {
+      return 'CC-BY-ND-3.0';
     }
     if (
       /attribution-sharealike\s+4\.0/i.test(preamble) ||
@@ -538,6 +582,12 @@ export function identifyLicenseFromText(text) {
       /creativecommons\.org\/licenses\/by\/4\.0/i.test(preamble)
     ) {
       return 'CC-BY-4.0';
+    }
+    if (
+      /attribution\s+3\.0/i.test(preamble) ||
+      /creativecommons\.org\/licenses\/by\/3\.0/i.test(preamble)
+    ) {
+      return 'CC-BY-3.0';
     }
     if (
       /cc0\s+1\.0\s+universal/i.test(preamble) ||
@@ -1600,33 +1650,40 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
           licenseFiles: [{ relPath: single.relPath, text: single.licenseText }],
         };
       } else {
-        const knownSpdx = [
-          ...new Set(
-            groupEntries
-              .map((entry) => entry.spdx)
-              .filter(
-                (id) =>
-                  id &&
-                  id !== 'unknown' &&
-                  id !== 'unlicensed' &&
-                  id !== 'proprietary',
-              ),
-          ),
+        const distinctSpdx = [
+          ...new Set(groupEntries.map((entry) => entry.spdx)),
         ].sort(lexCompare);
-        const hasContentLicense = knownSpdx.some((id) =>
-          isCreativeCommonsContentSpdx(id),
+        const hasUnresolvedOrProprietary = distinctSpdx.some(
+          (id) =>
+            !id ||
+            id === 'unknown' ||
+            id === 'unlicensed' ||
+            id === 'proprietary',
         );
-        const combinator = hasContentLicense ? ' AND ' : ' OR ';
-        const combinedSpdx =
-          knownSpdx.length > 0
-            ? knownSpdx
-                .map((id) =>
-                  hasContentLicense && splitTopLevelSpdx(id, 'OR').length > 1
-                    ? `(${id})`
-                    : id,
-                )
-                .join(combinator)
-            : groupEntries[0].spdx;
+        let combinedSpdx;
+        if (hasUnresolvedOrProprietary) {
+          const rankedEntries = [...groupEntries].sort((a, b) => {
+            const rankA = licenseRestrictivenessRank(a.spdx);
+            const rankB = licenseRestrictivenessRank(b.spdx);
+            if (rankA !== rankB) {
+              return rankA > rankB ? -1 : 1;
+            }
+            return lexCompare(a.relPath, b.relPath);
+          });
+          combinedSpdx = rankedEntries[0].spdx;
+        } else {
+          const hasContentLicense = distinctSpdx.some((id) =>
+            isCreativeCommonsContentSpdx(id),
+          );
+          const combinator = hasContentLicense ? ' AND ' : ' OR ';
+          combinedSpdx = distinctSpdx
+            .map((id) =>
+              hasContentLicense && splitTopLevelSpdx(id, 'OR').length > 1
+                ? `(${id})`
+                : id,
+            )
+            .join(combinator);
+        }
         const distinctTexts = [];
         const seenGroupTexts = new Set();
         const groupCopyrights = [];

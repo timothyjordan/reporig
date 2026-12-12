@@ -1313,6 +1313,65 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     const hostDetected = detectRepoLicense(cloneDir);
     assert.equal(hostDetected.spdx, 'MIT');
   });
+
+  // 25. Sibling groups never drop CC-BY-NC-ND, proprietary, or unidentified license files
+  withTempDir('reporig-ccbyncnd-plus-mit-pack-', (cloneDir) => {
+    writeFiles(cloneDir, {
+      'LICENSE-MIT': MIT_TEXT,
+      'LICENSE-CC-BY-NC-ND':
+        'Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International\nhttps://creativecommons.org/licenses/by-nc-nd/4.0/\n',
+      'skills/ncnd-skill/SKILL.md': '---\nname: ncnd-skill\n---\n',
+    });
+    const inspected = inspectUpstreamPackLicense(cloneDir, {
+      skillSourceDirs: ['skills/ncnd-skill'],
+    });
+    assert.equal(inspected.metadata.spdx, 'CC-BY-NC-ND-4.0 AND MIT');
+    const compat = evaluateLicenseCompatibility(
+      mitHost,
+      inspected.metadata,
+      'acme/ncnd-pack',
+    );
+    assert.equal(compat.status, 'incompatible');
+    assert.equal(compat.code, 'non-commercial-in-permissive');
+  });
+
+  withTempDir('reporig-custom-unknown-plus-mit-pack-', (cloneDir) => {
+    writeFiles(cloneDir, {
+      'LICENSE-MIT': MIT_TEXT,
+      'LICENSE-CUSTOM': 'Bespoke Enterprise Terms. Contact legal@example.com.\n',
+      'skills/custom-skill/SKILL.md': '---\nname: custom-skill\n---\n',
+    });
+    const inspected = inspectUpstreamPackLicense(cloneDir, {
+      skillSourceDirs: ['skills/custom-skill'],
+    });
+    assert.equal(inspected.metadata.spdx, 'unknown');
+    const compat = evaluateLicenseCompatibility(
+      mitHost,
+      inspected.metadata,
+      'acme/custom-sibling',
+    );
+    assert.equal(compat.status, 'warning');
+    assert.equal(compat.code, 'missing-license');
+  });
+
+  withTempDir('reporig-proprietary-plus-mit-pack-', (cloneDir) => {
+    writeFiles(cloneDir, {
+      'LICENSE-MIT': MIT_TEXT,
+      'LICENSE-CUSTOM': 'Copyright (c) 2026 Acme Corp. All rights reserved. Proprietary and confidential.\n',
+      'skills/prop-skill/SKILL.md': '---\nname: prop-skill\n---\n',
+    });
+    const inspected = inspectUpstreamPackLicense(cloneDir, {
+      skillSourceDirs: ['skills/prop-skill'],
+    });
+    assert.equal(inspected.metadata.spdx, 'proprietary');
+    const compat = evaluateLicenseCompatibility(
+      mitHost,
+      inspected.metadata,
+      'acme/prop-sibling',
+    );
+    assert.equal(compat.status, 'incompatible');
+    assert.equal(compat.code, 'proprietary-in-oss');
+  });
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {
