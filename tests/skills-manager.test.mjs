@@ -3139,6 +3139,72 @@ test('TJ-2277 review fixes: vendored selfSkillDir preserves selfLicense/notices 
     ),
     true,
   );
+
+  // Mixed-license multi-skill pack preserves both texts in file mode and writes each skill's own LICENSE in per-skill mode
+  const mixedPackFixture = createGitFixtureRepo(t, 'mixed-multi-skill', {
+    'plugins/a/LICENSE':
+      'MIT License\n\nCopyright (c) 2026 Skill X Author\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction.\n',
+    'plugins/a/skills/skill-x/SKILL.md':
+      '---\nname: skill-x\ndescription: Skill X.\n---\n# Skill X\n',
+    'plugins/b/LICENSE':
+      'Apache License\nVersion 2.0, January 2004\nhttp://www.apache.org/licenses/\n\nCopyright 2026 Skill Y Author\n',
+    'plugins/b/skills/skill-y/SKILL.md':
+      '---\nname: skill-y\ndescription: Skill Y.\n---\n# Skill Y\n',
+  });
+  const mixedTarget = createTempDir(t, 'reporig-mixed-pack-target-');
+  const mixedFileCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'file',
+      packs: [
+        {
+          source: 'acme/mixed-pack',
+          url: mixedPackFixture.url,
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const mixedFileRes = await syncSkillPacks({
+    cwd: mixedTarget,
+    config: mixedFileCfg,
+    selfSkillDir: standaloneReporigDir,
+  });
+  const mixedNotices = fs.readFileSync(
+    path.join(mixedTarget, '.agents', 'THIRD_PARTY_NOTICES.md'),
+    'utf8',
+  );
+  assert.ok(mixedNotices.includes('Skill X Author'));
+  assert.ok(mixedNotices.includes('Skill Y Author'));
+
+  const mixedPerSkillCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'per-skill',
+      packs: mixedFileRes.packs,
+      spinePrecedence: null,
+    },
+  });
+  await syncSkillPacks({
+    cwd: mixedTarget,
+    config: mixedPerSkillCfg,
+    previousPacks: mixedFileRes.packs,
+    selfSkillDir: standaloneReporigDir,
+  });
+  const skillXLic = fs.readFileSync(
+    path.join(mixedTarget, '.agents', 'skills', 'skill-x', 'LICENSE'),
+    'utf8',
+  );
+  const skillYLic = fs.readFileSync(
+    path.join(mixedTarget, '.agents', 'skills', 'skill-y', 'LICENSE'),
+    'utf8',
+  );
+  assert.ok(skillXLic.includes('Skill X Author'));
+  assert.equal(skillXLic.includes('Skill Y Author'), false);
+  assert.ok(skillYLic.includes('Skill Y Author'));
+  assert.equal(skillYLic.includes('Skill X Author'), false);
 });
 
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {

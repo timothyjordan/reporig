@@ -2489,9 +2489,14 @@ export async function syncSkillPacks({
             forceFrontmatterRewrite: prefixed,
           });
           if (thirdPartyNoticesMode === 'per-skill' && staged.licenseInfo) {
+            const skillRelDir = toPosixPath(
+              path.relative(staged.cloneDir, skill.sourceDir),
+            );
+            const perSkillEntry =
+              staged.licenseInfo.perSkillLicenses?.get(skillRelDir) ?? null;
             writePerSkillLicenseFiles(
               resolveContainedSkillDir(skillsRootDir, dirName),
-              {
+              perSkillEntry ?? {
                 license: staged.licenseInfo.metadata,
                 licenseText: staged.licenseInfo.licenseText,
                 noticeText: staged.licenseInfo.noticeText,
@@ -3331,9 +3336,14 @@ export async function updateInstalledPacks(options = {}) {
           forceFrontmatterRewrite: prefixed,
         });
         if (thirdPartyNoticesMode === 'per-skill' && staged.licenseInfo) {
+          const skillRelDir = toPosixPath(
+            path.relative(staged.cloneDir, skill.sourceDir),
+          );
+          const perSkillEntry =
+            staged.licenseInfo.perSkillLicenses?.get(skillRelDir) ?? null;
           writePerSkillLicenseFiles(
             resolveContainedSkillDir(skillsRootDir, dirName),
-            {
+            perSkillEntry ?? {
               license: staged.licenseInfo.metadata,
               licenseText: staged.licenseInfo.licenseText,
               noticeText: staged.licenseInfo.noticeText,

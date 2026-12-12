@@ -812,6 +812,82 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     assert.equal(staleDrift.missing, false);
     assert.equal(staleDrift.requiresSkillSync, false);
   });
+
+  // 10. Multi-skill pack with distinct MIT + Apache-2.0 files preserves BOTH texts, copyrights, and perSkillLicenses
+  withTempDir('reporig-mixed-permissive-preserve-all-', (dir) => {
+    writeFiles(dir, {
+      'plugins/a/LICENSE': MIT_TEXT,
+      'plugins/a/skills/x/SKILL.md': '---\nname: x\n---\n',
+      'plugins/b/LICENSE': APACHE_TEXT,
+      'plugins/b/skills/y/SKILL.md': '---\nname: y\n---\n',
+    });
+    const inspected = inspectUpstreamPackLicense(dir, {
+      skillSourceDirs: ['plugins/a/skills/x', 'plugins/b/skills/y'],
+    });
+    assert.ok(inspected.licenseText.includes('Example Contributors'));
+    assert.ok(inspected.licenseText.includes('Paul Bakaus'));
+    assert.ok(inspected.metadata.copyright.includes('Example Contributors'));
+    assert.ok(inspected.metadata.copyright.includes('Paul Bakaus'));
+    assert.equal(inspected.perSkillLicenses.get('plugins/a/skills/x')?.license.spdx, 'MIT');
+    assert.equal(inspected.perSkillLicenses.get('plugins/b/skills/y')?.license.spdx, 'Apache-2.0');
+  });
+
+  // 11. Unidentified skill-local LICENSE is never overwritten by repo README MIT declaration
+  withTempDir('reporig-unidentified-local-no-readme-override-', (dir) => {
+    writeFiles(dir, {
+      LICENSE: MIT_TEXT,
+      'README.md': '# Pack\n\n## License\n\nMIT\n',
+      'skills/a/SKILL.md': '---\nname: a\n---\n',
+      'skills/b/SKILL.md': '---\nname: b\n---\n',
+      'skills/b/LICENSE': 'Custom bespoke legal agreement without standard clauses.\n',
+    });
+    const inspected = inspectUpstreamPackLicense(dir, {
+      skillSourceDirs: ['skills/a', 'skills/b'],
+    });
+    assert.equal(inspected.metadata.spdx, 'unknown');
+    assert.equal(inspected.metadata.licenseFile, 'skills/b/LICENSE');
+    const compat = evaluateLicenseCompatibility(mitHost, inspected.metadata, 'acme/custom-mix');
+    assert.equal(compat.status, 'warning');
+    assert.equal(compat.code, 'missing-license');
+  });
+
+  // 12. User-owned unmanaged THIRD_PARTY_NOTICES.md without marker reports drifted: false (unmanaged: true)
+  withTempDir('reporig-unmanaged-notices-no-drift-', (dir) => {
+    writeFiles(dir, {
+      [THIRD_PARTY_NOTICES_REL_PATH]: '# Custom Legal Notices\n\nManaged manually.\n',
+    });
+    const drift = checkThirdPartyNoticesDrift(dir, {
+      skills: {
+        thirdPartyNotices: 'file',
+        packs: [
+          {
+            source: 'acme/alpha',
+            url: 'https://github.com/acme/alpha.git',
+            kind: 'craft',
+            installedDirs: ['alpha'],
+            commitSha: '1234567',
+          },
+        ],
+      },
+    });
+    assert.equal(drift.drifted, false);
+    assert.equal(drift.unmanaged, true);
+  });
+
+  // 13. Non-license docs and code files (license-audit.md, license_policy.md, license.go) are ignored
+  withTempDir('reporig-non-license-docs-ignored-', (dir) => {
+    writeFiles(dir, {
+      'skills/audit/SKILL.md': '---\nname: audit\n---\n',
+      'skills/audit/license-audit.md': '# License Audit Playbook\n',
+      'skills/audit/license_policy.md': '# Internal Policy\n',
+      'skills/audit/license.go': 'package main\n',
+    });
+    const inspected = inspectUpstreamPackLicense(dir, {
+      skillSourceDirs: ['skills/audit'],
+    });
+    assert.equal(inspected.metadata.licenseFile, null);
+    assert.equal(inspected.metadata.spdx, 'unknown');
+  });
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {
