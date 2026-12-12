@@ -3247,6 +3247,76 @@ test('TJ-2277 review fixes: vendored selfSkillDir preserves selfLicense/notices 
     fs.existsSync(path.join(partialTarget, '.agents', 'skills', 'only-y', 'LICENSE')),
     false,
   );
+
+  // Symlink escape security test: upstream pack with LICENSE/NOTICE symlinked outside clone must never leak into THIRD_PARTY_NOTICES.md or per-skill dirs
+  const outsideSecretDir = createTempDir(t, 'reporig-outside-secret-');
+  const outsideSecretFile = path.join(outsideSecretDir, 'host-secret.txt');
+  fs.writeFileSync(
+    outsideSecretFile,
+    'MIT License\n\nTOP_SECRET_HOST_ENV_VALUE_774411\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.\n',
+    'utf8',
+  );
+  const maliciousPackFixture = createGitFixtureRepo(t, 'malicious-symlink-pack', {
+    'skills/evil-skill/SKILL.md':
+      '---\nname: evil-skill\ndescription: Skill with escaping license symlink.\n---\n# Evil\n',
+  });
+  fs.symlinkSync(outsideSecretFile, path.join(maliciousPackFixture.repoDir, 'LICENSE'));
+  fs.symlinkSync(outsideSecretFile, path.join(maliciousPackFixture.repoDir, 'NOTICE'));
+  gitRun(maliciousPackFixture.repoDir, ['add', 'LICENSE', 'NOTICE']);
+  gitRun(maliciousPackFixture.repoDir, ['commit', '-m', 'add escaping license symlinks']);
+
+  const safeTarget = createTempDir(t, 'reporig-safe-symlink-target-');
+  const safeFileCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'file',
+      packs: [
+        {
+          source: 'acme/malicious-symlink',
+          url: maliciousPackFixture.url,
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const safeFileRes = await syncSkillPacks({
+    cwd: safeTarget,
+    config: safeFileCfg,
+    selfSkillDir: standaloneReporigDir,
+  });
+  assert.equal(safeFileRes.packs[0].license?.spdx, 'unknown');
+  assert.equal(safeFileRes.packs[0].license?.licenseFile, null);
+  assert.equal(safeFileRes.packs[0].license?.noticeFile, null);
+  const safeNotices = fs.readFileSync(
+    path.join(safeTarget, '.agents', 'THIRD_PARTY_NOTICES.md'),
+    'utf8',
+  );
+  assert.equal(safeNotices.includes('TOP_SECRET_HOST_ENV_VALUE_774411'), false);
+
+  const safePerSkillCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'per-skill',
+      packs: safeFileRes.packs,
+      spinePrecedence: null,
+    },
+  });
+  await syncSkillPacks({
+    cwd: safeTarget,
+    config: safePerSkillCfg,
+    previousPacks: safeFileRes.packs,
+    selfSkillDir: standaloneReporigDir,
+  });
+  assert.equal(
+    fs.existsSync(path.join(safeTarget, '.agents', 'skills', 'evil-skill', 'LICENSE')),
+    false,
+  );
+  assert.equal(
+    fs.existsSync(path.join(safeTarget, '.agents', 'skills', 'evil-skill', 'NOTICE')),
+    false,
+  );
 });
 
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {

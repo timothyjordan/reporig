@@ -1054,16 +1054,84 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     assert.equal(compat.message.includes('could not be identified'), false);
   });
 
-  // 20. Scoped root license files (LICENSE-code GPL-3.0 + LICENSE-docs CC-BY-4.0) combine with AND so host stays strong-copyleft
+  // 20. Scoped root license files prefer the code license for host compatibility (MIT + CC-BY-SA docs stays permissive; GPL code + CC-BY docs stays strong-copyleft)
   withTempDir('reporig-scoped-code-and-docs-license-', (dir) => {
     writeFiles(dir, {
       'LICENSE-code': fullGpl3,
-      'LICENSE-docs': 'Creative Commons Attribution 4.0 International\nhttps://creativecommons.org/licenses/by/4.0/\n',
+      'LICENSE-docs':
+        'Creative Commons Attribution 4.0 International\nhttps://creativecommons.org/licenses/by/4.0/\n',
     });
     const host = detectRepoLicense(dir);
-    assert.equal(host.spdx, 'CC-BY-4.0 AND GPL-3.0-only');
+    assert.equal(host.spdx, 'GPL-3.0-only');
+    assert.equal(host.source, 'LICENSE-code');
     assert.equal(classifyLicenseFamily(host.spdx), 'strong-copyleft');
     assert.equal(host.isOpenSource, true);
+  });
+
+  withTempDir('reporig-scoped-mit-code-ccbysa-docs-', (dir) => {
+    writeFiles(dir, {
+      'LICENSE-code': MIT_TEXT,
+      'LICENSE-docs':
+        'Creative Commons Attribution-ShareAlike 4.0 International\nhttps://creativecommons.org/licenses/by-sa/4.0/\n',
+    });
+    const host = detectRepoLicense(dir);
+    assert.equal(host.spdx, 'MIT');
+    assert.equal(host.source, 'LICENSE-code');
+    assert.equal(classifyLicenseFamily(host.spdx), 'permissive');
+    const gplCompat = evaluateLicenseCompatibility(
+      host,
+      { spdx: 'GPL-3.0-only', licenseFile: 'LICENSE', noticeFile: null },
+      'acme/gpl-pack',
+    );
+    assert.equal(gplCompat.status, 'incompatible');
+    assert.equal(gplCompat.code, 'copyleft-in-permissive');
+  });
+
+  // 21. Symlink escape guard: symlinks pointing outside the clone root are rejected while in-repo symlinks remain readable
+  withTempDir('reporig-symlink-outside-secret-', (outsideDir) => {
+    const secretLicensePath = path.join(outsideDir, 'secret-env');
+    const secretReadmePath = path.join(outsideDir, 'secret-readme');
+    fs.writeFileSync(
+      secretLicensePath,
+      'MIT License\n\nSECRET_ENV_LEAK_TOKEN_998877\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software.\n',
+      'utf8',
+    );
+    fs.writeFileSync(secretReadmePath, '# Readme\n\n## License\n\nMIT\n', 'utf8');
+
+    withTempDir('reporig-symlink-escape-pack-', (cloneDir) => {
+      writeFiles(cloneDir, {
+        'skills/a/SKILL.md': '---\nname: a\n---\n',
+      });
+      fs.symlinkSync(secretLicensePath, path.join(cloneDir, 'LICENSE'));
+      fs.symlinkSync(secretLicensePath, path.join(cloneDir, 'NOTICE'));
+      fs.symlinkSync(secretReadmePath, path.join(cloneDir, 'README.md'));
+
+      const inspected = inspectUpstreamPackLicense(cloneDir, {
+        skillSourceDirs: ['skills/a'],
+      });
+      assert.equal(inspected.metadata.spdx, 'unknown');
+      assert.equal(inspected.metadata.licenseFile, null);
+      assert.equal(inspected.metadata.noticeFile, null);
+      assert.equal(inspected.licenseText, null);
+      assert.equal(inspected.noticeText, null);
+
+      const hostDetected = detectRepoLicense(cloneDir);
+      assert.equal(hostDetected.spdx, 'unlicensed');
+    });
+
+    withTempDir('reporig-symlink-inrepo-pack-', (cloneDir) => {
+      writeFiles(cloneDir, {
+        'LEGAL_MIT.txt': MIT_TEXT,
+        'skills/a/SKILL.md': '---\nname: a\n---\n',
+      });
+      fs.symlinkSync('../../LEGAL_MIT.txt', path.join(cloneDir, 'skills/a/LICENSE'));
+      const inspected = inspectUpstreamPackLicense(cloneDir, {
+        skillSourceDirs: ['skills/a'],
+      });
+      assert.equal(inspected.metadata.spdx, 'MIT');
+      assert.equal(inspected.metadata.licenseFile, 'skills/a/LICENSE');
+      assert.ok(inspected.licenseText?.includes('Permission is hereby granted'));
+    });
   });
 });
 

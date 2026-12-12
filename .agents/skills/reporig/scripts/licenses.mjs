@@ -176,32 +176,68 @@ function lexCompare(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function isFile(filePath) {
+function resolveRealPath(targetPath) {
   try {
+    return fs.realpathSync(targetPath);
+  } catch {
+    return null;
+  }
+}
+
+function isWithinRealRoot(candidatePath, realRoot) {
+  if (!realRoot) {
+    return false;
+  }
+  const realCandidate = resolveRealPath(candidatePath);
+  if (!realCandidate) {
+    return false;
+  }
+  return (
+    realCandidate === realRoot ||
+    realCandidate.startsWith(`${realRoot}${path.sep}`)
+  );
+}
+
+function isFile(filePath, realRoot = null) {
+  try {
+    if (realRoot !== null && !isWithinRealRoot(filePath, realRoot)) {
+      return false;
+    }
     return fs.statSync(filePath).isFile();
   } catch {
     return false;
   }
 }
 
-function isDirectory(dirPath) {
+function isDirectory(dirPath, realRoot = null) {
   try {
+    if (realRoot !== null && !isWithinRealRoot(dirPath, realRoot)) {
+      return false;
+    }
     return fs.statSync(dirPath).isDirectory();
   } catch {
     return false;
   }
 }
 
-function readTextIfExists(filePath) {
+function readTextIfExists(filePath, realRoot = null) {
   try {
+    if (realRoot !== null) {
+      if (!isWithinRealRoot(filePath, realRoot)) {
+        return null;
+      }
+      if (!fs.statSync(filePath).isFile()) {
+        return null;
+      }
+    }
     return fs.readFileSync(filePath, 'utf8');
   } catch {
     return null;
   }
 }
 
-function readJsonIfExists(filePath) {
-  const raw = readTextIfExists(filePath);
+function readJsonIfExists(filePath, realRoot = null) {
+  const raw = readTextIfExists(filePath, realRoot);
   if (raw === null) {
     return null;
   }
@@ -711,7 +747,11 @@ function noticeFileRank(filename) {
   return 3;
 }
 
-function findMatchingFilesInDir(dirPath, regex, rankFn) {
+function findMatchingFilesInDir(dirPath, regex, rankFn, realRoot = null) {
+  const effectiveRealRoot = realRoot ?? resolveRealPath(dirPath);
+  if (!effectiveRealRoot || !isWithinRealRoot(dirPath, effectiveRealRoot)) {
+    return [];
+  }
   let entries;
   try {
     entries = fs.readdirSync(dirPath, { withFileTypes: true });
@@ -724,7 +764,10 @@ function findMatchingFilesInDir(dirPath, regex, rankFn) {
       continue;
     }
     const fullPath = path.join(dirPath, entry.name);
-    if (entry.isFile() || isFile(fullPath)) {
+    if (
+      (entry.isFile() && isWithinRealRoot(fullPath, effectiveRealRoot)) ||
+      isFile(fullPath, effectiveRealRoot)
+    ) {
       matches.push(entry.name);
     }
   }
@@ -739,8 +782,8 @@ function findMatchingFilesInDir(dirPath, regex, rankFn) {
   return matches;
 }
 
-function findBestMatchingFileInDir(dirPath, regex, rankFn) {
-  const matches = findMatchingFilesInDir(dirPath, regex, rankFn);
+function findBestMatchingFileInDir(dirPath, regex, rankFn, realRoot = null) {
+  const matches = findMatchingFilesInDir(dirPath, regex, rankFn, realRoot);
   return matches.length > 0 ? matches[0] : null;
 }
 
@@ -800,11 +843,15 @@ function extractTomlLicense(tomlText, sections) {
   return null;
 }
 
-function resolveManifestLicense(resolvedRoot, manifests = {}) {
+function resolveManifestLicense(resolvedRoot, manifests = {}, realRoot = null) {
+  const effectiveRealRoot = realRoot ?? resolveRealPath(resolvedRoot);
   const pkgJson =
     manifests.pkgJson !== undefined
       ? manifests.pkgJson
-      : readJsonIfExists(path.join(resolvedRoot, 'package.json'));
+      : readJsonIfExists(
+          path.join(resolvedRoot, 'package.json'),
+          effectiveRealRoot,
+        );
   const pkgSpdx = extractPackageJsonLicense(pkgJson);
   if (pkgSpdx) {
     return { spdx: pkgSpdx, source: 'package.json' };
@@ -813,7 +860,10 @@ function resolveManifestLicense(resolvedRoot, manifests = {}) {
   const pyprojectText =
     manifests.pyprojectText !== undefined
       ? manifests.pyprojectText
-      : readTextIfExists(path.join(resolvedRoot, 'pyproject.toml'));
+      : readTextIfExists(
+          path.join(resolvedRoot, 'pyproject.toml'),
+          effectiveRealRoot,
+        );
   const pySpdx = extractTomlLicense(pyprojectText, ['project', 'tool.poetry']);
   if (pySpdx) {
     return { spdx: pySpdx, source: 'pyproject.toml' };
@@ -822,7 +872,10 @@ function resolveManifestLicense(resolvedRoot, manifests = {}) {
   const cargoText =
     manifests.cargoText !== undefined
       ? manifests.cargoText
-      : readTextIfExists(path.join(resolvedRoot, 'Cargo.toml'));
+      : readTextIfExists(
+          path.join(resolvedRoot, 'Cargo.toml'),
+          effectiveRealRoot,
+        );
   const cargoSpdx = extractTomlLicense(cargoText, ['package', 'workspace.package']);
   if (cargoSpdx) {
     return { spdx: cargoSpdx, source: 'Cargo.toml' };
@@ -831,65 +884,110 @@ function resolveManifestLicense(resolvedRoot, manifests = {}) {
   return null;
 }
 
+const CODE_SCOPED_LICENSE_RE =
+  /[-_.](?:code|src|software)(?:\.(?:md|markdown|txt|rst))?$/i;
+const NON_CODE_SCOPED_LICENSE_RE =
+  /[-_.](?:docs?|content|media|assets|text)(?:\.(?:md|markdown|txt|rst))?$/i;
+const ANY_SCOPED_LICENSE_RE =
+  /[-_.](?:code|src|software|docs?|content|media|assets|text|full)(?:\.(?:md|markdown|txt|rst))?$/i;
+
 export function detectRepoLicense(rootDir, manifests = {}) {
   const resolvedRoot = path.resolve(rootDir);
-  const licenseFiles = findMatchingFilesInDir(
-    resolvedRoot,
-    LICENSE_FILE_RE,
-    licenseFileRank,
-  );
+  const realRoot = resolveRealPath(resolvedRoot);
+  const licenseFiles = realRoot
+    ? findMatchingFilesInDir(
+        resolvedRoot,
+        LICENSE_FILE_RE,
+        licenseFileRank,
+        realRoot,
+      )
+    : [];
   const licenseFilename = licenseFiles[0] ?? null;
 
   if (licenseFilename) {
     if (licenseFiles.length > 1 && licenseFileRank(licenseFilename) > 2) {
-      const detectedIds = [];
+      const detectedEntries = [];
       for (const candidateName of licenseFiles) {
-        const text = readTextIfExists(path.join(resolvedRoot, candidateName));
+        const text = readTextIfExists(
+          path.join(resolvedRoot, candidateName),
+          realRoot,
+        );
         const spdx = text !== null ? identifyLicenseFromText(text) : 'unknown';
-        if (spdx && spdx !== 'unknown' && !detectedIds.includes(spdx)) {
-          detectedIds.push(spdx);
+        if (spdx && spdx !== 'unknown') {
+          detectedEntries.push({ file: candidateName, spdx });
         }
       }
-      if (detectedIds.length > 0) {
-        detectedIds.sort(lexCompare);
-        const hasScopedSuffix = licenseFiles.some((name) =>
-          /[-_.](?:code|docs|content|text|full)(?:\.(?:md|markdown|txt|rst))?$/i.test(
-            name,
-          ),
+      if (detectedEntries.length > 0) {
+        const codeEntries = detectedEntries.filter((entry) =>
+          CODE_SCOPED_LICENSE_RE.test(entry.file),
         );
-        const combinator = hasScopedSuffix ? ' AND ' : ' OR ';
-        let combinedSpdx = detectedIds
-          .map((id) =>
-            hasScopedSuffix && splitTopLevelSpdx(id, 'OR').length > 1
-              ? `(${id})`
-              : id,
-          )
-          .join(combinator);
-        if (
-          detectedIds.length === 1 &&
-          /^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(combinedSpdx)
-        ) {
-          const expectedOrLater = combinedSpdx.replace(/-only$/, '-or-later');
-          const manifestResult = resolveManifestLicense(resolvedRoot, manifests);
-          if (manifestResult && manifestResult.spdx === expectedOrLater) {
-            combinedSpdx = expectedOrLater;
+        const nonDocsEntries = detectedEntries.filter(
+          (entry) => !NON_CODE_SCOPED_LICENSE_RE.test(entry.file),
+        );
+        const hasAnyCodeFile = licenseFiles.some((name) =>
+          CODE_SCOPED_LICENSE_RE.test(name),
+        );
+        const selectedEntries =
+          codeEntries.length > 0
+            ? codeEntries
+            : !hasAnyCodeFile && nonDocsEntries.length > 0
+              ? nonDocsEntries
+              : !hasAnyCodeFile
+                ? detectedEntries
+                : [];
+
+        if (selectedEntries.length > 0) {
+          const detectedIds = [
+            ...new Set(selectedEntries.map((entry) => entry.spdx)),
+          ].sort(lexCompare);
+          const hasScopedSuffix = selectedEntries.some((entry) =>
+            ANY_SCOPED_LICENSE_RE.test(entry.file),
+          );
+          const combinator = hasScopedSuffix ? ' AND ' : ' OR ';
+          let combinedSpdx = detectedIds
+            .map((id) =>
+              hasScopedSuffix && splitTopLevelSpdx(id, 'OR').length > 1
+                ? `(${id})`
+                : id,
+            )
+            .join(combinator);
+          if (
+            detectedIds.length === 1 &&
+            /^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(combinedSpdx)
+          ) {
+            const expectedOrLater = combinedSpdx.replace(/-only$/, '-or-later');
+            const manifestResult = resolveManifestLicense(
+              resolvedRoot,
+              manifests,
+              realRoot,
+            );
+            if (manifestResult && manifestResult.spdx === expectedOrLater) {
+              combinedSpdx = expectedOrLater;
+            }
           }
+          return {
+            spdx: combinedSpdx,
+            source: selectedEntries[0].file,
+            isOpenSource: isOpenSourceSpdx(combinedSpdx),
+          };
         }
-        return {
-          spdx: combinedSpdx,
-          source: licenseFilename,
-          isOpenSource: isOpenSourceSpdx(combinedSpdx),
-        };
       }
     }
 
-    const text = readTextIfExists(path.join(resolvedRoot, licenseFilename));
+    const text = readTextIfExists(
+      path.join(resolvedRoot, licenseFilename),
+      realRoot,
+    );
     const fileSpdx = text !== null ? identifyLicenseFromText(text) : 'unknown';
     if (fileSpdx && fileSpdx !== 'unknown') {
       let resolvedSpdx = fileSpdx;
       if (/^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(fileSpdx)) {
         const expectedOrLater = fileSpdx.replace(/-only$/, '-or-later');
-        const manifestResult = resolveManifestLicense(resolvedRoot, manifests);
+        const manifestResult = resolveManifestLicense(
+          resolvedRoot,
+          manifests,
+          realRoot,
+        );
         if (manifestResult && manifestResult.spdx === expectedOrLater) {
           resolvedSpdx = expectedOrLater;
         }
@@ -902,7 +1000,7 @@ export function detectRepoLicense(rootDir, manifests = {}) {
     }
   }
 
-  const manifestResult = resolveManifestLicense(resolvedRoot, manifests);
+  const manifestResult = resolveManifestLicense(resolvedRoot, manifests, realRoot);
   if (manifestResult) {
     return {
       spdx: manifestResult.spdx,
@@ -1013,12 +1111,16 @@ function collectVendoredFileInventory(cloneDir, skillSourceDirs) {
   const exactPaths = new Set();
   const suffixPaths = new Set();
   const normalizedDirs = [];
+  const realRoot = resolveRealPath(path.resolve(cloneDir));
+  if (!realRoot) {
+    return { exactPaths, suffixPaths, normalizedDirs };
+  }
 
   for (const rawDir of skillSourceDirs) {
     const relDir = toPosixPath(rawDir);
     normalizedDirs.push(relDir);
     const fullDir = relDir ? path.join(cloneDir, relDir) : cloneDir;
-    if (!isDirectory(fullDir)) {
+    if (!isDirectory(fullDir, realRoot)) {
       continue;
     }
     function walk(currDir, relInsideSkill) {
@@ -1096,17 +1198,21 @@ function pathExistsOutsideVendored(candidatePath, cloneDir, inventory) {
   }
   const full = path.resolve(cloneDir, candidatePath);
   const resolvedRoot = path.resolve(cloneDir);
-  if (full !== resolvedRoot && !full.startsWith(`${resolvedRoot}${path.sep}`)) {
+  const realRoot = resolveRealPath(resolvedRoot);
+  if (!realRoot || (full !== resolvedRoot && !full.startsWith(`${resolvedRoot}${path.sep}`))) {
     return false;
   }
-  if (isFile(full) || isDirectory(full)) {
+  if (isFile(full, realRoot) || isDirectory(full, realRoot)) {
     return true;
   }
   // Also check top-level directory segment (e.g. "extension/fonts/" -> "extension")
   const topSeg = candidatePath.split('/')[0];
   if (topSeg) {
     const topFull = path.join(resolvedRoot, topSeg);
-    if (isDirectory(topFull) && !inventory.normalizedDirs.some((d) => d === topSeg || d.startsWith(`${topSeg}/`))) {
+    if (
+      isDirectory(topFull, realRoot) &&
+      !inventory.normalizedDirs.some((d) => d === topSeg || d.startsWith(`${topSeg}/`))
+    ) {
       return true;
     }
   }
@@ -1177,8 +1283,12 @@ export function filterRelevantNoticeContent(
     : keptSections.join('\n\n');
 }
 
-function findPackLocalFile(cloneDir, skillSourceDirs, regex, rankFn) {
+function findPackLocalFile(cloneDir, skillSourceDirs, regex, rankFn, realRoot = null) {
   const resolvedRoot = path.resolve(cloneDir);
+  const effectiveRealRoot = realRoot ?? resolveRealPath(resolvedRoot);
+  if (!effectiveRealRoot) {
+    return null;
+  }
   const candidateRelPaths = new Set();
 
   for (const rawDir of skillSourceDirs) {
@@ -1189,7 +1299,12 @@ function findPackLocalFile(cloneDir, skillSourceDirs, regex, rankFn) {
     let currentRel = relDir;
     while (currentRel && currentRel !== '.') {
       const fullDir = path.join(resolvedRoot, currentRel);
-      const found = findBestMatchingFileInDir(fullDir, regex, rankFn);
+      const found = findBestMatchingFileInDir(
+        fullDir,
+        regex,
+        rankFn,
+        effectiveRealRoot,
+      );
       if (found) {
         candidateRelPaths.add(`${currentRel}/${found}`);
         break;
@@ -1208,9 +1323,21 @@ function findPackLocalFile(cloneDir, skillSourceDirs, regex, rankFn) {
   return null;
 }
 
-function collectPackFileMap(cloneDir, skillSourceDirs, regex, rankFn) {
+function collectPackFileMap(cloneDir, skillSourceDirs, regex, rankFn, realRoot = null) {
   const resolvedRoot = path.resolve(cloneDir);
-  const rootFile = findBestMatchingFileInDir(resolvedRoot, regex, rankFn);
+  const effectiveRealRoot = realRoot ?? resolveRealPath(resolvedRoot);
+  if (!effectiveRealRoot) {
+    return {
+      candidateRelPaths: [],
+      skillToFile: new Map(),
+    };
+  }
+  const rootFile = findBestMatchingFileInDir(
+    resolvedRoot,
+    regex,
+    rankFn,
+    effectiveRealRoot,
+  );
   const skillToFile = new Map();
   if (skillSourceDirs.length === 0) {
     return {
@@ -1233,7 +1360,12 @@ function collectPackFileMap(cloneDir, skillSourceDirs, regex, rankFn) {
     let currentRel = relDir;
     while (currentRel && currentRel !== '.') {
       const fullDir = path.join(resolvedRoot, currentRel);
-      const found = findBestMatchingFileInDir(fullDir, regex, rankFn);
+      const found = findBestMatchingFileInDir(
+        fullDir,
+        regex,
+        rankFn,
+        effectiveRealRoot,
+      );
       if (found) {
         foundLocal = `${currentRel}/${found}`;
         break;
@@ -1274,21 +1406,37 @@ function licenseRestrictivenessRank(spdx) {
 
 export function inspectUpstreamPackLicense(cloneDir, options = {}) {
   const resolvedRoot = path.resolve(cloneDir);
+  const realRoot = resolveRealPath(resolvedRoot);
   const skillSourceDirs = Array.isArray(options.skillSourceDirs)
     ? options.skillSourceDirs.map(toPosixPath)
     : [];
 
-  // 1. Collect every LICENSE* / COPYING* and NOTICE* file covering kept skills
+  // 1. Collect every LICENSE* / COPYING* and NOTICE* file covering kept skills (staying inside realRoot)
   const { candidateRelPaths: licenseCandidates, skillToFile: skillToLicense } =
-    collectPackFileMap(resolvedRoot, skillSourceDirs, LICENSE_FILE_RE, licenseFileRank);
+    collectPackFileMap(
+      resolvedRoot,
+      skillSourceDirs,
+      LICENSE_FILE_RE,
+      licenseFileRank,
+      realRoot,
+    );
   const { candidateRelPaths: noticeCandidates, skillToFile: skillToNotice } =
-    collectPackFileMap(resolvedRoot, skillSourceDirs, NOTICE_FILE_RE, noticeFileRank);
+    collectPackFileMap(
+      resolvedRoot,
+      skillSourceDirs,
+      NOTICE_FILE_RE,
+      noticeFileRank,
+      realRoot,
+    );
 
   // 2. Evaluate NOTICE* candidates, ignoring empty/whitespace-only files and preserving distinct multi-skill notices
   const noticeByRelPath = new Map();
   const evaluatedNotices = [];
   for (const relPath of noticeCandidates) {
-    const rawNoticeText = readTextIfExists(path.join(resolvedRoot, relPath));
+    const rawNoticeText = readTextIfExists(
+      path.join(resolvedRoot, relPath),
+      realRoot,
+    );
     if (rawNoticeText === null) {
       continue;
     }
@@ -1343,7 +1491,10 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
     const evaluatedCandidates = [];
     const byRelPath = new Map();
     for (const relPath of licenseCandidates) {
-      const rawLicenseText = readTextIfExists(path.join(resolvedRoot, relPath));
+      const rawLicenseText = readTextIfExists(
+        path.join(resolvedRoot, relPath),
+        realRoot,
+      );
       if (rawLicenseText === null) {
         continue;
       }
@@ -1358,7 +1509,7 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
         (!relPath.includes('/') || licenseCandidates.length === 1)
       ) {
         const expectedOrLater = candidateSpdx.replace(/-only$/, '-or-later');
-        const manifestResult = resolveManifestLicense(resolvedRoot);
+        const manifestResult = resolveManifestLicense(resolvedRoot, {}, realRoot);
         if (manifestResult && manifestResult.spdx === expectedOrLater) {
           candidateSpdx = expectedOrLater;
         }
@@ -1410,9 +1561,13 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
             resolvedRoot,
             LICENSE_FILE_RE,
             licenseFileRank,
+            realRoot,
           );
           if (rootLicense) {
-            const rawRoot = readTextIfExists(path.join(resolvedRoot, rootLicense));
+            const rawRoot = readTextIfExists(
+              path.join(resolvedRoot, rootLicense),
+              realRoot,
+            );
             if (rawRoot !== null) {
               const trimmedRoot = rawRoot.replace(/\r\n/g, '\n').trim();
               if (trimmedRoot === chosen.licenseText) {
@@ -1489,6 +1644,7 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
       skillSourceDirs,
       README_FILE_RE,
       () => 0,
+      realRoot,
     );
     if (localReadme) {
       readmeCandidates.push(localReadme);
@@ -1497,13 +1653,17 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
       resolvedRoot,
       README_FILE_RE,
       () => 0,
+      realRoot,
     );
     if (rootReadme && !readmeCandidates.includes(rootReadme)) {
       readmeCandidates.push(rootReadme);
     }
 
     for (const relReadme of readmeCandidates) {
-      const readmeText = readTextIfExists(path.join(resolvedRoot, relReadme));
+      const readmeText = readTextIfExists(
+        path.join(resolvedRoot, relReadme),
+        realRoot,
+      );
       const detected = detectReadmeLicense(readmeText);
       if (detected) {
         spdx = detected;
@@ -2022,9 +2182,10 @@ export function parseThirdPartyNoticesFile(content) {
   };
 }
 
-function readSelfReporigSha(cwd) {
+function readSelfReporigSha(cwd, realCwd = null) {
+  const effectiveRealCwd = realCwd ?? resolveRealPath(path.resolve(cwd));
   const shaPath = path.join(cwd, '.agents', 'skills', 'reporig', '.reporig-sha');
-  const raw = readTextIfExists(shaPath);
+  const raw = readTextIfExists(shaPath, effectiveRealCwd);
   if (!raw) {
     return null;
   }
@@ -2032,10 +2193,16 @@ function readSelfReporigSha(cwd) {
   return /^[0-9a-f]{7,40}$/.test(trimmed) ? trimmed : null;
 }
 
-function getInstalledSelfSkillDirs(cwd) {
+function getInstalledSelfSkillDirs(cwd, realCwd = null) {
+  const effectiveRealCwd = realCwd ?? resolveRealPath(path.resolve(cwd));
   const found = [];
   for (const name of SELF_SKILL_NAMES) {
-    if (isFile(path.join(cwd, '.agents', 'skills', name, 'SKILL.md'))) {
+    if (
+      isFile(
+        path.join(cwd, '.agents', 'skills', name, 'SKILL.md'),
+        effectiveRealCwd,
+      )
+    ) {
       found.push(name);
     }
   }
@@ -2055,11 +2222,12 @@ function arraysEqual(a, b) {
 }
 
 export function checkThirdPartyNoticesDrift(cwd, config) {
+  const realCwd = resolveRealPath(path.resolve(cwd));
   const mode = config?.skills?.thirdPartyNotices ?? 'none';
   const packs = Array.isArray(config?.skills?.packs) ? config.skills.packs : [];
   const noticesPath = path.join(cwd, THIRD_PARTY_NOTICES_REL_PATH);
-  const existingContent = readTextIfExists(noticesPath);
-  const selfDirs = getInstalledSelfSkillDirs(cwd);
+  const existingContent = readTextIfExists(noticesPath, realCwd);
+  const selfDirs = getInstalledSelfSkillDirs(cwd, realCwd);
   const hasAnyVendored = packs.length > 0 || selfDirs.length > 0;
 
   if (mode === 'none') {
@@ -2115,12 +2283,17 @@ export function checkThirdPartyNoticesDrift(cwd, config) {
 
       for (const dirName of dirs) {
         const skillDir = path.join(cwd, '.agents', 'skills', dirName);
-        if (!isDirectory(skillDir)) {
+        if (!isDirectory(skillDir, realCwd)) {
           continue;
         }
         existingSkillDirs.push(dirName);
         const hasLicenseHere = Boolean(
-          findBestMatchingFileInDir(skillDir, LICENSE_FILE_RE, licenseFileRank),
+          findBestMatchingFileInDir(
+            skillDir,
+            LICENSE_FILE_RE,
+            licenseFileRank,
+            realCwd,
+          ),
         );
         if (hasLicenseHere) {
           anyDirHasLicense = true;
@@ -2131,7 +2304,12 @@ export function checkThirdPartyNoticesDrift(cwd, config) {
           reasons.push(`Missing upstream LICENSE file in .agents/skills/${dirName}/ (pack ${pack.source}).`);
         }
         const hasNoticeHere = Boolean(
-          findBestMatchingFileInDir(skillDir, NOTICE_FILE_RE, noticeFileRank),
+          findBestMatchingFileInDir(
+            skillDir,
+            NOTICE_FILE_RE,
+            noticeFileRank,
+            realCwd,
+          ),
         );
         if (hasNoticeHere) {
           anyDirHasNotice = true;
