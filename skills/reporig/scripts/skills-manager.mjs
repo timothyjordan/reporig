@@ -2492,16 +2492,21 @@ export async function syncSkillPacks({
             const skillRelDir = toPosixPath(
               path.relative(staged.cloneDir, skill.sourceDir),
             );
-            const perSkillEntry =
-              staged.licenseInfo.perSkillLicenses?.get(skillRelDir) ?? null;
-            writePerSkillLicenseFiles(
-              resolveContainedSkillDir(skillsRootDir, dirName),
-              perSkillEntry ?? {
-                license: staged.licenseInfo.metadata,
-                licenseText: staged.licenseInfo.licenseText,
-                noticeText: staged.licenseInfo.noticeText,
-              },
-            );
+            const hasPerSkillMap =
+              staged.licenseInfo.perSkillLicenses instanceof Map;
+            const perSkillEntry = hasPerSkillMap
+              ? staged.licenseInfo.perSkillLicenses.get(skillRelDir) ?? null
+              : {
+                  license: staged.licenseInfo.metadata,
+                  licenseText: staged.licenseInfo.licenseText,
+                  noticeText: staged.licenseInfo.noticeText,
+                };
+            if (perSkillEntry) {
+              writePerSkillLicenseFiles(
+                resolveContainedSkillDir(skillsRootDir, dirName),
+                perSkillEntry,
+              );
+            }
           }
           if (!prefixed && adoptableSet.has(dirName)) {
             adoptedSet.add(dirName);
@@ -3339,16 +3344,21 @@ export async function updateInstalledPacks(options = {}) {
           const skillRelDir = toPosixPath(
             path.relative(staged.cloneDir, skill.sourceDir),
           );
-          const perSkillEntry =
-            staged.licenseInfo.perSkillLicenses?.get(skillRelDir) ?? null;
-          writePerSkillLicenseFiles(
-            resolveContainedSkillDir(skillsRootDir, dirName),
-            perSkillEntry ?? {
-              license: staged.licenseInfo.metadata,
-              licenseText: staged.licenseInfo.licenseText,
-              noticeText: staged.licenseInfo.noticeText,
-            },
-          );
+          const hasPerSkillMap =
+            staged.licenseInfo.perSkillLicenses instanceof Map;
+          const perSkillEntry = hasPerSkillMap
+            ? staged.licenseInfo.perSkillLicenses.get(skillRelDir) ?? null
+            : {
+                license: staged.licenseInfo.metadata,
+                licenseText: staged.licenseInfo.licenseText,
+                noticeText: staged.licenseInfo.noticeText,
+              };
+          if (perSkillEntry) {
+            writePerSkillLicenseFiles(
+              resolveContainedSkillDir(skillsRootDir, dirName),
+              perSkillEntry,
+            );
+          }
         }
         newInstalledDirs.push(dirName);
       }

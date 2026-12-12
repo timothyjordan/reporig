@@ -1382,6 +1382,10 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
       }
     }
 
+    const uncoveredSkillDirs = skillSourceDirs
+      .filter((dir) => !perSkillLicenses.has(dir))
+      .sort(lexCompare);
+
     if (evaluatedCandidates.length > 0) {
       evaluatedCandidates.sort((a, b) => {
         if (a.rank !== b.rank) {
@@ -1462,8 +1466,19 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
           .map((c) => `=== ${c.relPath} (${c.spdx}) ===\n\n${c.licenseText}`)
           .join('\n\n');
       }
+
+      if (
+        uncoveredSkillDirs.length > 0 &&
+        chosen.rank < licenseRestrictivenessRank('unknown')
+      ) {
+        spdx = 'unknown';
+      }
     }
   }
+
+  const finalUncoveredSkillDirs = skillSourceDirs
+    .filter((dir) => !perSkillLicenses.has(dir))
+    .sort(lexCompare);
 
   // 3. Fallback to README* then manifests ONLY when no non-empty license file was found
   if (!hasNonEmptyLicenseFile && spdx === 'unknown') {
@@ -1517,6 +1532,7 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
     licenseText,
     noticeText,
     perSkillLicenses,
+    uncoveredSkillDirs: finalUncoveredSkillDirs,
   };
 }
 
@@ -2046,10 +2062,17 @@ export function checkThirdPartyNoticesDrift(cwd, config) {
 
     for (const pack of packs) {
       const dirs = Array.isArray(pack.installedDirs) ? pack.installedDirs : [];
-      const expectsLicenseFile =
+      const licenseRel =
+        typeof pack.license?.licenseFile === 'string' &&
+        pack.license.licenseFile.length > 0
+          ? pack.license.licenseFile
+          : null;
+      const expectsRootLicenseFile =
         pack.license === undefined ||
         pack.license === null ||
-        typeof pack.license.licenseFile === 'string';
+        (licenseRel !== null && !licenseRel.includes('/'));
+      const expectsNestedLicenseFile =
+        licenseRel !== null && licenseRel.includes('/');
       const noticeRel =
         typeof pack.license?.noticeFile === 'string' &&
         pack.license.noticeFile.length > 0
@@ -2057,6 +2080,7 @@ export function checkThirdPartyNoticesDrift(cwd, config) {
           : null;
       const isRootNotice = noticeRel !== null && !noticeRel.includes('/');
       const existingSkillDirs = [];
+      let anyDirHasLicense = false;
       let anyDirHasNotice = false;
 
       for (const dirName of dirs) {
@@ -2065,10 +2089,13 @@ export function checkThirdPartyNoticesDrift(cwd, config) {
           continue;
         }
         existingSkillDirs.push(dirName);
-        if (
-          expectsLicenseFile &&
-          !findBestMatchingFileInDir(skillDir, LICENSE_FILE_RE, licenseFileRank)
-        ) {
+        const hasLicenseHere = Boolean(
+          findBestMatchingFileInDir(skillDir, LICENSE_FILE_RE, licenseFileRank),
+        );
+        if (hasLicenseHere) {
+          anyDirHasLicense = true;
+        }
+        if (expectsRootLicenseFile && !hasLicenseHere) {
           missing = true;
           requiresSkillSync = true;
           reasons.push(`Missing upstream LICENSE file in .agents/skills/${dirName}/ (pack ${pack.source}).`);
@@ -2084,6 +2111,18 @@ export function checkThirdPartyNoticesDrift(cwd, config) {
           requiresSkillSync = true;
           reasons.push(`Missing upstream NOTICE file in .agents/skills/${dirName}/ (pack ${pack.source}).`);
         }
+      }
+
+      if (
+        expectsNestedLicenseFile &&
+        existingSkillDirs.length > 0 &&
+        !anyDirHasLicense
+      ) {
+        missing = true;
+        requiresSkillSync = true;
+        reasons.push(
+          `Missing upstream LICENSE file for pack ${pack.source} (${licenseRel}).`,
+        );
       }
 
       if (

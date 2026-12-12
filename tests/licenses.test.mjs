@@ -1031,6 +1031,25 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     assert.equal(missingNoticeDrift.drifted, true);
     assert.equal(missingNoticeDrift.missing, true);
   });
+
+  // 19. Partial per-skill LICENSE coverage (skills/x/LICENSE MIT, skills/y uncovered, no root LICENSE) surfaces unknown/missing-license
+  withTempDir('reporig-partial-perskill-license-', (dir) => {
+    writeFiles(dir, {
+      'skills/x/SKILL.md': '---\nname: x\n---\n',
+      'skills/x/LICENSE': MIT_TEXT,
+      'skills/y/SKILL.md': '---\nname: y\n---\n',
+    });
+    const inspected = inspectUpstreamPackLicense(dir, {
+      skillSourceDirs: ['skills/x', 'skills/y'],
+    });
+    assert.equal(inspected.perSkillLicenses.has('skills/x'), true);
+    assert.equal(inspected.perSkillLicenses.has('skills/y'), false);
+    assert.deepEqual(inspected.uncoveredSkillDirs, ['skills/y']);
+    assert.equal(inspected.metadata.spdx, 'unknown');
+    const compat = evaluateLicenseCompatibility(mitHost, inspected.metadata, 'acme/partial');
+    assert.equal(compat.status, 'warning');
+    assert.equal(compat.code, 'missing-license');
+  });
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {

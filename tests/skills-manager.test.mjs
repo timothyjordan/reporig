@@ -3205,6 +3205,47 @@ test('TJ-2277 review fixes: vendored selfSkillDir preserves selfLicense/notices 
   assert.equal(skillXLic.includes('Skill Y Author'), false);
   assert.ok(skillYLic.includes('Skill Y Author'));
   assert.equal(skillYLic.includes('Skill X Author'), false);
+
+  // Partial-license pack (skills/only-x/LICENSE, skills/only-y uncovered, no root LICENSE) must NOT write LICENSE into only-y
+  const partialPackFixture = createGitFixtureRepo(t, 'partial-license-pack', {
+    'skills/only-x/LICENSE':
+      'MIT License\n\nCopyright (c) 2026 Only X Author\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction.\n',
+    'skills/only-x/SKILL.md':
+      '---\nname: only-x\ndescription: Covered skill.\n---\n# Only X\n',
+    'skills/only-y/SKILL.md':
+      '---\nname: only-y\ndescription: Uncovered skill.\n---\n# Only Y\n',
+  });
+  const partialTarget = createTempDir(t, 'reporig-partial-lic-target-');
+  const partialPerSkillCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'per-skill',
+      packs: [
+        {
+          source: 'acme/partial-pack',
+          url: partialPackFixture.url,
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const partialRes = await syncSkillPacks({
+    cwd: partialTarget,
+    config: partialPerSkillCfg,
+    selfSkillDir: standaloneReporigDir,
+  });
+  assert.equal(partialRes.packs[0].license?.spdx, 'unknown');
+  assert.equal(
+    fs.existsSync(path.join(partialTarget, '.agents', 'skills', 'only-x', 'LICENSE')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(partialTarget, '.agents', 'skills', 'only-y', 'LICENSE')),
+    false,
+  );
 });
 
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {
