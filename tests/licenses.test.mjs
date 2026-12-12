@@ -744,9 +744,9 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
       false,
     );
 
-    const packOnlyMit = inspectUpstreamPackLicense(dir);
-    assert.equal(packOnlyMit.metadata.licenseFile, 'LICENSE-APACHE');
-    assert.equal(packOnlyMit.metadata.spdx, 'Apache-2.0');
+    const packDual = inspectUpstreamPackLicense(dir);
+    assert.equal(packDual.metadata.licenseFile, 'LICENSE-APACHE');
+    assert.equal(packDual.metadata.spdx, 'Apache-2.0 OR MIT');
   });
 
   withTempDir('reporig-rust-workspace-toml-only-', (dir) => {
@@ -1250,6 +1250,29 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     apacheHostAdvisories.some((a) => a.source === 'timothyjordan/reporig'),
     false,
   );
+
+  // 23. Dual-licensed upstream pack (LICENSE-APACHE + LICENSE-MIT) evaluates as Apache-2.0 OR MIT with both texts and stays compatible with GPL-2.0-only
+  withTempDir('reporig-dual-upstream-pack-', (cloneDir) => {
+    writeFiles(cloneDir, {
+      'LICENSE-APACHE': APACHE_TEXT,
+      'LICENSE-MIT': MIT_TEXT,
+      'skills/rust-skill/SKILL.md': '---\nname: rust-skill\n---\n',
+    });
+    const inspected = inspectUpstreamPackLicense(cloneDir, {
+      skillSourceDirs: ['skills/rust-skill'],
+    });
+    assert.equal(inspected.metadata.spdx, 'Apache-2.0 OR MIT');
+    assert.ok(inspected.licenseText?.includes('Apache License'));
+    assert.ok(inspected.licenseText?.includes('Permission is hereby granted'));
+    const compat = evaluateLicenseCompatibility(
+      gpl2OnlyHost,
+      inspected.metadata,
+      'acme/rust-dual',
+    );
+    assert.notEqual(compat.status, 'incompatible');
+    assert.equal(compat.status, 'notice');
+    assert.equal(compat.code, 'permissive-attribution');
+  });
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {

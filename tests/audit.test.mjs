@@ -637,6 +637,10 @@ test('TJ-2277: auditRepo reports license compatibility status and missing third-
       incompatibleFinding.recommendation.includes('Remove incompatible'),
       false,
     );
+    assert.equal(
+      incompatibleFinding.recommendation.includes('--skip-skills'),
+      false,
+    );
 
     const dryRunOut = execFileSync(
       process.execPath,

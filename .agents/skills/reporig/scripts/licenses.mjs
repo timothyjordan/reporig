@@ -1514,36 +1514,130 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
     const evaluatedCandidates = [];
     const byRelPath = new Map();
     for (const relPath of licenseCandidates) {
-      const rawLicenseText = readTextIfExists(
-        path.join(resolvedRoot, relPath),
-        realRoot,
-      );
-      if (rawLicenseText === null) {
-        continue;
-      }
-      const trimmedText = rawLicenseText.replace(/\r\n/g, '\n').trim();
-      if (trimmedText.length === 0) {
-        continue;
-      }
-      hasNonEmptyLicenseFile = true;
-      let candidateSpdx = identifyLicenseFromText(trimmedText);
+      const dirRel = path.posix.dirname(relPath);
+      const baseName = path.posix.basename(relPath);
+      const fullDir =
+        dirRel === '.' ? resolvedRoot : path.join(resolvedRoot, dirRel);
+      let groupRelPaths = [relPath];
       if (
-        /^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(candidateSpdx) &&
-        (!relPath.includes('/') || licenseCandidates.length === 1)
+        licenseFileRank(baseName) > 2 &&
+        !ANY_SCOPED_LICENSE_RE.test(baseName)
       ) {
-        const expectedOrLater = candidateSpdx.replace(/-only$/, '-or-later');
-        const manifestResult = resolveManifestLicense(resolvedRoot, {}, realRoot);
-        if (manifestResult && manifestResult.spdx === expectedOrLater) {
-          candidateSpdx = expectedOrLater;
+        const dirMatches = findMatchingFilesInDir(
+          fullDir,
+          LICENSE_FILE_RE,
+          licenseFileRank,
+          realRoot,
+        );
+        const unscopedSiblings = dirMatches.filter(
+          (name) =>
+            licenseFileRank(name) > 2 && !ANY_SCOPED_LICENSE_RE.test(name),
+        );
+        if (unscopedSiblings.length > 1) {
+          groupRelPaths = unscopedSiblings.map((name) =>
+            dirRel === '.' ? name : `${dirRel}/${name}`,
+          );
         }
       }
-      const candidateObj = {
-        relPath,
-        spdx: candidateSpdx,
-        rank: licenseRestrictivenessRank(candidateSpdx),
-        copyright: extractCopyrightLines(trimmedText),
-        licenseText: trimmedText,
-      };
+
+      const groupEntries = [];
+      for (const memberRelPath of groupRelPaths) {
+        const rawLicenseText = readTextIfExists(
+          path.join(resolvedRoot, memberRelPath),
+          realRoot,
+        );
+        if (rawLicenseText === null) {
+          continue;
+        }
+        const trimmedText = rawLicenseText.replace(/\r\n/g, '\n').trim();
+        if (trimmedText.length === 0) {
+          continue;
+        }
+        hasNonEmptyLicenseFile = true;
+        let memberSpdx = identifyLicenseFromText(trimmedText);
+        if (
+          /^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(memberSpdx) &&
+          (!memberRelPath.includes('/') || licenseCandidates.length === 1)
+        ) {
+          const expectedOrLater = memberSpdx.replace(/-only$/, '-or-later');
+          const manifestResult = resolveManifestLicense(resolvedRoot, {}, realRoot);
+          if (manifestResult && manifestResult.spdx === expectedOrLater) {
+            memberSpdx = expectedOrLater;
+          }
+        }
+        groupEntries.push({
+          relPath: memberRelPath,
+          spdx: memberSpdx,
+          copyright: extractCopyrightLines(trimmedText),
+          licenseText: trimmedText,
+        });
+      }
+
+      if (groupEntries.length === 0) {
+        continue;
+      }
+
+      let candidateObj;
+      if (groupEntries.length === 1) {
+        const single = groupEntries[0];
+        candidateObj = {
+          relPath: single.relPath,
+          spdx: single.spdx,
+          rank: licenseRestrictivenessRank(single.spdx),
+          copyright: single.copyright,
+          licenseText: single.licenseText,
+        };
+      } else {
+        const knownSpdx = [
+          ...new Set(
+            groupEntries
+              .map((entry) => entry.spdx)
+              .filter(
+                (id) =>
+                  id &&
+                  id !== 'unknown' &&
+                  id !== 'unlicensed' &&
+                  id !== 'proprietary',
+              ),
+          ),
+        ].sort(lexCompare);
+        const combinedSpdx =
+          knownSpdx.length > 0 ? knownSpdx.join(' OR ') : groupEntries[0].spdx;
+        const distinctTexts = [];
+        const seenGroupTexts = new Set();
+        const groupCopyrights = [];
+        const seenGroupCopyrights = new Set();
+        for (const entry of [...groupEntries].sort((a, b) =>
+          lexCompare(a.relPath, b.relPath),
+        )) {
+          if (!seenGroupTexts.has(entry.licenseText)) {
+            seenGroupTexts.add(entry.licenseText);
+            distinctTexts.push(entry);
+          }
+          if (entry.copyright) {
+            for (const part of entry.copyright.split(/;\s*/)) {
+              const key = part.toLowerCase();
+              if (part && !seenGroupCopyrights.has(key)) {
+                seenGroupCopyrights.add(key);
+                groupCopyrights.push(part);
+              }
+            }
+          }
+        }
+        candidateObj = {
+          relPath,
+          spdx: combinedSpdx,
+          rank: licenseRestrictivenessRank(combinedSpdx),
+          copyright:
+            groupCopyrights.length > 0 ? groupCopyrights.join('; ') : null,
+          licenseText:
+            distinctTexts.length === 1
+              ? distinctTexts[0].licenseText
+              : distinctTexts
+                  .map((entry) => `=== ${entry.relPath} (${entry.spdx}) ===\n\n${entry.licenseText}`)
+                  .join('\n\n'),
+        };
+      }
       evaluatedCandidates.push(candidateObj);
       byRelPath.set(relPath, candidateObj);
     }
