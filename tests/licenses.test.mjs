@@ -795,7 +795,7 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     const inspected = inspectUpstreamPackLicense(dir, {
       skillSourceDirs: ['skills/a', 'skills/b'],
     });
-    assert.equal(inspected.metadata.spdx, 'GPL-3.0-only');
+    assert.equal(inspected.metadata.spdx, 'GPL-3.0-only AND MIT');
     assert.equal(inspected.metadata.licenseFile, 'LICENSE');
   });
 
@@ -813,7 +813,7 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     assert.equal(staleDrift.requiresSkillSync, false);
   });
 
-  // 10. Multi-skill pack with distinct MIT + Apache-2.0 files preserves BOTH texts, copyrights, and perSkillLicenses
+  // 10. Multi-skill pack with distinct MIT + Apache-2.0 files preserves BOTH texts, copyrights, compound SPDX, and perSkillLicenses
   withTempDir('reporig-mixed-permissive-preserve-all-', (dir) => {
     writeFiles(dir, {
       'plugins/a/LICENSE': MIT_TEXT,
@@ -824,6 +824,14 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     const inspected = inspectUpstreamPackLicense(dir, {
       skillSourceDirs: ['plugins/a/skills/x', 'plugins/b/skills/y'],
     });
+    assert.equal(inspected.metadata.spdx, 'Apache-2.0 AND MIT');
+    const compat = evaluateLicenseCompatibility(
+      mitHost,
+      inspected.metadata,
+      'acme/mixed-permissive',
+    );
+    assert.equal(compat.status, 'notice');
+    assert.equal(compat.code, 'apache-attribution');
     assert.ok(inspected.licenseText.includes('Example Contributors'));
     assert.ok(inspected.licenseText.includes('Paul Bakaus'));
     assert.ok(inspected.metadata.copyright.includes('Example Contributors'));

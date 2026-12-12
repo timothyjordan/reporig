@@ -1259,6 +1259,49 @@ test('TJ-2277: evaluateRepoUpgrades surfaces incompatible pack, missing license,
     assert.equal(driftItem.requiresApply, true);
     assert.equal(driftItem.requiresSkillSync, true);
     assert.equal(driftItem.trackInEvaluated, false);
+
+    // Pack with an unidentified LICENSE file must ask for manual review rather than claiming no detectable license
+    const unidentifiedCfg = validateConfig({
+      ...config,
+      skills: {
+        ...config.skills,
+        packs: [
+          {
+            source: 'acme/custom-lic-pack',
+            url: 'https://github.com/acme/custom-lic-pack.git',
+            kind: 'custom',
+            installedDirs: ['custom-lic'],
+            commitSha: '1234567',
+            installedAt: '2026-12-01T00:00:00.000Z',
+            license: {
+              spdx: 'unknown',
+              licenseFile: 'LICENSE',
+              noticeFile: null,
+              copyright: null,
+            },
+          },
+        ],
+      },
+    }).value;
+    const evalUnidentified = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: unidentifiedCfg,
+      config: unidentifiedCfg,
+      inspection,
+    });
+    const unidentifiedQ = evalUnidentified.questionnaireItems.find(
+      (i) => i.id === 'license:missing:acme/custom-lic-pack',
+    );
+    assert.ok(unidentifiedQ, 'Expected questionnaire for unidentified LICENSE file');
+    assert.equal(
+      unidentifiedQ.question.includes('has no detectable upstream license'),
+      false,
+    );
+    assert.match(unidentifiedQ.question, /LICENSE/);
+    assert.equal(
+      unidentifiedQ.options.find((o) => o.recommended)?.id,
+      'keep-acknowledged',
+    );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

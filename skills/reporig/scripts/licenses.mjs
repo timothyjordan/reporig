@@ -1351,9 +1351,21 @@ export function inspectUpstreamPackLicense(cloneDir, options = {}) {
         copyright = chosen.copyright;
         licenseText = chosen.licenseText;
       } else {
-        // Preserve every distinct license text and copyright across mixed skills while reporting the most restrictive SPDX
+        // Preserve every distinct license text and copyright across mixed skills, combining distinct known OSS licenses with AND
         licenseRelPath = chosen.relPath;
-        spdx = chosen.spdx;
+        const distinctSpdx = [...new Set(evaluatedCandidates.map((c) => c.spdx))].sort(
+          lexCompare,
+        );
+        if (
+          distinctSpdx.length > 1 &&
+          !distinctSpdx.includes('proprietary') &&
+          !distinctSpdx.includes('unknown') &&
+          !distinctSpdx.includes('unlicensed')
+        ) {
+          spdx = distinctSpdx.join(' AND ');
+        } else {
+          spdx = chosen.spdx;
+        }
         const distinctByText = [];
         const seenTexts = new Set();
         const copyrightList = [];
@@ -1505,13 +1517,17 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
       };
     }
 
+    const packSpdxParts = packSpdx.split(/\s+AND\s+/).map((p) => p.trim());
+    const packHasGpl3OrAgpl = packSpdxParts.some(
+      (p) => p.startsWith('GPL-3.0') || p.startsWith('AGPL-3.0'),
+    );
+    const packHasGpl2Only = packSpdxParts.includes('GPL-2.0-only');
     if (
       hostIsOss &&
       packFamily === 'strong-copyleft' &&
       hostSpdx !== packSpdx &&
-      ((hostSpdx === 'GPL-2.0-only' &&
-        (packSpdx.startsWith('GPL-3.0') || packSpdx.startsWith('AGPL-3.0'))) ||
-        (packSpdx === 'GPL-2.0-only' &&
+      ((hostSpdx === 'GPL-2.0-only' && packHasGpl3OrAgpl) ||
+        (packHasGpl2Only &&
           (hostSpdx.startsWith('GPL-3.0') || hostSpdx.startsWith('AGPL-3.0'))))
     ) {
       return {
@@ -1580,7 +1596,8 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
 
   // 3. Permissive attribution notices in OSS hosts
   if (hostIsOss && packFamily === 'permissive') {
-    if (packSpdx === 'Apache-2.0') {
+    const permissiveParts = packSpdx.split(/\s+AND\s+/).map((p) => p.trim());
+    if (permissiveParts.includes('Apache-2.0')) {
       const noticeClause = hasNoticeFile
         ? 'preserve upstream NOTICE attributions, '
         : '';
@@ -1588,13 +1605,13 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
         status: 'notice',
         severity: 'info',
         code: 'apache-attribution',
-        message: `${packSource} is Apache-2.0: retain its LICENSE text, ${noticeClause}and disclose reporig's SKILL.md frontmatter modification (metadata.internal: true).`,
+        message: `${packSource} is ${packSpdx}: retain its LICENSE text, ${noticeClause}and disclose reporig's SKILL.md frontmatter modification (metadata.internal: true).`,
       };
     }
     if (
-      packSpdx === 'MIT' ||
-      packSpdx === 'ISC' ||
-      packSpdx.startsWith('BSD-')
+      permissiveParts.some(
+        (p) => p === 'MIT' || p === 'ISC' || p.startsWith('BSD-'),
+      )
     ) {
       return {
         status: 'notice',

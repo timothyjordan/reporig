@@ -656,27 +656,51 @@ function detectLiveSignals({ cwd, config, inspection }) {
         },
       });
     } else if (compat.code === 'missing-license' && hostLicense.isOpenSource) {
+      const licenseFileName =
+        typeof effectivePackLicense.licenseFile === 'string' &&
+        effectivePackLicense.licenseFile.trim().length > 0
+          ? effectivePackLicense.licenseFile.trim()
+          : null;
+      const hasUpstreamLicenseFile =
+        licenseFileName !== null || effectivePackLicense.hasLicenseFile === true;
       items.push({
         id: `license:missing:${pack.source}`,
         kind: 'questionnaire',
         category: 'license',
         introducedIn: 'unreleased',
-        title: `Unlicensed skill pack ${pack.source}`,
-        question: `${pack.source} has no detectable upstream license. How should this repository handle it?`,
+        title: hasUpstreamLicenseFile
+          ? `Review unidentified license file in ${pack.source}`
+          : `Unlicensed skill pack ${pack.source}`,
+        question: hasUpstreamLicenseFile
+          ? `${pack.source} includes ${licenseFileName ?? 'an upstream LICENSE file'} whose license could not be identified automatically. How should this repository handle it?`
+          : `${pack.source} has no detectable upstream license. How should this repository handle it?`,
         rationale: compat.message,
         trackInEvaluated: true,
-        options: [
-          {
-            id: 'remove-pack',
-            label: `Remove ${pack.source} from skills.packs`,
-            recommended: true,
-          },
-          {
-            id: 'keep-acknowledged',
-            label: `Keep ${pack.source} and acknowledge the missing license warning`,
-            recommended: false,
-          },
-        ],
+        options: hasUpstreamLicenseFile
+          ? [
+              {
+                id: 'keep-acknowledged',
+                label: `Keep ${pack.source} after verifying ${licenseFileName ?? 'its LICENSE file'} manually`,
+                recommended: true,
+              },
+              {
+                id: 'remove-pack',
+                label: `Remove ${pack.source} from skills.packs`,
+                recommended: false,
+              },
+            ]
+          : [
+              {
+                id: 'remove-pack',
+                label: `Remove ${pack.source} from skills.packs`,
+                recommended: true,
+              },
+              {
+                id: 'keep-acknowledged',
+                label: `Keep ${pack.source} and acknowledge the missing license warning`,
+                recommended: false,
+              },
+            ],
         applyAnswer: (draft, answerId) => {
           if (answerId === 'remove-pack') {
             removePackFromDraft(draft, pack.source);
