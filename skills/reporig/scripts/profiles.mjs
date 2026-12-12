@@ -3,9 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  CURATED_SKILLS,
-  CURATED_SPINES,
   REPORIG_VERSION,
+  lookupKnownPackLicense,
 } from './catalog.mjs';
 import { isPackCompatibleForDefault } from './licenses.mjs';
 import { validateConfig } from './schema.mjs';
@@ -290,13 +289,19 @@ export function adaptPreferencesForInspection(preferences, inspection) {
 
     const keptPacks = [];
     for (const pack of normalized.skills.packs) {
-      const curated = CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source];
-      if (curated && !isPackCompatibleForDefault(hostLicense, curated)) {
+      const knownLicense = pack.license ?? lookupKnownPackLicense(pack.source);
+      if (
+        knownLicense &&
+        !isPackCompatibleForDefault(hostLicense, {
+          source: pack.source,
+          license: knownLicense,
+        })
+      ) {
         adaptations.push({
           field: 'skills.packs',
           from: pack.source,
           to: null,
-          reason: `Excluded ${pack.source} (${curated.license?.spdx ?? 'incompatible'}) due to license incompatibility with ${hostLicense.spdx}.`,
+          reason: `Excluded ${pack.source} (${knownLicense.spdx ?? 'incompatible'}) due to license incompatibility with ${hostLicense.spdx}.`,
         });
         continue;
       }

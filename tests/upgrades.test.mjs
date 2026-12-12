@@ -645,7 +645,7 @@ test('TJ-1962: matchesCatalogCondition drives curated-skill signals and signal:p
 
     const vetoIds = evaluated.vetoItems.map((item) => item.id);
     assert.ok(vetoIds.includes('signal:curated-skill:cloudflare/security-audit-skill'));
-    assert.ok(vetoIds.includes('signal:curated-skill:trailofbits/skills#appsec'));
+    assert.equal(vetoIds.includes('signal:curated-skill:trailofbits/skills#appsec'), false);
     assert.ok(vetoIds.includes('signal:curated-skill:blader/humanizer'));
     assert.ok(vetoIds.includes('signal:curated-skill:vercel-labs/agent-skills#writing-guidelines'));
     assert.ok(vetoIds.includes('signal:curated-skill:vercel-labs/agent-skills#react-web'));
@@ -1207,7 +1207,7 @@ test('TJ-2277: evaluateRepoUpgrades surfaces incompatible pack, missing license,
     assert.match(incompatVeto.rationale, /CC-BY-SA-4\.0/);
     assert.match(incompatVeto.rationale, /metadata\.internal: true/);
 
-    // Incompatible Python curated skill (trailofbits/skills#modern-python) must NOT be recommended
+    // Retired ShareAlike Python pack (trailofbits/skills#modern-python) must NOT be recommended
     assert.equal(
       eval1.vetoItems.some(
         (i) => i.id === 'signal:curated-skill:trailofbits/skills#modern-python',

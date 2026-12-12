@@ -7,11 +7,9 @@
     "2026-11-13-neutral-no-em-dashes",
     "2026-11-13-universal-harnesses",
     "2026-12-11-third-party-notices",
-    "license:incompatible:trailofbits/skills#appsec",
     "signal:command:build:npm run build",
     "signal:curated-skill:blader/humanizer",
     "signal:curated-skill:cloudflare/security-audit-skill",
-    "signal:curated-skill:trailofbits/skills#appsec",
     "signal:curated-skill:vercel-labs/agent-skills#writing-guidelines"
   ],
   "project": {

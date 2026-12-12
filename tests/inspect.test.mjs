@@ -1224,13 +1224,16 @@ test('TJ-2277: inspectRepo detects host repository license and computes catalogL
       source: 'LICENSE',
       isOpenSource: true,
     });
-    const trailAdvisory = res.catalogLicenseAdvisories.find(
-      (a) => a.source === 'trailofbits/skills#appsec',
+    assert.equal(
+      res.catalogLicenseAdvisories.some((a) => a.source.startsWith('trailofbits/skills')),
+      false,
+      'ShareAlike Trail of Bits packs must not be in the curated catalog',
     );
-    assert.ok(trailAdvisory, 'Expected CC-BY-SA-4.0 advisory for trailofbits/skills#appsec');
-    assert.equal(trailAdvisory.status, 'incompatible');
-    assert.equal(trailAdvisory.excludeFromDefaults, true);
-    assert.match(trailAdvisory.message, /metadata\.internal: true/);
+    assert.equal(
+      res.catalogLicenseAdvisories.some((a) => a.status === 'incompatible'),
+      false,
+      'All curated packs should be compatible with an Apache-2.0 host',
+    );
 
     const vercelAdvisory = res.catalogLicenseAdvisories.find(
       (a) => a.source === 'vercel-labs/agent-skills#writing-guidelines',
@@ -1239,6 +1242,24 @@ test('TJ-2277: inspectRepo detects host repository license and computes catalogL
     assert.equal(vercelAdvisory.status, 'warning');
     assert.equal(vercelAdvisory.code, 'readme-only-license');
     assert.equal(vercelAdvisory.excludeFromDefaults, false);
+  });
+
+  await withTempDir('reporig-inspect-license-gpl2-', async (dir) => {
+    writeFiles(dir, {
+      LICENSE: [
+        'GNU GENERAL PUBLIC LICENSE',
+        'Version 2, June 1991',
+      ].join('\n'),
+    });
+
+    const res = await inspectRepo(dir);
+    assert.equal(res.license.spdx, 'GPL-2.0-only');
+    const apacheAdvisory = res.catalogLicenseAdvisories.find(
+      (a) => a.source === 'pbakaus/impeccable',
+    );
+    assert.ok(apacheAdvisory, 'Expected GPL-2.0-only incompatibility advisory for Apache-2.0 pack');
+    assert.equal(apacheAdvisory.status, 'incompatible');
+    assert.equal(apacheAdvisory.excludeFromDefaults, true);
   });
 });
 

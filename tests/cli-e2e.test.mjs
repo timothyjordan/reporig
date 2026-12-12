@@ -209,7 +209,6 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
     [
       'obra/superpowers',
       'cloudflare/security-audit-skill',
-      'trailofbits/skills#appsec',
       'blader/humanizer',
       'pbakaus/impeccable',
       'emilkowalski/skills',
@@ -571,10 +570,8 @@ test('preset smart defaults adapt to non-JS backend repos and Playwright script 
     [
       'obra/superpowers',
       'cloudflare/security-audit-skill',
-      'trailofbits/skills#appsec',
       'blader/humanizer',
       'vercel-labs/agent-skills#writing-guidelines',
-      'trailofbits/skills#modern-python',
     ],
   );
 
@@ -2341,7 +2338,7 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
   assert.ok(vetoItemIds.includes('2026-11-13-neutral-no-em-dashes'));
   assert.ok(vetoItemIds.includes('drift:managed-files'));
   assert.ok(vetoItemIds.includes('signal:curated-skill:cloudflare/security-audit-skill'));
-  assert.ok(vetoItemIds.includes('signal:curated-skill:trailofbits/skills#appsec'));
+  assert.equal(vetoItemIds.includes('signal:curated-skill:trailofbits/skills#appsec'), false);
   assert.ok(vetoItemIds.includes('signal:curated-skill:blader/humanizer'));
   assert.ok(
     vetoItemIds.includes('signal:curated-skill:vercel-labs/agent-skills#writing-guidelines'),
@@ -2354,7 +2351,6 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
   const vetoList = [
     '2026-11-13-neutral-no-em-dashes',
     'signal:curated-skill:cloudflare/security-audit-skill',
-    'signal:curated-skill:trailofbits/skills#appsec',
     'signal:curated-skill:blader/humanizer',
     'signal:curated-skill:vercel-labs/agent-skills#writing-guidelines',
   ];
@@ -3044,7 +3040,6 @@ test('TJ-2245: check-upgrades, draft-upgrades, apply --dry-run, apply --skip-ski
       '2026-11-13-universal-harnesses',
       'signal:curated-skill:blader/humanizer',
       'signal:curated-skill:cloudflare/security-audit-skill',
-      'signal:curated-skill:trailofbits/skills#appsec',
       'signal:curated-skill:vercel-labs/agent-skills#writing-guidelines',
     ],
   });

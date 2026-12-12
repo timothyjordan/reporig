@@ -294,46 +294,6 @@ export const CURATED_SKILLS = {
     description:
       'OWASP Top 10, authentication, authorization, injection, secrets, and dependency security audits.',
   },
-  'trailofbits/skills#appsec': {
-    source: 'trailofbits/skills#appsec',
-    url: 'https://github.com/trailofbits/skills.git',
-    label: 'Trail of Bits AppSec and Diff Review (trailofbits/skills#appsec)',
-    kind: 'verification',
-    tier: 1,
-    suggestWhen: 'always',
-    defaultWhen: 'always',
-    choiceGroup: null,
-    license: {
-      spdx: 'CC-BY-SA-4.0',
-      hasLicenseFile: true,
-      hasNoticeFile: false,
-      notes:
-        'ShareAlike license; incompatible with permissive OSS repositories when vendored SKILL.md files are modified (metadata.internal: true).',
-    },
-    includePaths: [
-      'plugins/differential-review/skills/**',
-      'plugins/sharp-edges/skills/**',
-      'plugins/property-based-testing/skills/**',
-      'plugins/supply-chain-risk-auditor/skills/**',
-      'plugins/spec-to-code-compliance/skills/**',
-      'plugins/fp-check/skills/**',
-      'plugins/static-analysis/skills/**',
-    ],
-    excludePaths: [],
-    skillNames: [
-      'codeql',
-      'differential-review',
-      'fp-check',
-      'property-based-testing',
-      'sarif-parsing',
-      'semgrep',
-      'sharp-edges',
-      'spec-to-code-compliance',
-      'supply-chain-risk-auditor',
-    ],
-    description:
-      'Security differential review, API sharp-edge checks, property-based testing, spec compliance, and static analysis.',
-  },
   'blader/humanizer': {
     source: 'blader/humanizer',
     url: 'https://github.com/blader/humanizer.git',
@@ -612,28 +572,6 @@ export const CURATED_SKILLS = {
     description:
       'Comprehensive PostgreSQL DDL, partitioning, JSONB, RLS, pgvector, vacuuming, and SQL tuning reference.',
   },
-  'trailofbits/skills#modern-python': {
-    source: 'trailofbits/skills#modern-python',
-    url: 'https://github.com/trailofbits/skills.git',
-    label: 'Modern Python Tooling and Craft (trailofbits/skills#modern-python)',
-    kind: 'craft',
-    tier: 2,
-    suggestWhen: 'hasPython',
-    defaultWhen: 'hasPython',
-    choiceGroup: null,
-    license: {
-      spdx: 'CC-BY-SA-4.0',
-      hasLicenseFile: true,
-      hasNoticeFile: false,
-      notes:
-        'ShareAlike license; incompatible with permissive OSS repositories when vendored SKILL.md files are modified (metadata.internal: true).',
-    },
-    includePaths: ['plugins/modern-python/skills/**'],
-    excludePaths: [],
-    skillNames: ['modern-python'],
-    description:
-      'Modern Python standards covering uv, ruff, strict type checking, pytest structure, and pyproject.toml hygiene.',
-  },
   'samber/cc-skills-golang': {
     source: 'samber/cc-skills-golang',
     url: 'https://github.com/samber/cc-skills-golang.git',
@@ -775,6 +713,32 @@ export const CURATED_SKILLS = {
       'Modern SwiftUI Observation state flow, view identity, Swift 6 concurrency safety, and Liquid Glass APIs.',
   },
 };
+
+export const LEGACY_PACK_LICENSES = {
+  'trailofbits/skills#appsec': {
+    spdx: 'CC-BY-SA-4.0',
+    hasLicenseFile: true,
+    hasNoticeFile: false,
+    notes:
+      'Removed from curated catalog due to CC-BY-SA-4.0 ShareAlike terms; incompatible with permissive OSS repositories when vendored SKILL.md files are modified (metadata.internal: true).',
+  },
+  'trailofbits/skills#modern-python': {
+    spdx: 'CC-BY-SA-4.0',
+    hasLicenseFile: true,
+    hasNoticeFile: false,
+    notes:
+      'Removed from curated catalog due to CC-BY-SA-4.0 ShareAlike terms; incompatible with permissive OSS repositories when vendored SKILL.md files are modified (metadata.internal: true).',
+  },
+};
+
+export function lookupKnownPackLicense(source) {
+  return (
+    CURATED_SPINES[source]?.license ??
+    CURATED_SKILLS[source]?.license ??
+    LEGACY_PACK_LICENSES[source] ??
+    null
+  );
+}
 
 const FULL_AUTONOMY_BOUNDARIES = {
   askFirst: [

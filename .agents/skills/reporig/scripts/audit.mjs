@@ -3,10 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
-  CURATED_SKILLS,
-  CURATED_SPINES,
   REPORIG_SELF_LICENSE,
   SELF_SKILL_NAMES,
+  lookupKnownPackLicense,
 } from './catalog.mjs';
 import { findCaseInsensitiveRootFile } from './inspect.mjs';
 import {
@@ -1256,13 +1255,13 @@ export function auditRepo(cwd) {
   const licensingPacks = [];
 
   for (const pack of configuredPacks) {
-    const curated = CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source];
-    const effectivePackLicense = pack.license ?? curated?.license ?? {
-      spdx: 'unknown',
-      licenseFile: null,
-      noticeFile: null,
-      copyright: null,
-    };
+    const effectivePackLicense = pack.license ??
+      lookupKnownPackLicense(pack.source) ?? {
+        spdx: 'unknown',
+        licenseFile: null,
+        noticeFile: null,
+        copyright: null,
+      };
     const compat = evaluateLicenseCompatibility(
       hostLicense,
       effectivePackLicense,

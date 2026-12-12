@@ -5,6 +5,7 @@ import {
   CURATED_SKILLS,
   CURATED_SPINES,
   SPINE_STAGES,
+  lookupKnownPackLicense,
   matchesCatalogCondition,
 } from './catalog.mjs';
 import { auditRepo } from './audit.mjs';
@@ -628,8 +629,8 @@ function detectLiveSignals({ cwd, config, inspection }) {
 
   // 0. Live installed pack license compatibility advisories
   for (const pack of packs) {
-    const curated = CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source];
-    const effectivePackLicense = pack.license ?? curated?.license ?? null;
+    const effectivePackLicense =
+      pack.license ?? lookupKnownPackLicense(pack.source);
     if (!effectivePackLicense) {
       continue;
     }

@@ -20,6 +20,7 @@ import {
   validateConfig,
   parseConfigFile,
 } from '../skills/reporig/scripts/schema.mjs';
+import { classifyLicenseFamily } from '../skills/reporig/scripts/licenses.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -119,7 +120,6 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
 
   assert.deepEqual(Object.keys(CURATED_SKILLS), [
     'cloudflare/security-audit-skill',
-    'trailofbits/skills#appsec',
     'blader/humanizer',
     'pbakaus/impeccable',
     'emilkowalski/skills',
@@ -131,7 +131,6 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     'vercel-labs/agent-skills#react-web',
     'supabase/agent-skills#postgres-best-practices',
     'microsoft/postgres-skills#postgresql-best-practices',
-    'trailofbits/skills#modern-python',
     'samber/cc-skills-golang',
     'morganlinton/BeautifulRust',
     'callstackincubator/agent-skills',
@@ -991,11 +990,24 @@ test('TJ-2277: catalog includes license metadata and schema validates thirdParty
 
   for (const [source, spine] of Object.entries(catalogMod.CURATED_SPINES)) {
     assert.ok(spine.license && typeof spine.license.spdx === 'string', `Missing license on spine ${source}`);
+    assert.equal(
+      classifyLicenseFamily(spine.license.spdx),
+      'permissive',
+      `Curated spine ${source} must use a permissive license (got ${spine.license.spdx})`,
+    );
   }
   for (const [source, skill] of Object.entries(catalogMod.CURATED_SKILLS)) {
     assert.ok(skill.license && typeof skill.license.spdx === 'string', `Missing license on skill ${source}`);
+    assert.equal(
+      classifyLicenseFamily(skill.license.spdx),
+      'permissive',
+      `Curated skill ${source} must use a permissive license (got ${skill.license.spdx})`,
+    );
   }
-  assert.equal(catalogMod.CURATED_SKILLS['trailofbits/skills#appsec'].license.spdx, 'CC-BY-SA-4.0');
+  assert.equal(catalogMod.CURATED_SKILLS['trailofbits/skills#appsec'], undefined);
+  assert.equal(catalogMod.CURATED_SKILLS['trailofbits/skills#modern-python'], undefined);
+  assert.equal(catalogMod.lookupKnownPackLicense('trailofbits/skills#appsec')?.spdx, 'CC-BY-SA-4.0');
+  assert.equal(catalogMod.lookupKnownPackLicense('trailofbits/skills#modern-python')?.spdx, 'CC-BY-SA-4.0');
   assert.equal(catalogMod.CURATED_SKILLS['vercel-labs/agent-skills#writing-guidelines'].license.spdx, 'MIT');
   assert.equal(catalogMod.CURATED_SKILLS['vercel-labs/agent-skills#writing-guidelines'].license.hasLicenseFile, false);
   assert.equal(catalogMod.CURATED_SKILLS['pbakaus/impeccable'].license.hasNoticeFile, true);

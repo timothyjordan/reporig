@@ -32,7 +32,7 @@
 
     <text x="54" y="268" fill="#D49B35">Stage 1  Curated Spines and Craft Packs</text>
     <text x="72" y="290" fill="#5FC3A7">[x] obra/superpowers  (workflow spine)</text>
-    <text x="72" y="312" fill="#5FC3A7">[x] cloudflare/security-audit-skill, trailofbits/skills#appsec, blader/humanizer</text>
+    <text x="72" y="312" fill="#5FC3A7">[x] cloudflare/security-audit-skill, blader/humanizer, pbakaus/impeccable</text>
 
     <text x="54" y="346" fill="#D49B35">Stage 2  SDLC Preset and Human Verification Gate</text>
     <text x="72" y="368" fill="#5FC3A7">[x] adversarial-zero-trust   Gate: local-test-before-pr</text>

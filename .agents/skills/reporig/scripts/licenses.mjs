@@ -2,10 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import {
-  CURATED_SKILLS,
-  CURATED_SPINES,
   REPORIG_SELF_LICENSE,
   SELF_SKILL_NAMES,
+  lookupKnownPackLicense,
 } from './catalog.mjs';
 
 export const THIRD_PARTY_NOTICES_REL_PATH = '.agents/THIRD_PARTY_NOTICES.md';
@@ -2701,15 +2700,14 @@ export function checkThirdPartyNoticesDrift(cwd, config) {
     if (!arraysEqual(row.installedDirs, expectedDirs)) {
       reasons.push(`Vendored skill directories drifted for ${pack.source} in .agents/THIRD_PARTY_NOTICES.md.`);
     }
-    const curatedEntry =
-      CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source] ?? null;
+    const knownLicense = lookupKnownPackLicense(pack.source);
     const expectedLicense =
       pack.license ??
-      (curatedEntry?.license
+      (knownLicense
         ? {
-            spdx: curatedEntry.license.spdx,
-            licenseFile: curatedEntry.license.hasLicenseFile ? 'LICENSE' : null,
-            noticeFile: curatedEntry.license.hasNoticeFile ? 'NOTICE' : null,
+            spdx: knownLicense.spdx,
+            licenseFile: knownLicense.hasLicenseFile ? 'LICENSE' : null,
+            noticeFile: knownLicense.hasNoticeFile ? 'NOTICE' : null,
             copyright: null,
           }
         : null);

@@ -11,6 +11,7 @@ import {
   REPORIG_SELF_LICENSE,
   REPORIG_VERSION,
   SELF_SKILL_NAMES,
+  lookupKnownPackLicense,
   matchesCatalogCondition,
 } from './catalog.mjs';
 import {
@@ -1242,8 +1243,8 @@ function collectConfiguredLicenseWarnings(hostLicense, config, includeSelf = fal
   const warnings = [];
   const packs = Array.isArray(config?.skills?.packs) ? config.skills.packs : [];
   for (const pack of packs) {
-    const curated = CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source];
-    const effectivePackLicense = pack.license ?? curated?.license ?? null;
+    const effectivePackLicense =
+      pack.license ?? lookupKnownPackLicense(pack.source);
     if (effectivePackLicense) {
       const compat = evaluateLicenseCompatibility(
         hostLicense,

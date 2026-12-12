@@ -10,6 +10,7 @@ import {
   REPORIG_REPO_URL,
   REPORIG_SELF_LICENSE,
   SELF_SKILL_NAMES,
+  lookupKnownPackLicense,
 } from './catalog.mjs';
 import {
   THIRD_PARTY_NOTICES_MARKER,
@@ -1854,12 +1855,12 @@ export function syncThirdPartyNotices({
       licenseArtifacts instanceof Map && licenseArtifacts.has(pack.source);
     const fresh = hasFresh ? licenseArtifacts.get(pack.source) : null;
     const cached = parsedExisting?.packSections?.get(pack.source) ?? null;
-    const curated = CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source];
-    const fallbackLicense = curated?.license
+    const knownLicense = lookupKnownPackLicense(pack.source);
+    const fallbackLicense = knownLicense
       ? {
-          spdx: curated.license.spdx,
-          licenseFile: curated.license.hasLicenseFile ? 'LICENSE' : null,
-          noticeFile: curated.license.hasNoticeFile ? 'NOTICE' : null,
+          spdx: knownLicense.spdx,
+          licenseFile: knownLicense.hasLicenseFile ? 'LICENSE' : null,
+          noticeFile: knownLicense.hasNoticeFile ? 'NOTICE' : null,
           copyright: null,
         }
       : { spdx: 'unknown', licenseFile: null, noticeFile: null, copyright: null };
