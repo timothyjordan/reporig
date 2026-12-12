@@ -18,6 +18,7 @@ import {
   restoreStampedSkillSnapshots,
   syncClaudeSkillsBridge,
   syncSkillPacks,
+  syncThirdPartyNotices,
   checkPackUpdates,
   updateInstalledPacks,
   previewBrownfieldSkillOps,
@@ -2927,6 +2928,108 @@ test('TJ-2277: syncSkillPacks and updateInstalledPacks extract upstream licenses
   assert.equal(fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'beta', 'LICENSE')), true);
   assert.equal(fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'beta', 'NOTICE.md')), true);
   assert.equal(fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'reporig', 'LICENSE')), true);
+});
+
+test('TJ-2277 review fixes: vendored selfSkillDir preserves selfLicense/notices and unmanaged THIRD_PARTY_NOTICES.md is never overwritten', async (t) => {
+  const targetRepo = createTempDir(t, 'reporig-self-vendored-notices-');
+  const mitFixture = createGitFixtureRepo(t, 'mit-only', {
+    LICENSE:
+      'MIT License\n\nCopyright (c) 2026 Alpha Org\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction.\n',
+    'skills/alpha/SKILL.md':
+      '---\nname: alpha\ndescription: Alpha skill.\n---\n# Alpha\n',
+  });
+
+  const pkgSelfSkillDir = path.join(REPO_ROOT, 'skills', 'reporig');
+  const initialCfg = buildConfigFromPreset('lightweight', {
+    skills: {
+      thirdPartyNotices: 'file',
+      packs: [
+        {
+          source: 'acme/alpha',
+          url: mitFixture.url,
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+
+  // First sync from package root records Apache-2.0 LICENSE and copyright for timothyjordan/reporig
+  const firstSync = await syncSkillPacks({
+    cwd: targetRepo,
+    config: initialCfg,
+    selfSkillDir: pkgSelfSkillDir,
+  });
+  assert.equal(firstSync.selfLicense?.spdx, 'Apache-2.0');
+  assert.equal(firstSync.selfLicense?.licenseFile, 'LICENSE');
+  assert.ok(firstSync.selfLicense?.copyright?.includes('Timothy Jordan'));
+
+  const noticesPath = path.join(targetRepo, '.agents', 'THIRD_PARTY_NOTICES.md');
+  const firstNotices = fs.readFileSync(noticesPath, 'utf8');
+  assert.ok(firstNotices.includes('| `timothyjordan/reporig` |'));
+  assert.equal(firstNotices.includes('Apache-2.0 (README only)'), false);
+
+  // Re-run syncSkillPacks with selfSkillDir pointing to the vendored copy inside .agents/skills/reporig
+  const vendoredSelfSkillDir = path.join(targetRepo, '.agents', 'skills', 'reporig');
+  const persistedCfg = validateConfig({
+    ...initialCfg,
+    skills: {
+      ...initialCfg.skills,
+      packs: firstSync.packs,
+      selfLicense: firstSync.selfLicense,
+    },
+  }).value;
+
+  const secondSync = await syncSkillPacks({
+    cwd: targetRepo,
+    config: persistedCfg,
+    previousPacks: firstSync.packs,
+    selfSkillDir: vendoredSelfSkillDir,
+  });
+  assert.equal(secondSync.selfLicense?.spdx, 'Apache-2.0');
+  assert.equal(secondSync.selfLicense?.licenseFile, 'LICENSE');
+  assert.equal(secondSync.selfLicense?.copyright, firstSync.selfLicense?.copyright);
+  const secondNotices = fs.readFileSync(noticesPath, 'utf8');
+  assert.equal(secondNotices.includes('Apache-2.0 (README only)'), false);
+  assert.ok(secondNotices.includes('Version 2.0, January 2004'));
+
+  // Switching to per-skill from the vendored copy uses cached self license text to write LICENSE files cleanly
+  const perSkillCfg = validateConfig({
+    ...persistedCfg,
+    skills: { ...persistedCfg.skills, thirdPartyNotices: 'per-skill' },
+  }).value;
+  await syncSkillPacks({
+    cwd: targetRepo,
+    config: perSkillCfg,
+    previousPacks: secondSync.packs,
+    selfSkillDir: vendoredSelfSkillDir,
+  });
+  assert.equal(fs.existsSync(noticesPath), false);
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'reporig', 'LICENSE')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'reporig-audit', 'LICENSE')),
+    true,
+  );
+
+  // Hand-written unmanaged .agents/THIRD_PARTY_NOTICES.md must never be overwritten in file mode
+  const customContent = '# Hand-Written Third Party Notices\n\nMaintained by legal.\n';
+  fs.writeFileSync(noticesPath, customContent, 'utf8');
+  const unmanagedRes = syncThirdPartyNotices({
+    cwd: targetRepo,
+    config: persistedCfg,
+    packs: secondSync.packs,
+    selfSkillDir: vendoredSelfSkillDir,
+  });
+  assert.equal(unmanagedRes.written, false);
+  assert.equal(unmanagedRes.skippedUnmanaged, true);
+  assert.match(unmanagedRes.warning ?? '', /managed marker/i);
+  assert.equal(fs.readFileSync(noticesPath, 'utf8'), customContent);
 });
 
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {

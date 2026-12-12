@@ -1461,15 +1461,25 @@ async function handleApply(restArgs) {
   const hasManagedExistingNotices = Boolean(
     existingNoticesText && existingNoticesText.includes(THIRD_PARTY_NOTICES_MARKER),
   );
+  const hasUnmanagedExistingNotices =
+    existingNoticesText !== null && !hasManagedExistingNotices;
+  const unmanagedNoticesWarning =
+    noticesMode === 'file' && hasUnmanagedExistingNotices
+      ? `${THIRD_PARTY_NOTICES_REL_PATH} already exists without the reporig managed marker; skipping overwrite to preserve user-owned notices.`
+      : null;
   const thirdPartyNoticesPreview = {
     mode: noticesMode,
     path: THIRD_PARTY_NOTICES_REL_PATH,
     wouldWrite:
       noticesMode === 'file' &&
+      !hasUnmanagedExistingNotices &&
       (config.skills.packs.length > 0 ||
         !skipSkills ||
         isDirectory(path.join(cwd, '.agents', 'skills', 'reporig'))),
     wouldRemove: noticesMode !== 'file' && hasManagedExistingNotices,
+    ...(noticesMode === 'file' && hasUnmanagedExistingNotices
+      ? { skippedUnmanaged: true }
+      : {}),
   };
   const agentsMdWarnings = [
     ...agentsMdResult.warnings,
@@ -1479,6 +1489,7 @@ async function handleApply(restArgs) {
     ...agentsMdWarnings,
     ...(claudeBridgeDisabledWarning ? [claudeBridgeDisabledWarning] : []),
     ...(eslintWarning ? [eslintWarning] : []),
+    ...(unmanagedNoticesWarning ? [unmanagedNoticesWarning] : []),
     ...licenseWarnings,
   ];
 
@@ -1840,6 +1851,7 @@ async function handleApply(restArgs) {
     ...agentsMdWarnings,
     ...(claudeBridgeDisabledWarning ? [claudeBridgeDisabledWarning] : []),
     ...(eslintWarning ? [eslintWarning] : []),
+    ...(thirdPartyNoticesResult?.warning ? [thirdPartyNoticesResult.warning] : []),
     ...finalLicenseWarnings,
   ];
   writeJson(

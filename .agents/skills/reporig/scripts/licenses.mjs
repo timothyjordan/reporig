@@ -71,22 +71,26 @@ const SPDX_ALIASES = new Map([
   ['apache-2', 'Apache-2.0'],
   ['apache 2', 'Apache-2.0'],
   ['apache license 2.0', 'Apache-2.0'],
+  ['apache license version 2.0', 'Apache-2.0'],
   ['apache license, version 2.0', 'Apache-2.0'],
   ['apache-2.0 license', 'Apache-2.0'],
   ['isc', 'ISC'],
   ['isc license', 'ISC'],
   ['bsd-3-clause', 'BSD-3-Clause'],
   ['bsd 3-clause', 'BSD-3-Clause'],
+  ['bsd 3 clause', 'BSD-3-Clause'],
   ['bsd-3', 'BSD-3-Clause'],
   ['new bsd', 'BSD-3-Clause'],
   ['bsd-2-clause', 'BSD-2-Clause'],
   ['bsd 2-clause', 'BSD-2-Clause'],
+  ['bsd 2 clause', 'BSD-2-Clause'],
   ['bsd-2', 'BSD-2-Clause'],
   ['simplified bsd', 'BSD-2-Clause'],
   ['0bsd', '0BSD'],
   ['unlicense', 'Unlicense'],
   ['the unlicense', 'Unlicense'],
   ['cc0-1.0', 'CC0-1.0'],
+  ['cc0 1.0', 'CC0-1.0'],
   ['cc0', 'CC0-1.0'],
   ['cc-by-4.0', 'CC-BY-4.0'],
   ['cc by 4.0', 'CC-BY-4.0'],
@@ -94,8 +98,10 @@ const SPDX_ALIASES = new Map([
   ['cc by 3.0', 'CC-BY-3.0'],
   ['cc-by-sa-4.0', 'CC-BY-SA-4.0'],
   ['cc by-sa 4.0', 'CC-BY-SA-4.0'],
+  ['cc by sa 4.0', 'CC-BY-SA-4.0'],
   ['cc-by-sa-3.0', 'CC-BY-SA-3.0'],
   ['cc by-sa 3.0', 'CC-BY-SA-3.0'],
+  ['cc by sa 3.0', 'CC-BY-SA-3.0'],
   ['cc-by-sa-2.0', 'CC-BY-SA-2.0'],
   ['cc-by-nc-4.0', 'CC-BY-NC-4.0'],
   ['cc by-nc 4.0', 'CC-BY-NC-4.0'],
@@ -108,25 +114,35 @@ const SPDX_ALIASES = new Map([
   ['mozilla public license 2.0', 'MPL-2.0'],
   ['gpl-3.0', 'GPL-3.0-only'],
   ['gpl-3.0-only', 'GPL-3.0-only'],
+  ['gpl 3.0-only', 'GPL-3.0-only'],
   ['gplv3', 'GPL-3.0-only'],
   ['gpl 3.0', 'GPL-3.0-only'],
   ['gpl-3.0+', 'GPL-3.0-or-later'],
   ['gpl-3.0-or-later', 'GPL-3.0-or-later'],
+  ['gpl 3.0-or-later', 'GPL-3.0-or-later'],
   ['gpl-2.0', 'GPL-2.0-only'],
   ['gpl-2.0-only', 'GPL-2.0-only'],
+  ['gpl 2.0-only', 'GPL-2.0-only'],
   ['gplv2', 'GPL-2.0-only'],
   ['gpl 2.0', 'GPL-2.0-only'],
   ['gpl-2.0+', 'GPL-2.0-or-later'],
   ['gpl-2.0-or-later', 'GPL-2.0-or-later'],
+  ['gpl 2.0-or-later', 'GPL-2.0-or-later'],
   ['agpl-3.0', 'AGPL-3.0-only'],
   ['agpl-3.0-only', 'AGPL-3.0-only'],
+  ['agpl 3.0', 'AGPL-3.0-only'],
+  ['agpl 3.0-only', 'AGPL-3.0-only'],
   ['agplv3', 'AGPL-3.0-only'],
   ['agpl-3.0+', 'AGPL-3.0-or-later'],
   ['agpl-3.0-or-later', 'AGPL-3.0-or-later'],
+  ['agpl 3.0-or-later', 'AGPL-3.0-or-later'],
   ['lgpl-3.0', 'LGPL-3.0-only'],
   ['lgpl-3.0-only', 'LGPL-3.0-only'],
+  ['lgpl 3.0', 'LGPL-3.0-only'],
+  ['lgpl 3.0-only', 'LGPL-3.0-only'],
   ['lgpl-3.0+', 'LGPL-3.0-or-later'],
   ['lgpl-3.0-or-later', 'LGPL-3.0-or-later'],
+  ['lgpl 3.0-or-later', 'LGPL-3.0-or-later'],
   ['lgpl-2.1', 'LGPL-2.1-only'],
   ['lgpl-2.1-only', 'LGPL-2.1-only'],
   ['lgpl-2.1+', 'LGPL-2.1-or-later'],
@@ -347,79 +363,118 @@ export function identifyLicenseFromText(text) {
   }
 
   const normalized = text.replace(/\r\n/g, '\n');
+  const nonEmptyLines = normalized
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const preamble = nonEmptyLines.slice(0, 20).join('\n').slice(0, 1200);
 
-  // Apache-2.0
+  // Explicit SPDX-License-Identifier header in preamble
+  const spdxHeaderMatch = preamble.match(
+    /SPDX-License-Identifier:\s*([^\r\n]+)/i,
+  );
+  if (spdxHeaderMatch) {
+    const parsedSpdx = normalizeSpdxId(
+      spdxHeaderMatch[1].replace(/\s*\*\/.*$/, '').trim(),
+    );
+    if (parsedSpdx) {
+      return parsedSpdx;
+    }
+  }
+
+  // Apache-2.0 (title/header preamble)
   if (
-    /apache\s+license[\s\S]{0,80}version\s+2\.0/i.test(normalized) ||
-    /http:\/\/www\.apache\.org\/licenses\/LICENSE-2\.0/i.test(normalized)
+    /apache\s+license[\s\S]{0,80}version\s+2\.0/i.test(preamble) ||
+    /http:\/\/www\.apache\.org\/licenses\/LICENSE-2\.0/i.test(preamble)
   ) {
     return 'Apache-2.0';
   }
 
-  // Creative Commons variants (most specific first)
-  if (/creative\s+commons/i.test(normalized) || /creativecommons\.org\/licenses\//i.test(normalized)) {
+  // MPL-2.0 (check before GNU because MPL-2.0 defines Secondary Licenses by naming GPL, LGPL, and AGPL)
+  if (/mozilla\s+public\s+license[\s\S]{0,60}version\s+2\.0/i.test(preamble)) {
+    return 'MPL-2.0';
+  }
+
+  // Creative Commons variants (most specific first, checked against preamble)
+  if (
+    /creative\s+commons/i.test(preamble) ||
+    /creativecommons\.org\/licenses\//i.test(preamble) ||
+    /creativecommons\.org\/publicdomain\/zero\/1\.0/i.test(preamble)
+  ) {
     if (
-      /attribution-noncommercial-sharealike\s+4\.0/i.test(normalized) ||
-      /creativecommons\.org\/licenses\/by-nc-sa\/4\.0/i.test(normalized)
+      /attribution-noncommercial-sharealike\s+4\.0/i.test(preamble) ||
+      /creativecommons\.org\/licenses\/by-nc-sa\/4\.0/i.test(preamble)
     ) {
       return 'CC-BY-NC-SA-4.0';
     }
     if (
-      /attribution-noncommercial\s+4\.0/i.test(normalized) ||
-      /creativecommons\.org\/licenses\/by-nc\/4\.0/i.test(normalized)
+      /attribution-noncommercial\s+4\.0/i.test(preamble) ||
+      /creativecommons\.org\/licenses\/by-nc\/4\.0/i.test(preamble)
     ) {
       return 'CC-BY-NC-4.0';
     }
     if (
-      /attribution-sharealike\s+4\.0/i.test(normalized) ||
-      /creativecommons\.org\/licenses\/by-sa\/4\.0/i.test(normalized)
+      /attribution-sharealike\s+4\.0/i.test(preamble) ||
+      /creativecommons\.org\/licenses\/by-sa\/4\.0/i.test(preamble)
     ) {
       return 'CC-BY-SA-4.0';
     }
     if (
-      /attribution-sharealike\s+3\.0/i.test(normalized) ||
-      /creativecommons\.org\/licenses\/by-sa\/3\.0/i.test(normalized)
+      /attribution-sharealike\s+3\.0/i.test(preamble) ||
+      /creativecommons\.org\/licenses\/by-sa\/3\.0/i.test(preamble)
     ) {
       return 'CC-BY-SA-3.0';
     }
     if (
-      /attribution\s+4\.0/i.test(normalized) ||
-      /creativecommons\.org\/licenses\/by\/4\.0/i.test(normalized)
+      /attribution\s+4\.0/i.test(preamble) ||
+      /creativecommons\.org\/licenses\/by\/4\.0/i.test(preamble)
     ) {
       return 'CC-BY-4.0';
     }
-    if (/cc0\s+1\.0\s+universal/i.test(normalized) || /creativecommons\.org\/publicdomain\/zero\/1\.0/i.test(normalized)) {
+    if (
+      /cc0\s+1\.0\s+universal/i.test(preamble) ||
+      /creativecommons\.org\/publicdomain\/zero\/1\.0/i.test(preamble)
+    ) {
       return 'CC0-1.0';
     }
   }
 
-  // GNU AGPL, LGPL, GPL (check AGPL and LGPL before GPL)
-  const hasOrLater = /or\s+\(at\s+your\s+option\)\s+any\s+later\s+version/i.test(normalized);
-  if (/gnu\s+affero\s+general\s+public\s+license/i.test(normalized)) {
-    if (/version\s+3\b/i.test(normalized)) {
-      return hasOrLater ? 'AGPL-3.0-or-later' : 'AGPL-3.0-only';
-    }
+  // GNU AGPL, LGPL, GPL matched strictly in title lines (first 5 non-empty lines) so cross-references (such as GPLv3 section 13 citing AGPL) and the "How to Apply" appendix boilerplate never misclassify verbatim license texts
+  const titlePreamble = nonEmptyLines.slice(0, 5).join('\n');
+  if (
+    /^gnu\s+affero\s+general\s+public\s+license\b[\s\S]{0,80}\bversion\s+3\b/im.test(
+      titlePreamble,
+    )
+  ) {
+    return 'AGPL-3.0-only';
   }
-  if (/gnu\s+lesser\s+general\s+public\s+license/i.test(normalized)) {
-    if (/version\s+3\b/i.test(normalized)) {
-      return hasOrLater ? 'LGPL-3.0-or-later' : 'LGPL-3.0-only';
-    }
-    if (/version\s+2\.1\b/i.test(normalized)) {
-      return hasOrLater ? 'LGPL-2.1-or-later' : 'LGPL-2.1-only';
-    }
+  if (
+    /^gnu\s+lesser\s+general\s+public\s+license\b[\s\S]{0,80}\bversion\s+3\b/im.test(
+      titlePreamble,
+    )
+  ) {
+    return 'LGPL-3.0-only';
   }
-  if (/gnu\s+general\s+public\s+license/i.test(normalized)) {
-    if (/version\s+3\b/i.test(normalized)) {
-      return hasOrLater ? 'GPL-3.0-or-later' : 'GPL-3.0-only';
-    }
-    if (/version\s+2\b/i.test(normalized)) {
-      return hasOrLater ? 'GPL-2.0-or-later' : 'GPL-2.0-only';
-    }
+  if (
+    /^gnu\s+lesser\s+general\s+public\s+license\b[\s\S]{0,80}\bversion\s+2\.1\b/im.test(
+      titlePreamble,
+    )
+  ) {
+    return 'LGPL-2.1-only';
   }
-
-  // MPL-2.0
-  if (/mozilla\s+public\s+license[\s\S]{0,60}version\s+2\.0/i.test(normalized)) {
-    return 'MPL-2.0';
+  if (
+    /^gnu\s+general\s+public\s+license\b[\s\S]{0,80}\bversion\s+3\b/im.test(
+      titlePreamble,
+    )
+  ) {
+    return 'GPL-3.0-only';
+  }
+  if (
+    /^gnu\s+general\s+public\s+license\b[\s\S]{0,80}\bversion\s+2\b/im.test(
+      titlePreamble,
+    )
+  ) {
+    return 'GPL-2.0-only';
   }
 
   // MIT
@@ -809,7 +864,10 @@ export function detectReadmeLicense(readmeText) {
     /(?:licensed\s+under|released\s+under)\s+(?:the\s+)?(Apache\s+License(?:,?\s+Version)?\s+2\.0|Apache[- ]2\.0|MIT|ISC|BSD[- ]3[- ]Clause|BSD[- ]2[- ]Clause|GPL[- ]3\.0(?:-or-later|-only)?|GPLv3|GPL[- ]2\.0(?:-or-later|-only)?|GPLv2|AGPL[- ]3\.0(?:-or-later|-only)?|MPL[- ]2\.0|CC[- ]BY[- ]SA[- ]4\.0|CC[- ]BY[- ]4\.0|CC0[- ]1\.0|Unlicense)\b/i,
   );
   if (inlineMatch) {
-    return normalizeSpdxId(inlineMatch[1]);
+    const parsed = normalizeSpdxId(inlineMatch[1]);
+    if (parsed) {
+      return parsed;
+    }
   }
 
   // 3. Shields.io license badge (e.g. img.shields.io/badge/license-MIT-blue)
@@ -1205,12 +1263,23 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
       };
     }
 
+    if (hostFamily === 'weak-copyleft' && packFamily === 'strong-copyleft') {
+      return {
+        status: 'incompatible',
+        severity: 'high',
+        code: 'strong-copyleft-in-weak-copyleft',
+        message: `${packSource} is licensed under strong copyleft ${packSpdx}, which conflicts with this repository's weak-copyleft ${hostSpdx} license when reporig modifies vendored SKILL.md frontmatter (metadata.internal: true).`,
+      };
+    }
+
     if (
       hostIsOss &&
       packFamily === 'strong-copyleft' &&
       hostSpdx !== packSpdx &&
-      hostSpdx === 'GPL-2.0-only' &&
-      (packSpdx.startsWith('GPL-3.0') || packSpdx.startsWith('AGPL-3.0'))
+      ((hostSpdx === 'GPL-2.0-only' &&
+        (packSpdx.startsWith('GPL-3.0') || packSpdx.startsWith('AGPL-3.0'))) ||
+        (packSpdx === 'GPL-2.0-only' &&
+          (hostSpdx.startsWith('GPL-3.0') || hostSpdx.startsWith('AGPL-3.0'))))
     ) {
       return {
         status: 'incompatible',
@@ -1220,12 +1289,15 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
       };
     }
 
-    if (hostSpdx === 'proprietary') {
+    if (!hostIsOss) {
       return {
         status: 'warning',
         severity: 'medium',
-        code: 'copyleft-in-proprietary',
-        message: `${packSource} is licensed under ${packSpdx}. reporig modifies vendored SKILL.md frontmatter (metadata.internal: true), which triggers ShareAlike or copyleft obligations if this repository is distributed externally.`,
+        code:
+          packFamily === 'non-commercial'
+            ? 'non-commercial-in-proprietary'
+            : 'copyleft-in-proprietary',
+        message: `${packSource} is licensed under ${packSpdx}. reporig modifies vendored SKILL.md frontmatter (metadata.internal: true), which triggers ShareAlike, copyleft, or non-commercial obligations if this repository is distributed externally.`,
       };
     }
   }

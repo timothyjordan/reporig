@@ -14,6 +14,8 @@ import {
 import {
   THIRD_PARTY_NOTICES_MARKER,
   THIRD_PARTY_NOTICES_REL_PATH,
+  extractCopyrightLines,
+  identifyLicenseFromText,
   inspectUpstreamPackLicense,
   parseThirdPartyNoticesFile,
   renderThirdPartyNotices,
@@ -1710,13 +1712,30 @@ async function resolveLocalGitHeadSha(dirPath) {
   }
 }
 
-function inspectLocalSelfLicense(selfSkillDir) {
+function readCachedSelfNotice(repoRoot) {
+  const noticesPath = path.join(repoRoot, THIRD_PARTY_NOTICES_REL_PATH);
+  if (!isFile(noticesPath)) {
+    return null;
+  }
+  const existingContent = fs.readFileSync(noticesPath, 'utf8');
+  return (
+    parseThirdPartyNoticesFile(existingContent)?.packSections?.get(
+      'timothyjordan/reporig',
+    ) ?? null
+  );
+}
+
+function inspectLocalSelfLicense(selfSkillDir, options = {}) {
+  const existingSelfLicense = options.existingSelfLicense ?? null;
+  const cachedSelfNotice = options.cachedSelfNotice ?? null;
   const candidates = [];
   if (typeof selfSkillDir === 'string' && selfSkillDir.trim().length > 0) {
     const resolved = path.resolve(selfSkillDir);
+    const parentDir = path.dirname(resolved);
     const grandParent = path.resolve(resolved, '..', '..');
     if (
-      path.basename(path.dirname(resolved)) === 'skills' &&
+      path.basename(parentDir) === 'skills' &&
+      path.basename(grandParent) !== '.agents' &&
       isDirectory(grandParent)
     ) {
       candidates.push(grandParent);
@@ -1730,14 +1749,46 @@ function inspectLocalSelfLicense(selfSkillDir) {
     const inspected = inspectUpstreamPackLicense(candidateDir, {
       skillSourceDirs: ['skills/reporig', 'skills/reporig-audit'],
     });
-    if (inspected.metadata.licenseFile || inspected.metadata.spdx !== 'unknown') {
+    if (inspected.metadata.licenseFile) {
       return inspected;
     }
   }
 
+  if (
+    existingSelfLicense &&
+    typeof existingSelfLicense === 'object' &&
+    (existingSelfLicense.licenseFile || existingSelfLicense.copyright)
+  ) {
+    return {
+      metadata: {
+        spdx: existingSelfLicense.spdx ?? REPORIG_SELF_LICENSE.spdx,
+        licenseFile: existingSelfLicense.licenseFile ?? null,
+        noticeFile: existingSelfLicense.noticeFile ?? null,
+        copyright: existingSelfLicense.copyright ?? null,
+      },
+      licenseText: cachedSelfNotice?.licenseText ?? null,
+      noticeText: cachedSelfNotice?.noticeText ?? null,
+    };
+  }
+
+  if (cachedSelfNotice?.licenseText) {
+    const detectedSpdx = identifyLicenseFromText(cachedSelfNotice.licenseText);
+    return {
+      metadata: {
+        spdx:
+          detectedSpdx !== 'unknown' ? detectedSpdx : REPORIG_SELF_LICENSE.spdx,
+        licenseFile: 'LICENSE',
+        noticeFile: cachedSelfNotice.noticeText ? 'NOTICE' : null,
+        copyright: extractCopyrightLines(cachedSelfNotice.licenseText),
+      },
+      licenseText: cachedSelfNotice.licenseText,
+      noticeText: cachedSelfNotice.noticeText ?? null,
+    };
+  }
+
   return {
     metadata: {
-      spdx: REPORIG_SELF_LICENSE.spdx,
+      spdx: existingSelfLicense?.spdx ?? REPORIG_SELF_LICENSE.spdx,
       licenseFile: null,
       noticeFile: null,
       copyright: null,
@@ -1774,6 +1825,21 @@ export function syncThirdPartyNotices({
       return { mode, path: THIRD_PARTY_NOTICES_REL_PATH, written: false, removed: true };
     }
     return { mode, path: THIRD_PARTY_NOTICES_REL_PATH, written: false, removed: false };
+  }
+
+  if (
+    existingContent !== null &&
+    !existingContent.includes(THIRD_PARTY_NOTICES_MARKER)
+  ) {
+    return {
+      mode,
+      path: THIRD_PARTY_NOTICES_REL_PATH,
+      written: false,
+      changed: false,
+      removed: false,
+      skippedUnmanaged: true,
+      warning: `${THIRD_PARTY_NOTICES_REL_PATH} already exists without the reporig managed marker; skipping overwrite to preserve user-owned notices.`,
+    };
   }
 
   const effectivePacks = Array.isArray(packs)
@@ -1814,7 +1880,13 @@ export function syncThirdPartyNotices({
   if (selfDirs.length > 0) {
     const cachedSelf = parsedExisting?.packSections?.get('timothyjordan/reporig') ?? null;
     const resolvedSelfInfo =
-      selfLicenseInfo ?? (selfSkillDir ? inspectLocalSelfLicense(selfSkillDir) : null);
+      selfLicenseInfo ??
+      (selfSkillDir
+        ? inspectLocalSelfLicense(selfSkillDir, {
+            existingSelfLicense: config?.skills?.selfLicense ?? null,
+            cachedSelfNotice: cachedSelf,
+          })
+        : null);
     const selfSha = readVendoredReporigSha(repoRoot);
     const selfMeta =
       resolvedSelfInfo?.metadata ??
@@ -1868,7 +1940,10 @@ async function vendorSelfSkillDirectory(selfSkillDir, skillsRootDir, options = {
   }
 
   const thirdPartyNotices = options.thirdPartyNotices ?? 'none';
-  const selfLicenseInfo = inspectLocalSelfLicense(resolvedSource);
+  const selfLicenseInfo = inspectLocalSelfLicense(resolvedSource, {
+    existingSelfLicense: options.existingSelfLicense ?? null,
+    cachedSelfNotice: options.cachedSelfNotice ?? null,
+  });
 
   const targetReporigDir = resolveContainedSkillDir(skillsRootDir, 'reporig');
   const alreadyInPlace = isSameDirectory(resolvedSource, targetReporigDir);
@@ -2328,10 +2403,15 @@ export async function syncSkillPacks({
     }
 
     // Stage 3: Self-vendor reporig skill when !skipPackClone and selfSkillDir is provided
+    const cachedSelfNotice = shouldSkipPackClone
+      ? null
+      : readCachedSelfNotice(repoRoot);
     const selfVendorResult = shouldSkipPackClone
       ? { vendored: false, selfLicenseInfo: null }
       : await vendorSelfSkillDirectory(selfSkillDir, skillsRootDir, {
           thirdPartyNotices: thirdPartyNoticesMode,
+          existingSelfLicense: config?.skills?.selfLicense ?? null,
+          cachedSelfNotice,
         });
     const vendoredSelf = selfVendorResult.vendored;
     const selfLicenseInfo = selfVendorResult.selfLicenseInfo;

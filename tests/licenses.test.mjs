@@ -515,6 +515,147 @@ test('renderThirdPartyNotices, parseThirdPartyNoticesFile, and checkThirdPartyNo
   });
 });
 
+test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bidirectional GPL compatibility, and README inline fallback', () => {
+  // 1. Verbatim multi-section GNU and MPL-2.0 texts must not misclassify on body cross-references or appendix boilerplate
+  const fullGpl3 = [
+    '                    GNU GENERAL PUBLIC LICENSE',
+    '                       Version 3, 29 June 2007',
+    '',
+    ' Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>',
+    '',
+    '  13. Use with the GNU Affero General Public License.',
+    '  Notwithstanding any other provision of this License, you have permission to link',
+    '  or combine any covered work with a work licensed under version 3 of the GNU Affero',
+    '  General Public License into a single combined work.',
+    '',
+    '  How to Apply These Terms to Your New Programs',
+    '  either version 3 of the License, or (at your option) any later version.',
+  ].join('\n');
+
+  const fullGpl2 = [
+    '                    GNU GENERAL PUBLIC LICENSE',
+    '                       Version 2, June 1991',
+    '',
+    ' Copyright (C) 1989, 1991 Free Software Foundation, Inc.',
+    '',
+    '  How to Apply These Terms to Your New Programs',
+    '  either version 2 of the License, or (at your option) any later version.',
+  ].join('\n');
+
+  const fullAgpl3 = [
+    '                    GNU AFFERO GENERAL PUBLIC LICENSE',
+    '                       Version 3, 19 November 2007',
+    '',
+    ' Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>',
+    '',
+    '  How to Apply These Terms to Your New Programs',
+    '  either version 3 of the License, or (at your option) any later version.',
+  ].join('\n');
+
+  const fullLgpl3 = [
+    '                   GNU LESSER GENERAL PUBLIC LICENSE',
+    '                       Version 3, 29 June 2007',
+    '',
+    ' Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>',
+    ' This version of the GNU Lesser General Public License incorporates',
+    ' the terms and conditions of version 3 of the GNU General Public License.',
+    ' either version 3 of the License, or (at your option) any later version.',
+  ].join('\n');
+
+  const fullMpl2 = [
+    'Mozilla Public License Version 2.0',
+    '==================================',
+    '',
+    '1.12. "Secondary License"',
+    'means either the GNU General Public License, Version 2.0, the GNU Lesser General',
+    'Public License, Version 2.1, the GNU Affero General Public License, Version 3.0,',
+    'or any later versions of those licenses.',
+  ].join('\n');
+
+  assert.equal(identifyLicenseFromText(fullGpl3), 'GPL-3.0-only');
+  assert.equal(identifyLicenseFromText(fullGpl2), 'GPL-2.0-only');
+  assert.equal(identifyLicenseFromText(fullAgpl3), 'AGPL-3.0-only');
+  assert.equal(identifyLicenseFromText(fullLgpl3), 'LGPL-3.0-only');
+  assert.equal(identifyLicenseFromText(fullMpl2), 'MPL-2.0');
+  assert.equal(
+    identifyLicenseFromText('/* SPDX-License-Identifier: GPL-3.0-or-later */\n'),
+    'GPL-3.0-or-later',
+  );
+
+  // 2. Weak-copyleft host + strong-copyleft pack, bidirectional GPL-2.0-only conflict, and unlicensed/unknown non-OSS host warnings
+  const mplHost = { spdx: 'MPL-2.0', source: 'LICENSE', isOpenSource: true };
+  const lgplHost = { spdx: 'LGPL-3.0-only', source: 'LICENSE', isOpenSource: true };
+  const gpl3Host = { spdx: 'GPL-3.0-only', source: 'LICENSE', isOpenSource: true };
+  const agpl3Host = { spdx: 'AGPL-3.0-only', source: 'LICENSE', isOpenSource: true };
+  const unlicensedHost = { spdx: 'unlicensed', source: 'none', isOpenSource: false };
+  const unknownHost = { spdx: 'unknown', source: 'LICENSE', isOpenSource: false };
+
+  const gpl3Pack = { spdx: 'GPL-3.0-only', licenseFile: 'LICENSE', noticeFile: null };
+  const gpl2OnlyPack = { spdx: 'GPL-2.0-only', licenseFile: 'LICENSE', noticeFile: null };
+  const ccBySaPack = { spdx: 'CC-BY-SA-4.0', licenseFile: 'LICENSE', noticeFile: null };
+  const ccByNcPack = { spdx: 'CC-BY-NC-4.0', licenseFile: 'LICENSE', noticeFile: null };
+
+  const gplInMpl = evaluateLicenseCompatibility(mplHost, gpl3Pack, 'acme/gpl3');
+  assert.equal(gplInMpl.status, 'incompatible');
+  assert.equal(gplInMpl.code, 'strong-copyleft-in-weak-copyleft');
+
+  const gplInLgpl = evaluateLicenseCompatibility(lgplHost, gpl3Pack, 'acme/gpl3');
+  assert.equal(gplInLgpl.status, 'incompatible');
+  assert.equal(gplInLgpl.code, 'strong-copyleft-in-weak-copyleft');
+
+  const gpl2InGpl3 = evaluateLicenseCompatibility(gpl3Host, gpl2OnlyPack, 'acme/gpl2');
+  assert.equal(gpl2InGpl3.status, 'incompatible');
+  assert.equal(gpl2InGpl3.code, 'copyleft-version-conflict');
+
+  const gpl2InAgpl3 = evaluateLicenseCompatibility(agpl3Host, gpl2OnlyPack, 'acme/gpl2');
+  assert.equal(gpl2InAgpl3.status, 'incompatible');
+  assert.equal(gpl2InAgpl3.code, 'copyleft-version-conflict');
+
+  for (const nonOssHost of [unlicensedHost, unknownHost]) {
+    const gplInPrivate = evaluateLicenseCompatibility(nonOssHost, gpl3Pack, 'acme/gpl3');
+    assert.equal(gplInPrivate.status, 'warning');
+    assert.equal(gplInPrivate.severity, 'medium');
+    assert.equal(gplInPrivate.code, 'copyleft-in-proprietary');
+    assert.equal(isPackCompatibleForDefault(nonOssHost, gpl3Pack), true);
+
+    const saInPrivate = evaluateLicenseCompatibility(nonOssHost, ccBySaPack, 'trailofbits/skills#appsec');
+    assert.equal(saInPrivate.status, 'warning');
+    assert.equal(saInPrivate.severity, 'medium');
+    assert.equal(isPackCompatibleForDefault(nonOssHost, ccBySaPack), true);
+
+    const ncInPrivate = evaluateLicenseCompatibility(nonOssHost, ccByNcPack, 'acme/nc');
+    assert.equal(ncInPrivate.status, 'warning');
+    assert.equal(ncInPrivate.severity, 'medium');
+    assert.equal(ncInPrivate.code, 'non-commercial-in-proprietary');
+  }
+
+  // 3. README inline phrasing aliases and fallback to badge
+  assert.equal(
+    detectReadmeLicense('# Demo\nLicensed under the Apache License Version 2.0.\n'),
+    'Apache-2.0',
+  );
+  assert.equal(
+    detectReadmeLicense('# Demo\nReleased under BSD 3 Clause.\n'),
+    'BSD-3-Clause',
+  );
+  assert.equal(
+    detectReadmeLicense('# Demo\nLicensed under GPL 3.0-or-later.\n'),
+    'GPL-3.0-or-later',
+  );
+  assert.equal(
+    detectReadmeLicense(
+      '# Demo\n![License](https://img.shields.io/badge/license-MIT-blue.svg)\nLicensed under the Apache 2.0.\n',
+    ),
+    'Apache-2.0',
+  );
+  assert.equal(
+    detectReadmeLicense(
+      '# Demo\nLicensed under Custom-Unmapped-1.0.\n![License](https://img.shields.io/badge/license-ISC-green.svg)\n',
+    ),
+    'ISC',
+  );
+});
+
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {
   for (const filePath of [LICENSES_MODULE_PATH, SELF_PATH]) {
     const text = fs.readFileSync(filePath, 'utf8');

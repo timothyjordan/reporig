@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "reporigVersion": "0.1.3",
-  "updatedAt": "2026-12-11T23:59:49.951Z",
+  "updatedAt": "2026-12-12T00:12:32.093Z",
   "evaluatedUpgrades": [
     "2026-11-13-decouple-testbotpro",
     "2026-11-13-neutral-no-em-dashes",
@@ -113,8 +113,8 @@
           "writing-plans",
           "writing-skills"
         ],
-        "commitSha": "22f0b463e7a5e579904dd6211a520321035526f7",
-        "installedAt": "2026-12-11T23:59:49.616Z",
+        "commitSha": "522986dabe61efd8bee711a6ffe30df679cf6195",
+        "installedAt": "2026-12-12T00:12:31.739Z",
         "license": {
           "spdx": "MIT",
           "licenseFile": "LICENSE",
@@ -130,7 +130,7 @@
           "security-audit"
         ],
         "commitSha": "b76cf16b6b6b9d386f37ca15dbc8b4d292c9a7f6",
-        "installedAt": "2026-12-11T23:59:49.616Z",
+        "installedAt": "2026-12-12T00:12:31.739Z",
         "license": {
           "spdx": "MIT",
           "licenseFile": "LICENSE",
@@ -146,7 +146,7 @@
           "humanizer"
         ],
         "commitSha": "a32f24407364c74c812b43c15926d638bee1e072",
-        "installedAt": "2026-12-11T23:59:49.616Z",
+        "installedAt": "2026-12-12T00:12:31.739Z",
         "license": {
           "spdx": "MIT",
           "licenseFile": "LICENSE",
@@ -162,7 +162,7 @@
           "writing-guidelines"
         ],
         "commitSha": "18e8440f8e9eebe072fe1617bf19af957e942a97",
-        "installedAt": "2026-12-11T23:59:49.616Z",
+        "installedAt": "2026-12-12T00:12:31.739Z",
         "license": {
           "spdx": "MIT",
           "licenseFile": null,
@@ -178,7 +178,7 @@
           "impeccable"
         ],
         "commitSha": "8693e5f8046858886ab24a99ab1051b2ef0797ae",
-        "installedAt": "2026-12-11T23:59:49.616Z",
+        "installedAt": "2026-12-12T00:12:31.739Z",
         "license": {
           "spdx": "Apache-2.0",
           "licenseFile": "LICENSE",

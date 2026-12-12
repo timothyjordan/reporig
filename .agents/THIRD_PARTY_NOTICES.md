@@ -14,9 +14,9 @@ When vendoring skills into `.agents/skills/`, `reporig` modifies each vendored `
 |---|---|---|---|
 | `blader/humanizer` | `a32f244` | `humanizer` | MIT |
 | `cloudflare/security-audit-skill` | `b76cf16` | `security-audit` | MIT |
-| `obra/superpowers` | `22f0b46` | `brainstorming`, `diagnosing-superpowers`, `dispatching-parallel-agents`, `executing-plans`, `finishing-a-development-branch`, `receiving-code-review`, `requesting-code-review`, `subagent-driven-development`, `systematic-debugging`, `test-driven-development`, `using-git-worktrees`, `using-superpowers`, `verification-before-completion`, `writing-plans`, `writing-skills` | MIT |
+| `obra/superpowers` | `522986d` | `brainstorming`, `diagnosing-superpowers`, `dispatching-parallel-agents`, `executing-plans`, `finishing-a-development-branch`, `receiving-code-review`, `requesting-code-review`, `subagent-driven-development`, `systematic-debugging`, `test-driven-development`, `using-git-worktrees`, `using-superpowers`, `verification-before-completion`, `writing-plans`, `writing-skills` | MIT |
 | `pbakaus/impeccable` | `8693e5f` | `impeccable` | Apache-2.0 |
-| `timothyjordan/reporig` | `3d8d344` | `reporig`, `reporig-audit` | Apache-2.0 |
+| `timothyjordan/reporig` | `ede239c` | `reporig`, `reporig-audit` | Apache-2.0 |
 | `vercel-labs/agent-skills#writing-guidelines` | `18e8440` | `writing-guidelines` | MIT (README only) |
 
 ## blader/humanizer
@@ -86,7 +86,7 @@ SOFTWARE.
 ## obra/superpowers
 
 * **Source:** `https://github.com/obra/superpowers.git`
-* **Pinned commit:** `22f0b463e7a5e579904dd6211a520321035526f7`
+* **Pinned commit:** `522986dabe61efd8bee711a6ffe30df679cf6195`
 * **License:** MIT
 * **Copyright:** Copyright (c) 2025 Jesse Vincent
 * **Upstream license file:** `LICENSE`
@@ -336,7 +336,7 @@ The `skill/reference/ios.md` and `skill/reference/android.md` platform reference
 ## timothyjordan/reporig
 
 * **Source:** `https://github.com/timothyjordan/reporig.git`
-* **Pinned commit:** `3d8d3441a85f946f6cce90160f6b16452c26252b`
+* **Pinned commit:** `ede239c00bf88c86da6761f5526ec6a7226bb25c`
 * **License:** Apache-2.0
 * **Copyright:** Copyright 2026 Timothy Jordan
 * **Upstream license file:** `LICENSE`
