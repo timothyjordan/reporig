@@ -616,12 +616,15 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     assert.equal(gplInPrivate.status, 'warning');
     assert.equal(gplInPrivate.severity, 'medium');
     assert.equal(gplInPrivate.code, 'copyleft-in-proprietary');
-    assert.equal(isPackCompatibleForDefault(nonOssHost, gpl3Pack), true);
+    assert.equal(isPackCompatibleForDefault(nonOssHost, { source: 'acme/gpl3', license: gpl3Pack }), true);
 
     const saInPrivate = evaluateLicenseCompatibility(nonOssHost, ccBySaPack, 'trailofbits/skills#appsec');
     assert.equal(saInPrivate.status, 'warning');
     assert.equal(saInPrivate.severity, 'medium');
-    assert.equal(isPackCompatibleForDefault(nonOssHost, ccBySaPack), true);
+    assert.equal(
+      isPackCompatibleForDefault(nonOssHost, { source: 'trailofbits/skills#appsec', license: ccBySaPack }),
+      true,
+    );
 
     const ncInPrivate = evaluateLicenseCompatibility(nonOssHost, ccByNcPack, 'acme/nc');
     assert.equal(ncInPrivate.status, 'warning');
@@ -654,6 +657,52 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     ),
     'ISC',
   );
+
+  // 4. Proprietary/non-oss packs are incompatible in OSS hosts and warning in non-OSS hosts
+  const mitHost = { spdx: 'MIT', source: 'LICENSE', isOpenSource: true };
+  const propWithFile = { spdx: 'proprietary', licenseFile: 'LICENSE', noticeFile: null };
+  const propNoFile = { spdx: 'proprietary', licenseFile: null, noticeFile: null };
+
+  const propInMit = evaluateLicenseCompatibility(mitHost, propWithFile, 'acme/prop');
+  assert.equal(propInMit.status, 'incompatible');
+  assert.equal(propInMit.severity, 'high');
+  assert.equal(propInMit.code, 'proprietary-in-oss');
+  assert.equal(isPackCompatibleForDefault(mitHost, { source: 'acme/prop', license: propWithFile }), false);
+
+  const propNoFileInMit = evaluateLicenseCompatibility(mitHost, propNoFile, 'acme/prop-unlicensed');
+  assert.equal(propNoFileInMit.status, 'incompatible');
+  assert.equal(propNoFileInMit.severity, 'high');
+  assert.equal(propNoFileInMit.code, 'proprietary-in-oss');
+
+  const propInUnlicensed = evaluateLicenseCompatibility(unlicensedHost, propWithFile, 'acme/prop');
+  assert.equal(propInUnlicensed.status, 'warning');
+  assert.equal(propInUnlicensed.severity, 'medium');
+  assert.equal(propInUnlicensed.code, 'proprietary-pack-license');
+
+  // 5. GNU -only LICENSE file refined by -or-later manifest declaration
+  withTempDir('reporig-gpl2-or-later-', (dir) => {
+    writeFiles(dir, {
+      LICENSE: fullGpl2,
+      'package.json': JSON.stringify({ name: 'gpl-pkg', license: 'GPL-2.0-or-later' }),
+    });
+    const host = detectRepoLicense(dir);
+    assert.equal(host.spdx, 'GPL-2.0-or-later');
+    assert.equal(host.source, 'LICENSE');
+    assert.equal(host.isOpenSource, true);
+
+    const gpl3Compat = evaluateLicenseCompatibility(host, gpl3Pack, 'acme/gpl3');
+    assert.notEqual(gpl3Compat.code, 'copyleft-version-conflict');
+    assert.notEqual(gpl3Compat.status, 'incompatible');
+  });
+
+  withTempDir('reporig-gpl2-cargo-plus-', (dir) => {
+    writeFiles(dir, {
+      LICENSE: fullGpl2,
+      'Cargo.toml': '[package]\nname = "gpl-crate"\nlicense = "GPL-2.0+"\n',
+    });
+    const host = detectRepoLicense(dir);
+    assert.equal(host.spdx, 'GPL-2.0-or-later');
+  });
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {

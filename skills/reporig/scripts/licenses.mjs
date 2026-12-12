@@ -727,6 +727,37 @@ function extractTomlLicense(tomlText, sections) {
   return null;
 }
 
+function resolveManifestLicense(resolvedRoot, manifests = {}) {
+  const pkgJson =
+    manifests.pkgJson !== undefined
+      ? manifests.pkgJson
+      : readJsonIfExists(path.join(resolvedRoot, 'package.json'));
+  const pkgSpdx = extractPackageJsonLicense(pkgJson);
+  if (pkgSpdx) {
+    return { spdx: pkgSpdx, source: 'package.json' };
+  }
+
+  const pyprojectText =
+    manifests.pyprojectText !== undefined
+      ? manifests.pyprojectText
+      : readTextIfExists(path.join(resolvedRoot, 'pyproject.toml'));
+  const pySpdx = extractTomlLicense(pyprojectText, ['project', 'tool.poetry']);
+  if (pySpdx) {
+    return { spdx: pySpdx, source: 'pyproject.toml' };
+  }
+
+  const cargoText =
+    manifests.cargoText !== undefined
+      ? manifests.cargoText
+      : readTextIfExists(path.join(resolvedRoot, 'Cargo.toml'));
+  const cargoSpdx = extractTomlLicense(cargoText, ['package']);
+  if (cargoSpdx) {
+    return { spdx: cargoSpdx, source: 'Cargo.toml' };
+  }
+
+  return null;
+}
+
 export function detectRepoLicense(rootDir, manifests = {}) {
   const resolvedRoot = path.resolve(rootDir);
   const licenseFilename = findBestMatchingFileInDir(
@@ -740,50 +771,28 @@ export function detectRepoLicense(rootDir, manifests = {}) {
     const text = readTextIfExists(path.join(resolvedRoot, licenseFilename));
     fileSpdx = text !== null ? identifyLicenseFromText(text) : 'unknown';
     if (fileSpdx && fileSpdx !== 'unknown') {
+      let resolvedSpdx = fileSpdx;
+      if (/^(?:GPL|LGPL|AGPL)-(?:2\.0|2\.1|3\.0)-only$/.test(fileSpdx)) {
+        const expectedOrLater = fileSpdx.replace(/-only$/, '-or-later');
+        const manifestResult = resolveManifestLicense(resolvedRoot, manifests);
+        if (manifestResult && manifestResult.spdx === expectedOrLater) {
+          resolvedSpdx = expectedOrLater;
+        }
+      }
       return {
-        spdx: fileSpdx,
+        spdx: resolvedSpdx,
         source: licenseFilename,
-        isOpenSource: isOpenSourceSpdx(fileSpdx),
+        isOpenSource: isOpenSourceSpdx(resolvedSpdx),
       };
     }
   }
 
-  const pkgJson =
-    manifests.pkgJson !== undefined
-      ? manifests.pkgJson
-      : readJsonIfExists(path.join(resolvedRoot, 'package.json'));
-  const pkgSpdx = extractPackageJsonLicense(pkgJson);
-  if (pkgSpdx) {
+  const manifestResult = resolveManifestLicense(resolvedRoot, manifests);
+  if (manifestResult) {
     return {
-      spdx: pkgSpdx,
-      source: 'package.json',
-      isOpenSource: isOpenSourceSpdx(pkgSpdx),
-    };
-  }
-
-  const pyprojectText =
-    manifests.pyprojectText !== undefined
-      ? manifests.pyprojectText
-      : readTextIfExists(path.join(resolvedRoot, 'pyproject.toml'));
-  const pySpdx = extractTomlLicense(pyprojectText, ['project', 'tool.poetry']);
-  if (pySpdx) {
-    return {
-      spdx: pySpdx,
-      source: 'pyproject.toml',
-      isOpenSource: isOpenSourceSpdx(pySpdx),
-    };
-  }
-
-  const cargoText =
-    manifests.cargoText !== undefined
-      ? manifests.cargoText
-      : readTextIfExists(path.join(resolvedRoot, 'Cargo.toml'));
-  const cargoSpdx = extractTomlLicense(cargoText, ['package']);
-  if (cargoSpdx) {
-    return {
-      spdx: cargoSpdx,
-      source: 'Cargo.toml',
-      isOpenSource: isOpenSourceSpdx(cargoSpdx),
+      spdx: manifestResult.spdx,
+      source: manifestResult.source,
+      isOpenSource: isOpenSourceSpdx(manifestResult.spdx),
     };
   }
 
@@ -1302,13 +1311,30 @@ export function evaluateLicenseCompatibility(hostLicense, packLicense, packSourc
     }
   }
 
-  // 2. Missing or ambiguous license checks
+  // 2. Missing, proprietary, or ambiguous license checks
   if (packSpdx === 'unknown' || packSpdx === 'unlicensed') {
     return {
       status: 'warning',
       severity: hostIsOss ? 'medium' : 'low',
       code: 'missing-license',
       message: `${packSource} has no upstream LICENSE file and no detectable license declaration (all rights reserved by default under copyright law).`,
+    };
+  }
+
+  if (packFamily === 'non-oss') {
+    if (hostIsOss) {
+      return {
+        status: 'incompatible',
+        severity: 'high',
+        code: 'proprietary-in-oss',
+        message: `${packSource} uses a proprietary or non-open-source license (${packSpdx}), which conflicts with open-source redistribution under ${hostSpdx}.`,
+      };
+    }
+    return {
+      status: 'warning',
+      severity: 'medium',
+      code: 'proprietary-pack-license',
+      message: `${packSource} is marked ${packSpdx} with no open-source redistribution grant; verify permission before vendoring or redistributing.`,
     };
   }
 

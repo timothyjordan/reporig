@@ -3030,6 +3030,43 @@ test('TJ-2277 review fixes: vendored selfSkillDir preserves selfLicense/notices 
   assert.equal(unmanagedRes.skippedUnmanaged, true);
   assert.match(unmanagedRes.warning ?? '', /managed marker/i);
   assert.equal(fs.readFileSync(noticesPath, 'utf8'), customContent);
+
+  // Removing upstream LICENSE on a refreshed pack must clear stale cached license text in THIRD_PARTY_NOTICES.md
+  fs.rmSync(noticesPath, { force: true });
+  const freshFileSync = await syncSkillPacks({
+    cwd: targetRepo,
+    config: persistedCfg,
+    previousPacks: secondSync.packs,
+    selfSkillDir: pkgSelfSkillDir,
+  });
+  assert.ok(fs.readFileSync(noticesPath, 'utf8').includes('Copyright (c) 2026 Alpha Org'));
+
+  fs.rmSync(path.join(mitFixture.repoDir, 'LICENSE'), { force: true });
+  gitRun(mitFixture.repoDir, ['add', '-A']);
+  gitRun(mitFixture.repoDir, ['commit', '-m', 'remove upstream LICENSE']);
+  const removedLicenseCfg = validateConfig({
+    ...persistedCfg,
+    skills: {
+      ...persistedCfg.skills,
+      packs: freshFileSync.packs,
+      selfLicense: freshFileSync.selfLicense,
+    },
+  }).value;
+  const afterRemoval = await updateInstalledPacks({
+    cwd: targetRepo,
+    config: removedLicenseCfg,
+    packSourcesToUpdate: ['acme/alpha'],
+    selfRepoUrl: null,
+  });
+  const updatedAlpha = afterRemoval.packs.find((p) => p.source === 'acme/alpha');
+  assert.equal(updatedAlpha.license?.spdx, 'unknown');
+  assert.equal(updatedAlpha.license?.licenseFile, null);
+  const noticesAfterRemoval = fs.readFileSync(noticesPath, 'utf8');
+  assert.equal(
+    noticesAfterRemoval.includes('Copyright (c) 2026 Alpha Org'),
+    false,
+    'Expected stale cached license text to be cleared when upstream removed LICENSE',
+  );
 });
 
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {

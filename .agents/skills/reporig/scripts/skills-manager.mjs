@@ -1850,7 +1850,9 @@ export function syncThirdPartyNotices({
 
   const entries = [];
   for (const pack of effectivePacks) {
-    const fresh = licenseArtifacts instanceof Map ? licenseArtifacts.get(pack.source) : null;
+    const hasFresh =
+      licenseArtifacts instanceof Map && licenseArtifacts.has(pack.source);
+    const fresh = hasFresh ? licenseArtifacts.get(pack.source) : null;
     const cached = parsedExisting?.packSections?.get(pack.source) ?? null;
     const curated = CURATED_SPINES[pack.source] ?? CURATED_SKILLS[pack.source];
     const fallbackLicense = curated?.license
@@ -1868,8 +1870,12 @@ export function syncThirdPartyNotices({
       commitSha: pack.commitSha ?? null,
       installedDirs: Array.isArray(pack.installedDirs) ? [...pack.installedDirs] : [],
       license: fresh?.metadata ?? pack.license ?? fallbackLicense,
-      licenseText: fresh?.licenseText ?? cached?.licenseText ?? null,
-      noticeText: fresh?.noticeText ?? cached?.noticeText ?? null,
+      licenseText: hasFresh
+        ? (fresh?.licenseText ?? null)
+        : (cached?.licenseText ?? null),
+      noticeText: hasFresh
+        ? (fresh?.noticeText ?? null)
+        : (cached?.noticeText ?? null),
     });
   }
 
