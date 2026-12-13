@@ -8,8 +8,27 @@ import {
 } from '../../../skills/reporig/scripts/catalog.mjs';
 
 const SELF_DIR = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_ROOT_PKG = path.resolve(SELF_DIR, '..', '..', '..', 'package.json');
 const FALLBACK_VERSION = '0.1.3'; // x-release-please-version
+
+function findRootPackageJson(startDir) {
+  let dir = path.resolve(startDir);
+  while (true) {
+    const candidate = path.join(dir, 'package.json');
+    try {
+      const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+      if (parsed?.name === 'reporig') {
+        return candidate;
+      }
+    } catch {
+      // Keep walking upward until the repository root package.json is found.
+    }
+    const parent = path.dirname(dir);
+    if (parent === dir) {
+      return null;
+    }
+    dir = parent;
+  }
+}
 
 /**
  * Read the reporig version from the repository root package.json at build time,
@@ -17,9 +36,14 @@ const FALLBACK_VERSION = '0.1.3'; // x-release-please-version
  * @param {string} [pkgPath]
  * @returns {string}
  */
-export function getReporigVersion(pkgPath = DEFAULT_ROOT_PKG) {
+export function getReporigVersion(pkgPath) {
+  const targetPath =
+    pkgPath ?? findRootPackageJson(SELF_DIR) ?? findRootPackageJson(process.cwd());
+  if (!targetPath) {
+    return FALLBACK_VERSION;
+  }
   try {
-    const raw = fs.readFileSync(pkgPath, 'utf8');
+    const raw = fs.readFileSync(targetPath, 'utf8');
     const parsed = JSON.parse(raw);
     if (typeof parsed?.version === 'string' && /^\d+\.\d+\.\d+/.test(parsed.version)) {
       return parsed.version;
