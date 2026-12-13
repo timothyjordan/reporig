@@ -263,6 +263,9 @@ test('built site includes ALG /llms.txt and /index.md mirrors with full catalog 
     assert.equal(/\x20-\x20/.test(body), false, `Found forbidden spaced hyphen in ${label}`);
   }
 
+  const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+  assert.ok(llmsTxt.includes(`Version: v${rootPkg.version}`), `Expected llms.txt to include Version: v${rootPkg.version}`);
+  assert.ok(indexMd.includes(`version: "${rootPkg.version}"`), `Expected index.md frontmatter to include version "${rootPkg.version}"`);
   assert.ok(llmsTxt.includes('https://reporig.dev/index.md'), 'Expected llms.txt to link to /index.md');
   assert.ok(indexMd.includes('canonical: "https://reporig.dev/"'), 'Expected canonical frontmatter in index.md');
   assert.match(indexMd, /last_updated:\s*"\d{4}-\d{2}-\d{2}"/, 'Expected last_updated frontmatter in index.md');
