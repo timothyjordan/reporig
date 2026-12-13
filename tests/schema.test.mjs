@@ -126,6 +126,7 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     'anthropics/skills#frontend-design',
     'addyosmani/web-quality-skills',
     'timothyjordan/a14y',
+    'timothyjordan/testbotpro',
     'currents-dev/playwright-best-practices-skill',
     'vercel-labs/agent-skills#writing-guidelines',
     'vercel-labs/agent-skills#react-web',
@@ -136,6 +137,18 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     'callstackincubator/agent-skills',
     'AvdLee/SwiftUI-Agent-Skill',
   ]);
+  assert.equal(CURATED_SKILLS['timothyjordan/testbotpro'].kind, 'verification');
+  assert.equal(CURATED_SKILLS['timothyjordan/testbotpro'].tier, 1);
+  assert.equal(CURATED_SKILLS['timothyjordan/testbotpro'].suggestWhen, 'always');
+  assert.equal(CURATED_SKILLS['timothyjordan/testbotpro'].defaultWhen, 'hasJsTs');
+  assert.deepEqual(CURATED_SKILLS['timothyjordan/testbotpro'].includePaths, [
+    'skills/testbotpro/**',
+    'SKILL.md',
+  ]);
+  assert.deepEqual(CURATED_SKILLS['timothyjordan/testbotpro'].skillNames, ['testbotpro']);
+  assert.equal(catalogMod.matchesCatalogCondition('hasJsTs', { languages: ['js-ts'] }), true);
+  assert.equal(catalogMod.matchesCatalogCondition('hasJsTs', { languages: ['go'] }), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasJsTs', {}), false);
   assert.equal(
     CURATED_SKILLS['emilkowalski/skills'].skillNames.includes('fix-layout-shift'),
     true,
@@ -1011,6 +1024,9 @@ test('TJ-2277: catalog includes license metadata and schema validates thirdParty
   assert.equal(catalogMod.CURATED_SKILLS['vercel-labs/agent-skills#writing-guidelines'].license.spdx, 'MIT');
   assert.equal(catalogMod.CURATED_SKILLS['vercel-labs/agent-skills#writing-guidelines'].license.hasLicenseFile, false);
   assert.equal(catalogMod.CURATED_SKILLS['pbakaus/impeccable'].license.hasNoticeFile, true);
+  assert.equal(catalogMod.CURATED_SKILLS['timothyjordan/testbotpro'].license.spdx, 'Apache-2.0');
+  assert.equal(catalogMod.CURATED_SKILLS['timothyjordan/testbotpro'].license.hasLicenseFile, true);
+  assert.equal(catalogMod.CURATED_SKILLS['timothyjordan/testbotpro'].license.hasNoticeFile, true);
 
   const defaultCfg = buildConfigFromPreset('lightweight');
   assert.equal(defaultCfg.skills.thirdPartyNotices, 'none');

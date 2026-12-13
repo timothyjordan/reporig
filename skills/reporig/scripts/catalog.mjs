@@ -453,6 +453,28 @@ export const CURATED_SKILLS = {
     description:
       'Agent-readability checks including llms.txt, semantic HTML, and markdown mirrors.',
   },
+  'timothyjordan/testbotpro': {
+    source: 'timothyjordan/testbotpro',
+    url: 'https://github.com/timothyjordan/testbotpro.git',
+    label: 'TestBotPro Adversarial Testing (timothyjordan/testbotpro)',
+    kind: 'verification',
+    tier: 1,
+    suggestWhen: 'always',
+    defaultWhen: 'hasJsTs',
+    choiceGroup: null,
+    license: {
+      spdx: 'Apache-2.0',
+      hasLicenseFile: true,
+      hasNoticeFile: true,
+      notes:
+        'Apache-2.0 with root NOTICE attribution file; requires Node.js 22+ and npx.',
+    },
+    includePaths: ['skills/testbotpro/**', 'SKILL.md'],
+    excludePaths: [],
+    skillNames: ['testbotpro'],
+    description:
+      'Keyless spec-only clean-subagent adversarial testing (unit, property, and E2E tests) via npx testbotpro.',
+  },
   'currents-dev/playwright-best-practices-skill': {
     source: 'currents-dev/playwright-best-practices-skill',
     url: 'https://github.com/currents-dev/playwright-best-practices-skill.git',
@@ -1027,6 +1049,8 @@ export function matchesCatalogCondition(condition, inspection) {
       return Boolean(safe.stackSignals?.hasReactNative ?? safe.hasReactNative);
     case 'hasSwift':
       return Boolean(safe.stackSignals?.hasSwift ?? safe.hasSwift);
+    case 'hasJsTs':
+      return langs.includes('js-ts');
     case 'hasPython':
       return langs.includes('python');
     case 'hasGo':
