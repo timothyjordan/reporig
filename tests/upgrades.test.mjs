@@ -150,7 +150,7 @@ test('legacy 0.1.0 config surfaces testbotpro, no-em-dashes, and universal-harne
     assert.equal(evaluatedLinear.hasRecommendations, true);
 
     const vetoIds = evaluatedLinear.vetoItems.map((item) => item.id);
-    assert.ok(vetoIds.includes('2026-11-13-decouple-testbotpro'));
+    assert.equal(vetoIds.includes('2026-11-13-decouple-testbotpro'), false);
     assert.ok(vetoIds.includes('2026-11-13-neutral-no-em-dashes'));
 
     const questionIds = evaluatedLinear.questionnaireItems.map((item) => item.id);
@@ -321,7 +321,8 @@ test('collectBaselineEvaluatedIds records advisories and active signals, prevent
     };
 
     const baselineIds = collectBaselineEvaluatedIds(tmp, inspection);
-    assert.ok(baselineIds.includes('2026-11-13-decouple-testbotpro'));
+    assert.equal(baselineIds.includes('2026-11-13-decouple-testbotpro'), false);
+    assert.ok(baselineIds.includes('2026-11-13-neutral-no-em-dashes'));
     assert.ok(baselineIds.includes('signal:curated-skill:pbakaus/impeccable'));
     assert.ok(baselineIds.includes('signal:playwright-e2e'));
     assert.ok(baselineIds.includes('signal:ci-provider:github-actions'));
@@ -461,12 +462,12 @@ test('draftUpgradedConfig applies accepted veto items, records evaluated upgrade
 
     assert.equal(draftAll.config.reporigVersion, REPORIG_VERSION);
     assert.equal(draftAll.config.sdlc.writingStyle.noEmDashes, false);
-    assert.equal(draftAll.config.skills.packs.some((p) => p.source === 'timothyjordan/testbotpro'), false);
+    assert.equal(draftAll.config.skills.packs.some((p) => p.source === 'timothyjordan/testbotpro'), true);
     assert.deepEqual(draftAll.config.harnesses, []);
     assert.equal(draftAll.config.providers.issues.includeCliFallback, true);
     assert.equal(draftAll.requiresApply, true);
     assert.equal(draftAll.requiresSkillSync, true);
-    assert.ok(draftAll.config.evaluatedUpgrades.includes('2026-11-13-decouple-testbotpro'));
+    assert.equal(draftAll.config.evaluatedUpgrades.includes('2026-11-13-decouple-testbotpro'), false);
     assert.ok(draftAll.config.evaluatedUpgrades.includes('2026-11-13-neutral-no-em-dashes'));
     assert.ok(draftAll.config.evaluatedUpgrades.includes('2026-11-13-universal-harnesses'));
 
@@ -474,25 +475,26 @@ test('draftUpgradedConfig applies accepted veto items, records evaluated upgrade
       .filter((s) => s.choiceGroup === null && s.defaultWhen === 'always')
       .map((s) => `signal:curated-skill:${s.source}`);
 
-    const draftVetoTestbot = draftUpgradedConfig({
+    const draftVetoNoEmDashes = draftUpgradedConfig({
       cwd: tmp,
       rawConfigObject: rawLegacy,
       config,
       inspection,
       accept: 'all',
-      veto: ['2026-11-13-decouple-testbotpro', ...alwaysSkillSignalIds],
+      veto: ['2026-11-13-neutral-no-em-dashes', ...alwaysSkillSignalIds],
       answers: {
         '2026-11-13-universal-harnesses': 'keep-current',
       },
     });
 
-    assert.ok(draftVetoTestbot.vetoedIds.includes('2026-11-13-decouple-testbotpro'));
-    assert.equal(draftVetoTestbot.config.skills.packs.some((p) => p.source === 'timothyjordan/testbotpro'), true);
-    assert.equal(draftVetoTestbot.requiresSkillSync, false);
-    assert.equal(draftVetoTestbot.requiresApply, true);
-    assert.deepEqual(draftVetoTestbot.config.harnesses, ['claude-code', 'antigravity']);
-    assert.ok(draftVetoTestbot.config.evaluatedUpgrades.includes('2026-11-13-decouple-testbotpro'));
-    assert.ok(draftVetoTestbot.config.evaluatedUpgrades.includes('2026-11-13-universal-harnesses'));
+    assert.ok(draftVetoNoEmDashes.vetoedIds.includes('2026-11-13-neutral-no-em-dashes'));
+    assert.equal(draftVetoNoEmDashes.config.sdlc.writingStyle.noEmDashes, true);
+    assert.equal(draftVetoNoEmDashes.config.skills.packs.some((p) => p.source === 'timothyjordan/testbotpro'), true);
+    assert.equal(draftVetoNoEmDashes.requiresSkillSync, false);
+    assert.equal(draftVetoNoEmDashes.requiresApply, true);
+    assert.deepEqual(draftVetoNoEmDashes.config.harnesses, ['claude-code', 'antigravity']);
+    assert.ok(draftVetoNoEmDashes.config.evaluatedUpgrades.includes('2026-11-13-neutral-no-em-dashes'));
+    assert.ok(draftVetoNoEmDashes.config.evaluatedUpgrades.includes('2026-11-13-universal-harnesses'));
 
     const draftUniversalMcpOnly = draftUpgradedConfig({
       cwd: tmp,
@@ -574,7 +576,7 @@ test('draftUpgradedConfig applies accepted veto items, records evaluated upgrade
           config,
           inspection,
           accept: 'none',
-          veto: ['2026-11-13-decouple-testbotpro'],
+          veto: ['2026-11-13-neutral-no-em-dashes'],
         });
       },
       (err) => err.errors && err.errors.some((e) => e.includes('Combining')),
@@ -1439,6 +1441,198 @@ test('TJ-2277: evaluateRepoUpgrades surfaces incompatible pack, missing license,
         (i) => i.id === '2026-12-11-third-party-notices',
       ),
       'Expected 2026-12-11-third-party-notices to surface after adding MIT LICENSE',
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('TJ-2323: testbotpro fires veto signal on JS/TS repos only and availableOptionalPacks surfaces uninstalled optional packs without flipping hasRecommendations', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-upgrades-tj2323-'));
+  try {
+    const baseCfg = buildConfigFromPreset('spec-driven', {
+      project: { name: 'demo', description: 'Demo service', packageManager: 'npm', commands: {} },
+      harnesses: [],
+      evaluatedUpgrades: [
+        '2026-11-13-neutral-no-em-dashes',
+        '2026-11-13-universal-harnesses',
+        '2026-12-11-third-party-notices',
+        'signal:curated-skill:cloudflare/security-audit-skill',
+        'signal:curated-skill:blader/humanizer',
+        'signal:curated-skill:vercel-labs/agent-skills#writing-guidelines',
+      ],
+      skills: {
+        packs: [
+          {
+            source: 'obra/superpowers',
+            url: 'https://github.com/obra/superpowers.git',
+            kind: 'spine',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+        ],
+      },
+    });
+    const config = validateConfig(baseCfg).value;
+
+    // Align managed files so drift:managed-files does not trigger
+    const agents = applyAgentsMd({ existingContent: null, config });
+    fs.writeFileSync(path.join(tmp, 'AGENTS.md'), agents.content, 'utf8');
+    fs.writeFileSync(path.join(tmp, 'CLAUDE.md'), '@AGENTS.md\n', 'utf8');
+    fs.writeFileSync(path.join(tmp, '.gitignore'), '.env*\n!.env.example\n', 'utf8');
+
+    // 1. JS/TS repo with MIT license gets signal:curated-skill:timothyjordan/testbotpro in vetoItems
+    const jsInspection = {
+      languages: ['js-ts'],
+      hasFrontendUi: true,
+      hasWebSurface: false,
+      hasPlaywright: false,
+      stackSignals: { hasReact: false, hasReactNative: false, hasPostgres: true, hasSwift: false },
+      commands: {},
+      ciProvider: 'none',
+      license: { spdx: 'MIT', source: 'LICENSE', isOpenSource: true },
+    };
+    const jsEval = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: baseCfg,
+      config,
+      inspection: jsInspection,
+    });
+    assert.equal(jsEval.hasRecommendations, true);
+    assert.ok(
+      jsEval.vetoItems.some((i) => i.id === 'signal:curated-skill:timothyjordan/testbotpro'),
+      'Expected testbotpro veto signal on JS/TS repo',
+    );
+    assert.equal(
+      jsEval.availableOptionalPacks.some((p) => p.source === 'timothyjordan/testbotpro'),
+      false,
+      'Active veto item must not duplicate in availableOptionalPacks',
+    );
+    assert.ok(
+      jsEval.availableOptionalPacks.some((p) => p.source === 'anthropics/skills#frontend-design'),
+      'Opt-in frontend pack must appear in availableOptionalPacks when hasFrontendUi is true',
+    );
+    assert.equal(
+      jsEval.availableOptionalPacks.some((p) => p.source.includes('postgres')),
+      false,
+      'Postgres packs must stay out of availableOptionalPacks while signal:postgres-craft is active',
+    );
+
+    // 2. After declining testbotpro and postgres-craft, hasRecommendations is false while both appear in availableOptionalPacks with previouslyDeclined: true
+    const declinedConfig = structuredClone(config);
+    declinedConfig.evaluatedUpgrades = [
+      ...declinedConfig.evaluatedUpgrades,
+      'signal:curated-skill:timothyjordan/testbotpro',
+      'signal:curated-skill:pbakaus/impeccable',
+      'signal:curated-skill:emilkowalski/skills',
+      'signal:postgres-craft',
+    ];
+    const declinedEval = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: declinedConfig,
+      config: declinedConfig,
+      inspection: jsInspection,
+    });
+    assert.equal(declinedEval.hasRecommendations, false);
+    const tbpOpt = declinedEval.availableOptionalPacks.find(
+      (p) => p.source === 'timothyjordan/testbotpro',
+    );
+    assert.ok(tbpOpt, 'Previously declined testbotpro must remain reachable in availableOptionalPacks');
+    assert.equal(tbpOpt.previouslyDeclined, true);
+    assert.equal(tbpOpt.licenseCompatibility.status, 'notice');
+    assert.equal(tbpOpt.license.spdx, 'Apache-2.0');
+    assert.equal(tbpOpt.license.hasNoticeFile, true);
+    assert.ok(
+      declinedEval.availableOptionalPacks.some(
+        (p) =>
+          p.source === 'supabase/agent-skills#postgres-best-practices' &&
+          p.previouslyDeclined === true,
+      ),
+    );
+
+    // 3. Non-JS repo (Go) does not fire testbotpro veto or baseline signal, hasRecommendations stays false, and exposes testbotpro in availableOptionalPacks
+    const goInspection = {
+      languages: ['go'],
+      hasFrontendUi: false,
+      hasWebSurface: false,
+      hasPlaywright: false,
+      stackSignals: { hasReact: false, hasReactNative: false, hasPostgres: false, hasSwift: false },
+      commands: {},
+      ciProvider: 'none',
+      license: { spdx: 'MIT', source: 'LICENSE', isOpenSource: true },
+    };
+    const goBaseline = collectBaselineEvaluatedIds(tmp, goInspection);
+    assert.equal(
+      goBaseline.includes('signal:curated-skill:timothyjordan/testbotpro'),
+      false,
+      'Non-JS baseline must not record testbotpro signal',
+    );
+    const goConfig = structuredClone(config);
+    goConfig.evaluatedUpgrades = [
+      ...goConfig.evaluatedUpgrades,
+      'signal:curated-skill:samber/cc-skills-golang',
+    ];
+    const goEval = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: goConfig,
+      config: goConfig,
+      inspection: goInspection,
+    });
+    assert.equal(goEval.hasRecommendations, false);
+    assert.equal(
+      goEval.vetoItems.some((i) => i.id === 'signal:curated-skill:timothyjordan/testbotpro'),
+      false,
+    );
+    const goTbpOpt = goEval.availableOptionalPacks.find(
+      (p) => p.source === 'timothyjordan/testbotpro',
+    );
+    assert.ok(goTbpOpt, 'Non-JS repo must still see timothyjordan/testbotpro in availableOptionalPacks');
+    assert.equal(goTbpOpt.previouslyDeclined, false);
+
+    // 4. GPL-2.0-only JS/TS repo does not fire testbotpro veto and tags it incompatible in availableOptionalPacks
+    const gplInspection = {
+      ...jsInspection,
+      hasFrontendUi: false,
+      stackSignals: { hasReact: false, hasReactNative: false, hasPostgres: false, hasSwift: false },
+      license: { spdx: 'GPL-2.0-only', source: 'LICENSE', isOpenSource: true },
+    };
+    const gplEval = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: baseCfg,
+      config,
+      inspection: gplInspection,
+    });
+    assert.equal(
+      gplEval.vetoItems.some((i) => i.id === 'signal:curated-skill:timothyjordan/testbotpro'),
+      false,
+      'GPL-2.0-only repo must not default-recommend Apache-2.0 testbotpro',
+    );
+    const gplTbpOpt = gplEval.availableOptionalPacks.find(
+      (p) => p.source === 'timothyjordan/testbotpro',
+    );
+    assert.ok(gplTbpOpt);
+    assert.equal(gplTbpOpt.licenseCompatibility.status, 'incompatible');
+
+    // 5. Installing testbotpro removes it from availableOptionalPacks
+    const installedConfig = structuredClone(goConfig);
+    installedConfig.skills.packs.push({
+      source: 'timothyjordan/testbotpro',
+      url: CURATED_SKILLS['timothyjordan/testbotpro'].url,
+      kind: 'verification',
+      installedDirs: ['testbotpro'],
+      commitSha: '1234567',
+      installedAt: '2026-12-13T00:00:00.000Z',
+    });
+    const installedEval = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: installedConfig,
+      config: installedConfig,
+      inspection: goInspection,
+    });
+    assert.equal(
+      installedEval.availableOptionalPacks.some((p) => p.source === 'timothyjordan/testbotpro'),
+      false,
     );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

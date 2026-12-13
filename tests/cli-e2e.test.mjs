@@ -214,6 +214,7 @@ test('E2E lifecycle: inspect -> preset -> validate -> apply --dry-run -> apply -
       'emilkowalski/skills',
       'addyosmani/web-quality-skills',
       'timothyjordan/a14y',
+      'timothyjordan/testbotpro',
       'currents-dev/playwright-best-practices-skill',
       'vercel-labs/agent-skills#writing-guidelines',
       'vercel-labs/agent-skills#react-web',
@@ -2113,9 +2114,10 @@ test('preset baseline populates evaluatedUpgrades, respecting setup-time decline
     Array.isArray(draft.evaluatedUpgrades),
     'Expected evaluatedUpgrades array in preset output',
   );
-  assert.ok(
+  assert.equal(
     draft.evaluatedUpgrades.includes('2026-11-13-decouple-testbotpro'),
-    'Expected decouple-testbotpro in baseline evaluatedUpgrades',
+    false,
+    'Retired decouple-testbotpro must not appear in baseline evaluatedUpgrades',
   );
   assert.ok(
     draft.evaluatedUpgrades.includes('2026-11-13-neutral-no-em-dashes'),
@@ -2128,6 +2130,10 @@ test('preset baseline populates evaluatedUpgrades, respecting setup-time decline
   assert.ok(
     draft.evaluatedUpgrades.includes('signal:curated-skill:pbakaus/impeccable'),
     'Expected curated-skill signal in baseline evaluatedUpgrades',
+  );
+  assert.ok(
+    draft.evaluatedUpgrades.includes('signal:curated-skill:timothyjordan/testbotpro'),
+    'Expected testbotpro curated-skill signal in JS/TS baseline evaluatedUpgrades',
   );
 
   // User declines pbakaus/impeccable during setup
@@ -2334,7 +2340,7 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
   assert.equal(checkRes.json?.hasRecommendations, true);
 
   const vetoItemIds = checkRes.json?.vetoItems.map((i) => i.id);
-  assert.ok(vetoItemIds.includes('2026-11-13-decouple-testbotpro'));
+  assert.equal(vetoItemIds.includes('2026-11-13-decouple-testbotpro'), false);
   assert.ok(vetoItemIds.includes('2026-11-13-neutral-no-em-dashes'));
   assert.ok(vetoItemIds.includes('drift:managed-files'));
   assert.ok(vetoItemIds.includes('signal:curated-skill:cloudflare/security-audit-skill'));
@@ -2343,6 +2349,7 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
   assert.ok(
     vetoItemIds.includes('signal:curated-skill:vercel-labs/agent-skills#writing-guidelines'),
   );
+  assert.ok(Array.isArray(checkRes.json?.availableOptionalPacks));
 
   const questionItemIds = checkRes.json?.questionnaireItems.map((i) => i.id);
   assert.ok(questionItemIds.includes('2026-11-13-universal-harnesses'));
@@ -2371,13 +2378,10 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
   assert.equal(draftRes.json?.draftPath, draftOutFile);
   assert.deepEqual(draftRes.json?.vetoedIds.sort(), [...vetoList].sort());
   assert.ok(
-    draftRes.json?.acceptedVetoIds.includes('2026-11-13-decouple-testbotpro'),
-  );
-  assert.ok(
     draftRes.json?.acceptedVetoIds.includes('drift:managed-files'),
   );
   assert.equal(draftRes.json?.requiresApply, true);
-  assert.equal(draftRes.json?.requiresSkillSync, true);
+  assert.equal(draftRes.json?.requiresSkillSync, false);
 
   const draftedConfig = JSON.parse(fs.readFileSync(draftOutFile, 'utf8'));
   assert.equal(
@@ -2387,16 +2391,17 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
   );
   assert.equal(
     draftedConfig.skills.packs.some((p) => p.source === 'timothyjordan/testbotpro'),
-    false,
-    'accepted decouple-testbotpro must remove testbotpro pack',
+    true,
+    'retired decouple-testbotpro must keep timothyjordan/testbotpro pack',
   );
   assert.deepEqual(
     draftedConfig.harnesses,
     [],
     'answering universal-layout must set harnesses to []',
   );
-  assert.ok(
+  assert.equal(
     draftedConfig.evaluatedUpgrades.includes('2026-11-13-decouple-testbotpro'),
+    false,
   );
   assert.ok(
     draftedConfig.evaluatedUpgrades.includes('2026-11-13-neutral-no-em-dashes'),
@@ -2405,7 +2410,7 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
     draftedConfig.evaluatedUpgrades.includes('2026-11-13-universal-harnesses'),
   );
 
-  // 4. apply stamps REPORIG_VERSION and prunes testbotpro files
+  // 4. apply stamps REPORIG_VERSION, keeps testbotpro skill, updates Rule 4, and prunes legacy testbotpro-workflow.md
   const applyRes = runCli([
     'apply',
     '--cwd',
@@ -2421,14 +2426,16 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
   assert.equal(finalConfig.reporigVersion, REPORIG_VERSION);
   assert.equal(
     fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'testbotpro')),
-    false,
-    'Expected .agents/skills/testbotpro pruned',
+    true,
+    'Expected .agents/skills/testbotpro preserved',
   );
   assert.equal(
     fs.existsSync(path.join(targetRepo, '.agents', 'references', 'testbotpro-workflow.md')),
     false,
-    'Expected .agents/references/testbotpro-workflow.md pruned',
+    'Expected legacy .agents/references/testbotpro-workflow.md pruned',
   );
+  const upgradedAgentsMd = fs.readFileSync(path.join(targetRepo, 'AGENTS.md'), 'utf8');
+  assert.match(upgradedAgentsMd, /Use the vendored `testbotpro` skill/);
 
   const followUpCheck = runCli(['check-upgrades', '--cwd', targetRepo]);
   assert.equal(followUpCheck.status, 0);
@@ -2436,6 +2443,12 @@ test('upgrading a 0.1.0 repo: update-skills preserves version, check-upgrades de
   assert.equal(followUpCheck.json?.hasRecommendations, false);
   assert.deepEqual(followUpCheck.json?.vetoItems, []);
   assert.deepEqual(followUpCheck.json?.questionnaireItems, []);
+  assert.equal(
+    followUpCheck.json?.availableOptionalPacks.some(
+      (p) => p.source === 'timothyjordan/testbotpro',
+    ),
+    false,
+  );
 });
 
 test('ack-upgrades leaves repo files untouched byte-for-byte while persisting evaluatedUpgrades and version stamp', (t) => {
@@ -3409,6 +3422,65 @@ test('TJ-2277: E2E license-aware preset defaults, apply notices generation, pack
   ]);
   assert.equal(privateApply.status, 0);
   assert.deepEqual(privateApply.json?.licenseWarnings, []);
+});
+
+test('TJ-2323: preset pre-selects testbotpro on compatible JS/TS repos only and check-upgrades exposes availableOptionalPacks on non-JS repos', (t) => {
+  const scratchDir = createTempDir(t, 'reporig-tj2323-scratch-');
+
+  // 1. JS/TS MIT repo pre-selects timothyjordan/testbotpro
+  const jsRepo = createTempDir(t, 'reporig-tj2323-js-');
+  writeFiles(jsRepo, {
+    'package.json': JSON.stringify({ name: 'js-demo', version: '1.0.0', license: 'MIT' }, null, 2),
+    'src/index.ts': 'export const ok = true;\n',
+  });
+  const jsPreset = runCli(['preset', '--id', 'spec-driven', '--cwd', jsRepo]);
+  assert.equal(jsPreset.status, 0, `js preset failed: ${jsPreset.stderr}`);
+  assert.ok(
+    jsPreset.json.skills.packs.some((p) => p.source === 'timothyjordan/testbotpro'),
+    'Expected JS/TS MIT repo preset to include timothyjordan/testbotpro',
+  );
+
+  // 2. JS/TS GPL-2.0-only repo skips Apache-2.0 timothyjordan/testbotpro by default
+  const gplRepo = createTempDir(t, 'reporig-tj2323-gpl-');
+  writeFiles(gplRepo, {
+    'package.json': JSON.stringify({ name: 'gpl-demo', version: '1.0.0', license: 'GPL-2.0-only' }, null, 2),
+    'src/index.ts': 'export const ok = true;\n',
+  });
+  const gplPreset = runCli(['preset', '--id', 'spec-driven', '--cwd', gplRepo]);
+  assert.equal(gplPreset.status, 0, `gpl preset failed: ${gplPreset.stderr}`);
+  assert.equal(
+    gplPreset.json.skills.packs.some((p) => p.source === 'timothyjordan/testbotpro'),
+    false,
+    'Expected GPL-2.0-only JS/TS repo preset to skip Apache-2.0 timothyjordan/testbotpro',
+  );
+
+  // 3. Go repo omits timothyjordan/testbotpro from preset, applies cleanly, and exposes it in check-upgrades availableOptionalPacks
+  const goRepo = createTempDir(t, 'reporig-tj2323-go-');
+  writeFiles(goRepo, {
+    'go.mod': 'module example.com/godemo\n\ngo 1.22\n',
+    'main.go': 'package main\nfunc main() {}\n',
+  });
+  const goPreset = runCli(['preset', '--id', 'spec-driven', '--cwd', goRepo]);
+  assert.equal(goPreset.status, 0, `go preset failed: ${goPreset.stderr}`);
+  assert.equal(
+    goPreset.json.skills.packs.some((p) => p.source === 'timothyjordan/testbotpro'),
+    false,
+    'Expected Go repo preset to omit timothyjordan/testbotpro',
+  );
+  const goDraftPath = path.join(scratchDir, 'go-draft.json');
+  fs.writeFileSync(goDraftPath, `${JSON.stringify(goPreset.json, null, 2)}\n`, 'utf8');
+  const goApply = runCli(['apply', '--cwd', goRepo, '--config', goDraftPath, '--skip-skills']);
+  assert.equal(goApply.status, 0, `go apply failed: ${goApply.stderr}`);
+
+  const goCheck = runCli(['check-upgrades', '--cwd', goRepo]);
+  assert.equal(goCheck.status, 0, `go check-upgrades failed: ${goCheck.stderr}`);
+  assert.equal(goCheck.json?.hasRecommendations, false);
+  const tbpOpt = goCheck.json?.availableOptionalPacks?.find(
+    (p) => p.source === 'timothyjordan/testbotpro',
+  );
+  assert.ok(tbpOpt, 'Expected timothyjordan/testbotpro in Go repo availableOptionalPacks');
+  assert.equal(tbpOpt.previouslyDeclined, false);
+  assert.equal(tbpOpt.licenseCompatibility.status, 'compatible');
 });
 
 test('cli.mjs and cli-e2e.test.mjs contain zero em dashes and zero spaced hyphens', () => {
