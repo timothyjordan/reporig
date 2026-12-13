@@ -236,29 +236,6 @@ export function compareSemver(versionA, versionB) {
 
 export const UPGRADE_ADVISORIES = [
   {
-    id: '2026-11-13-decouple-testbotpro',
-    kind: 'veto',
-    category: 'deprecation',
-    introducedIn: '0.1.1',
-    title: 'Remove legacy default timothyjordan/testbotpro pack',
-    rationale:
-      'timothyjordan/testbotpro was decoupled from curated defaults in v0.1.1; keep it (veto this item) only if you intentionally want it as a custom write-in pack.',
-    recommendedAction: 'Remove timothyjordan/testbotpro from skills.packs',
-    changesConfig: true,
-    requiresApply: true,
-    requiresSkillSync: true,
-    trackInEvaluated: true,
-    externalAction: null,
-    appliesWhen: (config) =>
-      Array.isArray(config?.skills?.packs) &&
-      config.skills.packs.some((p) => p.source === 'timothyjordan/testbotpro'),
-    transform: (draft) => {
-      draft.skills.packs = draft.skills.packs.filter(
-        (p) => p.source !== 'timothyjordan/testbotpro',
-      );
-    },
-  },
-  {
     id: '2026-11-13-neutral-no-em-dashes',
     kind: 'veto',
     category: 'recommendation-change',
@@ -1076,6 +1053,70 @@ export function collectBaselineEvaluatedIds(
   return [...new Set(ids)].sort();
 }
 
+function collectAvailableOptionalPacks({
+  config,
+  inspection,
+  hostLicense,
+  activeVetoIds,
+  activeQuestionnaireIds,
+  alreadyEvaluated,
+}) {
+  const safeInspection = inspection ?? {};
+  const packs = Array.isArray(config?.skills?.packs) ? config.skills.packs : [];
+  const existingPackSources = new Set(packs.map((p) => p.source));
+  const hasAnyPostgresPack =
+    existingPackSources.has('supabase/agent-skills#postgres-best-practices') ||
+    existingPackSources.has('microsoft/postgres-skills#postgresql-best-practices');
+
+  const available = [];
+  for (const [source, skill] of Object.entries(CURATED_SKILLS)) {
+    if (!matchesCatalogCondition(skill.suggestWhen, safeInspection)) {
+      continue;
+    }
+    if (existingPackSources.has(source)) {
+      continue;
+    }
+    if (activeVetoIds.has(`signal:curated-skill:${source}`)) {
+      continue;
+    }
+    if (skill.choiceGroup === 'postgres') {
+      if (hasAnyPostgresPack || activeQuestionnaireIds.has('signal:postgres-craft')) {
+        continue;
+      }
+    }
+    const compat = evaluateLicenseCompatibility(hostLicense, skill.license, source);
+    const previouslyDeclined =
+      skill.choiceGroup === 'postgres'
+        ? alreadyEvaluated.has('signal:postgres-craft')
+        : alreadyEvaluated.has(`signal:curated-skill:${source}`);
+
+    available.push({
+      source: skill.source,
+      url: skill.url,
+      label: skill.label,
+      kind: skill.kind,
+      tier: skill.tier,
+      description: skill.description,
+      suggestWhen: skill.suggestWhen,
+      defaultWhen: skill.defaultWhen,
+      previouslyDeclined,
+      license: skill.license
+        ? {
+            spdx: skill.license.spdx,
+            hasLicenseFile: Boolean(skill.license.hasLicenseFile),
+            hasNoticeFile: Boolean(skill.license.hasNoticeFile),
+          }
+        : null,
+      licenseCompatibility: {
+        status: compat.status,
+        code: compat.code,
+        message: compat.message ?? null,
+      },
+    });
+  }
+  return available;
+}
+
 export function evaluateRepoUpgrades({
   cwd,
   rawConfigObject = null,
@@ -1220,6 +1261,20 @@ export function evaluateRepoUpgrades({
     vetoItems.push(noticesDriftItem);
   }
 
+  const hostLicense =
+    inspection?.license ??
+    (cwd
+      ? detectRepoLicense(cwd)
+      : { spdx: 'unlicensed', source: 'none', isOpenSource: false });
+  const availableOptionalPacks = collectAvailableOptionalPacks({
+    config,
+    inspection,
+    hostLicense,
+    activeVetoIds: new Set(vetoItems.map((i) => i.id)),
+    activeQuestionnaireIds: new Set(questionnaireItems.map((i) => i.id)),
+    alreadyEvaluated,
+  });
+
   const uniquePendingIds = [...new Set(pendingEvaluatedIds)].sort();
   const hasRecommendations =
     vetoItems.length > 0 || questionnaireItems.length > 0;
@@ -1232,6 +1287,7 @@ export function evaluateRepoUpgrades({
     vetoItems,
     questionnaireItems,
     pendingEvaluatedIds: uniquePendingIds,
+    availableOptionalPacks,
   };
 }
 

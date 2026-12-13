@@ -1948,6 +1948,7 @@ async function handleCheckUpgrades(restArgs) {
       vetoItems: report.vetoItems,
       questionnaireItems: report.questionnaireItems,
       pendingEvaluatedIds: report.pendingEvaluatedIds,
+      availableOptionalPacks: report.availableOptionalPacks,
     },
     0,
   );

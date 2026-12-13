@@ -34,7 +34,7 @@
 
 3. **Intent and planning:** Write and get user approval on a spec and implementation plan in `docs/superpowers/specs/` and `docs/superpowers/plans/` before non-trivial code changes.
 
-4. **Verification oracle:** Verify against written specs as a black-box oracle rather than mirroring implementation details.
+4. **Verification oracle:** Verify against written specs as a black-box oracle rather than mirroring implementation details. Use the vendored `testbotpro` skill to author and update unit, property, and E2E tests from specs (rather than hand-writing against the implementation), triage failures as candidate bugs, and commit generated tests.
 
 5. **Pre-commit checks:** Run `npm test` and confirm green output before committing.
 
@@ -64,7 +64,7 @@
 - **SDLC providers:** Source: GitHub (`gh` CLI or GitHub MCP). Issues: Linear (project: `reporig`). CI: GitHub Actions.
 - **Vendored skills:** Load repository skills from `.agents/skills/` (linked at `.claude/skills/`; run `/reporig` to reconfigure workflows or update vendored packs).
 - **Workflow spine:** Follow `obra/superpowers` skills in `.agents/skills/` across discovery, planning, implementation, and review.
-- **Craft and domain packs:** Apply `cloudflare/security-audit-skill`, `blader/humanizer`, `vercel-labs/agent-skills#writing-guidelines`, `pbakaus/impeccable` from `.agents/skills/`.
+- **Craft and domain packs:** Apply `cloudflare/security-audit-skill`, `blader/humanizer`, `vercel-labs/agent-skills#writing-guidelines`, `pbakaus/impeccable`, `timothyjordan/testbotpro` from `.agents/skills/`.
 - **Linear CLI fallback:** Prefer the connected Linear MCP server; when unavailable in remote sessions, read and follow `.agents/references/linear-cli-shim.md` to bootstrap `.agents/references/linear-cli.mjs` (never hardcode keys).
 
 ## Writing style
