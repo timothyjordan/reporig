@@ -832,6 +832,7 @@ test('computeReferenceFlags and renderManagedBlock detect Playwright via command
     hasMultipleSpines: true,
     hasImpeccable: true,
     hasA14y: true,
+    hasTestbotpro: false,
     hasPlaywright: true,
     hasLinearCliFallback: true,
   });
@@ -1017,6 +1018,82 @@ test('caps inline craft and verification pack listing at 5 sources and summarize
     'Expected Linear CLI fallback to render as a single Tier 1 pointer line',
   );
   assertCleanStyle(managed.markdown, '8-pack craft cap managed block');
+});
+
+test('TJ-2323: Rule 4 includes vendored testbotpro directive when timothyjordan/testbotpro is installed and omits it when absent', () => {
+  const withoutTbp = buildConfigFromPreset('adversarial-zero-trust', {
+    sdlc: { e2eTool: 'none' },
+    skills: {
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: CURATED_SPINES['obra/superpowers'].url,
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+    },
+  });
+  const flagsWithout = computeReferenceFlags(withoutTbp);
+  assert.equal(flagsWithout.hasTestbotpro, false);
+  const renderedWithout = renderManagedBlock(withoutTbp);
+  assert.doesNotMatch(renderedWithout.markdown, /Use the vendored `testbotpro` skill/);
+  assert.equal(renderedWithout.markdown.includes('testbotpro-workflow.md'), false);
+
+  const testbotPack = {
+    source: 'timothyjordan/testbotpro',
+    url: CURATED_SKILLS['timothyjordan/testbotpro'].url,
+    kind: 'verification',
+    installedDirs: ['testbotpro'],
+    commitSha: null,
+    installedAt: null,
+  };
+
+  for (const presetId of ['adversarial-zero-trust', 'spec-driven', 'test-driven', 'lightweight']) {
+    const withTbp = buildConfigFromPreset(presetId, {
+      sdlc: { e2eTool: presetId === 'adversarial-zero-trust' ? 'playwright' : 'none' },
+      skills: {
+        packs: [
+          {
+            source: 'obra/superpowers',
+            url: CURATED_SPINES['obra/superpowers'].url,
+            kind: 'spine',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+          testbotPack,
+        ],
+        spinePrecedence: null,
+      },
+    });
+    const flagsWith = computeReferenceFlags(withTbp);
+    assert.equal(flagsWith.hasTestbotpro, true);
+    const rendered = renderManagedBlock(withTbp);
+    assert.ok(
+      rendered.lineCount <= 85,
+      `Expected ${presetId} managed block with testbotpro <= 85 lines, got ${rendered.lineCount}`,
+    );
+    assert.match(
+      rendered.markdown,
+      /^4\. \*\*Verification oracle:\*\* .*Use the vendored `testbotpro` skill to author and update unit, property, and E2E tests from specs \(rather than hand-writing against the implementation\), triage failures as candidate bugs, and commit generated tests\./m,
+    );
+    if (presetId === 'adversarial-zero-trust') {
+      assert.match(
+        rendered.markdown,
+        /^4\. \*\*Verification oracle:\*\* .*`testbotpro` skill.*Playwright E2E tests \(see `\.agents\/references\/playwright-e2e\.md`\)\.$/m,
+      );
+    }
+    assert.equal(
+      rendered.markdown.includes('testbotpro-workflow.md'),
+      false,
+      'Must never reference legacy testbotpro-workflow.md',
+    );
+    assertCleanStyle(rendered.markdown, `testbotpro ${presetId} managed block`);
+  }
 });
 
 test('render-agents-md.mjs and render-agents-md.test.mjs contain zero em dashes and zero spaced hyphens', () => {
