@@ -160,3 +160,16 @@ Build the `reporig.dev` static site and run the full test suite including built 
 ```bash
 npm run build && REQUIRE_SITE_DIST=1 npm test
 ```
+
+## Contributing and governance
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, commit conventions, curated skill pack criteria, and external contributor workflow (GitHub Issues and Pull Requests; no Linear account required). Project maintainership and decision-making are documented in [GOVERNANCE.md](GOVERNANCE.md), support channels in [SUPPORT.md](SUPPORT.md), and community expectations in [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+## Security
+
+Do not open public issues for security vulnerabilities. Report vulnerabilities privately via [GitHub Private Vulnerability Reporting](https://github.com/timothyjordan/reporig/security/advisories/new) as described in [SECURITY.md](SECURITY.md).
+
+## License
+
+`reporig` is licensed under the [Apache License 2.0](LICENSE). Attribution notices and modification disclosures for vendored third-party skills live in [.agents/THIRD_PARTY_NOTICES.md](.agents/THIRD_PARTY_NOTICES.md).
+

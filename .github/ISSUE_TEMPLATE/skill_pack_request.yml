@@ -1,0 +1,56 @@
+name: Curated skill pack request
+description: Propose adding a permissive, vendor-neutral skill pack to reporig's curated catalog
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Curated packs in `reporig` must use a permissive open-source license (MIT, Apache-2.0, BSD, or ISC), stay vendor-neutral, and provide valid `SKILL.md` frontmatter.
+
+  - type: input
+    id: repository
+    attributes:
+      label: Upstream repository
+      description: GitHub repository in `owner/repo` format (plus `#subpack` if proposing a subset) or full URL.
+      placeholder: "owner/repo"
+    validations:
+      required: true
+
+  - type: input
+    id: license
+    attributes:
+      label: Upstream license (SPDX)
+      description: Confirm the license declared in the repository's root `LICENSE` file.
+      placeholder: "MIT or Apache-2.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Catalog category
+      options:
+        - Lifecycle spine
+        - Core craft or verification pack
+        - Stack craft pack
+    validations:
+      required: true
+
+  - type: textarea
+    id: rationale
+    attributes:
+      label: Why should this pack be curated?
+      description: Explain what gap it fills, which repositories benefit, and whether any skills overlap with existing curated packs.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: criteria
+    attributes:
+      label: Eligibility checks
+      options:
+        - label: The upstream repository uses a permissive open-source license (MIT, Apache-2.0, BSD, or ISC)
+          required: true
+        - label: The skills are vendor-neutral and portable across AI coding harnesses
+          required: true

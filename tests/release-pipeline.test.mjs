@@ -114,7 +114,7 @@ test('release-please-config.json and .release-please-manifest.json keep all vers
   }
 });
 
-test('ci.yml and release.yml enforce Node 20 CI floor, Node 24 OIDC Trusted Publishing, workflow_dispatch escape hatch, and private-repo constraints', async () => {
+test('ci.yml and release.yml enforce Node 20 CI floor, Node 24 OIDC Trusted Publishing, workflow_dispatch escape hatch, and public-repo provenance attestations', async () => {
   const ciYaml = fs.readFileSync(
     path.join(REPO_ROOT, '.github', 'workflows', 'ci.yml'),
     'utf8',
@@ -135,7 +135,7 @@ test('ci.yml and release.yml enforce Node 20 CI floor, Node 24 OIDC Trusted Publ
   assert.match(releaseYaml, /registry-url:\s*['"]https:\/\/registry\.npmjs\.org['"]/);
   assert.match(releaseYaml, /node-version:\s*['"]?24['"]?/);
   assert.match(releaseYaml, /\brun:\s*npm test\b/);
-  assert.match(releaseYaml, /\brun:\s*npm publish --access public\b/);
+  assert.match(releaseYaml, /\brun:\s*npm publish --provenance --access public\b/);
 
   assert.equal(releaseYaml.includes('NPM_TOKEN'), false, 'release.yml must not use NPM_TOKEN');
   assert.equal(
@@ -144,9 +144,9 @@ test('ci.yml and release.yml enforce Node 20 CI floor, Node 24 OIDC Trusted Publ
     'release.yml must rely on Node 24 bundled npm rather than npm install -g npm',
   );
   assert.equal(
-    /\brun:.*--provenance/.test(releaseYaml),
+    /currently a private/i.test(releaseYaml),
     false,
-    'release.yml must omit --provenance in npm publish while the GitHub repo is private',
+    'release.yml must not retain stale private-repo comments after enabling --provenance',
   );
 
   const inspection = await inspectRepo(REPO_ROOT);

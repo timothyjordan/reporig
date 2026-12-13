@@ -17,6 +17,7 @@
 - **Architecture and module layout:** Read `.agents/references/architecture.md` before modifying `skills/reporig/`, `tests/`, or plugin manifests.
 - **Release pipeline:** Read `RELEASING.md` before modifying release configuration or publishing workflows.
 - **Landing page and hero preview:** Read `.agents/references/landing-page-demo.md` when modifying `site/` or changing `/reporig` onboarding or CLI output that affects the hero terminal preview.
+- **Open-source contributing:** Read `CONTRIBUTING.md` for external contributor workflow (GitHub Issues and PRs; no Linear account required).
 
 ## Repo boundaries
 

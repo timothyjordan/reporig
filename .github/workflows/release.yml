@@ -65,8 +65,7 @@ jobs:
         run: npm test
 
       # Auth uses npm OIDC Trusted Publishing via short-lived GitHub Actions tokens.
-      # Because timothyjordan/reporig is currently a private GitHub repository,
-      # explicit sigstore provenance flags are omitted here; see RELEASING.md for
-      # adding provenance once the repository is made public.
+      # Because timothyjordan/reporig is a public GitHub repository, npm publishes
+      # with Sigstore provenance attestations tied to this GitHub Actions workflow.
       - name: Publish to npm
-        run: npm publish --access public
+        run: npm publish --provenance --access public

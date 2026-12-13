@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/timothyjordan/reporig/security/advisories/new
+    about: Privately disclose security vulnerabilities instead of opening a public issue.
+  - name: Documentation and quickstart
+    url: https://reporig.dev
+    about: Read installation guides, CLI usage, and curated skill documentation.

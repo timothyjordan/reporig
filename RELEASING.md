@@ -33,7 +33,7 @@ Every `release-please` PR updates nine version surfaces together via `release-pl
 ## What merging the release PR does
 
 1. `release-please` runs on the merge commit, creates git tag `v<version>`, and publishes a GitHub Release.
-2. The `publish-npm` job in `.github/workflows/release.yml` checks out the tagged commit on **Node 24**, runs the full `npm test` suite, and executes `npm publish --access public` using GitHub Actions OIDC Trusted Publishing.
+2. The `publish-npm` job in `.github/workflows/release.yml` checks out the tagged commit on **Node 24**, runs the full `npm test` suite, and executes `npm publish --provenance --access public` using GitHub Actions OIDC Trusted Publishing with Sigstore provenance attestations.
 
 ### Why Node 24 in `publish-npm`
 
@@ -61,9 +61,9 @@ There is no `NPM_TOKEN` secret in GitHub Actions. Instead, configure npm Trusted
    4. **Environment name:** *(leave blank)*
 3. Save the Trusted Publisher configuration. Optionally set publishing access to require 2FA or Trusted Publishing (disallowing legacy tokens).
 
-## Making `timothyjordan/reporig` public later (`--provenance`)
+## Supply-chain provenance (`--provenance`)
 
-While `timothyjordan/reporig` is a private GitHub repository, `.github/workflows/release.yml` runs `npm publish --access public` without `--provenance` because Sigstore public transparency attestations reject private source repositories. Once `timothyjordan/reporig` is switched to public visibility on GitHub, update the publish command in `.github/workflows/release.yml` to:
+Because `timothyjordan/reporig` is a public GitHub repository, `.github/workflows/release.yml` publishes with `id-token: write` and Sigstore provenance attestations enabled:
 
 ```sh
 npm publish --provenance --access public
