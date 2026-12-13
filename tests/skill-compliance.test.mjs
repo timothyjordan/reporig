@@ -744,6 +744,7 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
       'blader/humanizer',
       'vercel-labs/agent-skills#writing-guidelines',
       'pbakaus/impeccable',
+      'timothyjordan/testbotpro',
     ],
   );
   assert.equal(cfg.skills.thirdPartyNotices, 'file');
@@ -882,19 +883,24 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   );
 });
 
-test('skills/reporig/SKILL.md and README.md stay neutral, omit testbotpro and em-dash setup callouts, and gate local file scanning on opt-in', () => {
+test('skills/reporig/SKILL.md and README.md stay neutral, omit em-dash setup callouts, document curated testbotpro and availableOptionalPacks, and gate local file scanning on opt-in', () => {
   const skillMd = fs.readFileSync(SKILL_MD_PATH, 'utf8');
   const readme = fs.readFileSync(README_MD_PATH, 'utf8');
 
   assert.equal(
-    /testbotpro/i.test(skillMd),
-    false,
-    'Expected skills/reporig/SKILL.md not to hardcode testbotpro',
+    skillMd.includes('timothyjordan/testbotpro'),
+    true,
+    'Expected skills/reporig/SKILL.md to document curated timothyjordan/testbotpro pack',
   );
   assert.equal(
-    /testbotpro/i.test(readme),
-    false,
-    'Expected README.md not to hardcode testbotpro',
+    skillMd.includes('availableOptionalPacks'),
+    true,
+    'Expected skills/reporig/SKILL.md Update Mode to document availableOptionalPacks',
+  );
+  assert.equal(
+    readme.includes('timothyjordan/testbotpro'),
+    true,
+    'Expected README.md to list curated timothyjordan/testbotpro pack',
   );
   assert.equal(
     /no em dashes/i.test(skillMd),
@@ -1082,6 +1088,20 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
       'superpowers',
       'plans',
       '2026-11-17-three-tier-progressive-disclosure.md',
+    ),
+    path.join(
+      REPO_ROOT,
+      'docs',
+      'superpowers',
+      'specs',
+      '2026-12-13-testbotpro-and-update-optional-packs-design.md',
+    ),
+    path.join(
+      REPO_ROOT,
+      'docs',
+      'superpowers',
+      'plans',
+      '2026-12-13-testbotpro-and-update-optional-packs.md',
     ),
     SELF_TEST_PATH,
   ];

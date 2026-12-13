@@ -77,7 +77,7 @@ test('getReporigVersion reads root package.json and falls back safely when missi
   assert.equal(fallback, rootPkg.version);
 });
 
-test('reporig-meta.mjs stays synced with catalog.mjs spines and all 18 curated packs under Core/Stack labels', async () => {
+test('reporig-meta.mjs stays synced with catalog.mjs spines and all curated packs under Core/Stack labels', async () => {
   const catalog = await import('../skills/reporig/scripts/catalog.mjs');
   const meta = await import('../site/src/data/reporig-meta.mjs');
 

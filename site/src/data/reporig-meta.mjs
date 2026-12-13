@@ -186,8 +186,12 @@ const CORE_GROUP_BUCKETS = [
     ],
   },
   {
-    category: 'Prose and E2E testing',
-    sources: ['blader/humanizer', 'currents-dev/playwright-best-practices-skill'],
+    category: 'Prose and testing',
+    sources: [
+      'blader/humanizer',
+      'timothyjordan/testbotpro',
+      'currents-dev/playwright-best-practices-skill',
+    ],
   },
 ];
 
