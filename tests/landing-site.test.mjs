@@ -275,6 +275,10 @@ test('built site includes ALG /llms.txt and /index.md mirrors with full catalog 
   for (const skill of Object.keys(catalog.CURATED_SKILLS)) {
     assert.ok(indexMd.includes(skill), `Expected index.md to list curated pack ${skill}`);
   }
+  for (const presetId of Object.keys(catalog.SDLC_PRESETS)) {
+    assert.ok(indexMd.includes(presetId), `Expected index.md to list SDLC preset ${presetId}`);
+    assert.ok(html.includes(presetId), `Expected index.html to list SDLC preset ${presetId}`);
+  }
 
   // Verify GFM CLI table rows escape literal pipes so every row has exactly 3 cells.
   const cliSection = indexMd.split('## Deterministic CLI subcommands')[1] ?? '';

@@ -112,17 +112,19 @@ Present the curated spine and craft/verification catalog using smart defaults fr
 
 ### Stage 2: SDLC Profile Preset and Mandatory PR Gate
 
-1. Ask the user to select one of the 4 presets:
+1. Ask the user to select one of the 5 presets:
   1. `adversarial-zero-trust`: Written spec + plan before non-trivial code, black-box spec test oracle, full 3-tier autonomy boundaries, `all-work` issue lifecycle.
-  2. `spec-driven`: Written spec + plan before non-trivial code, unit + integration tests for spec acceptance criteria, full 3-tier autonomy boundaries, `features-and-bugs` issue tracking.
-  3. `test-driven`: Failing test first, strict Red-Green-Refactor loop, small green commits, full 3-tier autonomy boundaries, `existing-only` ticket updates.
-  4. `lightweight`: Direct implementation with brief plans on multi-component changes, project checks + core tests before commit, essential safety boundaries, `none` mandatory tickets.
-2. **Always explicitly ask for the PR and Human Verification Gate (`sdlc.prGate`):** Never assume the preset default silently in interactive runs. Present all 4 choices:
+  2. `adversarial-zero-trust-pr`: Adversarial Zero-Trust with the `pr-green-then-test` PR gate (push branch, open PR with verification instructions, wait for CI and automated PR review checks, fix reported issues until green, then stop and notify the user to test before merge).
+  3. `spec-driven`: Written spec + plan before non-trivial code, unit + integration tests for spec acceptance criteria, full 3-tier autonomy boundaries, `features-and-bugs` issue tracking.
+  4. `test-driven`: Failing test first, strict Red-Green-Refactor loop, small green commits, full 3-tier autonomy boundaries, `existing-only` ticket updates.
+  5. `lightweight`: Direct implementation with brief plans on multi-component changes, project checks + core tests before commit, essential safety boundaries, `none` mandatory tickets.
+2. **Always explicitly confirm the PR and Human Verification Gate (`sdlc.prGate`):** When the user selects `adversarial-zero-trust-pr`, `sdlc.prGate` is already set to `pr-green-then-test` (do not re-ask the PR gate question unless the user asks for overrides in Step 3). For all other presets, never assume the preset default silently in interactive runs; present all 5 choices:
   1. `pr-with-test-plan` (Recommended general default): Push feature branch when automated checks pass, open a PR with step-by-step verification instructions, never merge without explicit human approval.
-  2. `local-test-before-pr`: Push branch, provide step-by-step local test instructions (starting dev server when applicable), wait for explicit human sign-off on that local test run before opening a PR, and wait for explicit approval before merge.
-  3. `direct-or-fast`: Commit on branch and ask before pushing or merging without mandatory PR ceremony.
-  4. `custom`: User write-in policy stored in `sdlc.prGateCustom`.
-3. Offer one-step acceptance of remaining preset defaults or targeted overrides (`commitCadence`, `pushCadence`, `e2eTool` such as `"playwright"`, `autonomy.askFirst`, `autonomy.never`, `autonomy.protectedPaths`, `writingStyle.plainEnglish`). When `brownfield.hasFootprint` is `true`, keep preset descriptions strictly neutral per Core Rule 6 while noting which neutral preset, `prGate`, `protectedPaths`, or `writingStyle.plainEnglish` setting aligns with rules already documented in the repo.
+  2. `pr-green-then-test`: Push feature branch and open a PR with step-by-step verification instructions, wait for CI and automated PR review checks, fix any reported issues until all checks are green, then stop and notify the user for testing before merge; never merge without explicit human approval.
+  3. `local-test-before-pr`: Push branch, provide step-by-step local test instructions (starting dev server when applicable), wait for explicit human sign-off on that local test run before opening a PR, and wait for explicit approval before merge.
+  4. `direct-or-fast`: Commit on branch and ask before pushing or merging without mandatory PR ceremony.
+  5. `custom`: User write-in policy stored in `sdlc.prGateCustom`.
+3. Offer one-step acceptance of remaining preset defaults or targeted overrides (`prGate`, `commitCadence`, `pushCadence`, `e2eTool` such as `"playwright"`, `autonomy.askFirst`, `autonomy.never`, `autonomy.protectedPaths`, `writingStyle.plainEnglish`). When `brownfield.hasFootprint` is `true`, keep preset descriptions strictly neutral per Core Rule 6 while noting which neutral preset, `prGate`, `protectedPaths`, or `writingStyle.plainEnglish` setting aligns with rules already documented in the repo.
 
 ### Stage 3: SDLC Providers
 
@@ -325,7 +327,7 @@ When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecede
 |---|---|
 | "I will just edit `AGENTS.md` directly instead of running `cli.mjs apply`." | Hand-edits break determinism, drift from `.agents/reporig.json`, and risk clobbering human notes. Always write a scratch `<draft-json>` outside `<repo>/.agents/reporig.json` and run `node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json>`. |
 | "I will build custom `.harness/` manifests, hook scripts, or `BEGIN MANAGED` markers." | `reporig` standardizes on `.agents/reporig.json`, `.agents/references/*`, `.agents/skills/*` (linked at `.claude/skills`), `CLAUDE.md`, and `<!-- reporig:start -->` ... `<!-- reporig:end -->`. Never invent bespoke scaffolding. |
-| "I will skip asking about `prGate` because the preset already has a default." | Teams using the same preset differ sharply on `pr-with-test-plan` vs `local-test-before-pr`. Always ask the PR gate question in interactive Setup Mode. |
+| "I will skip asking about `prGate` because the preset already has a default." | Teams using the same preset differ sharply on `pr-with-test-plan`, `pr-green-then-test`, and `local-test-before-pr`. Always ask the PR gate question in interactive Setup Mode unless the user explicitly selected `adversarial-zero-trust-pr` (which already encodes `pr-green-then-test`). |
 | "I will write a stub `SKILL.md` by hand instead of vendoring the upstream pack." | Hand-written stubs miss real skill logic and break `check-updates` SHA tracking. Always let `cli.mjs apply` clone and vendor packs (plus `.agents/skills/reporig/`). |
 | "Linear MCP URL in `.mcp.json` is enough for remote agents." | Remote agent sessions often lack interactive MCP OAuth. When `linear` is chosen in Stage 3, ask the `includeCliFallback` yes/no question so `cli.mjs apply` generates `.agents/references/linear-cli-shim.md` and `linear-cli.mjs` when needed. |
 | "I can edit `<repo>/.agents/reporig.json` directly before running `cli.mjs apply`." | Overwriting `.agents/reporig.json` in place erases `previousPacks` before `apply` can prune deselected `installedDirs` and mutates repo state before `--dry-run`. Always write `<draft-json>` to a scratch file outside `<repo>/.agents/reporig.json`. |
@@ -344,4 +346,4 @@ When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecede
 - About to create `.harness/`, `.claude/rules/`, custom update scripts, or custom fence comments (only the managed `.claude/skills` link is created under `.claude/`)
 - About to write a synthetic `SKILL.md` inside `.agents/skills/` instead of vendoring via `skills.packs`
 - About to edit `~/.config/reporig/profiles.json` directly or prompt to save a duplicate profile without running `node <skill-dir>/scripts/cli.mjs profiles match`
-- Skipping `inspect`, `validate`, `apply --dry-run`, the interactive `prGate` question, or Update Mode `check-updates` or `check-upgrades`
+- Skipping `inspect`, `validate`, `apply --dry-run`, the interactive `prGate` question (outside `adversarial-zero-trust-pr`), or Update Mode `check-updates` or `check-upgrades`
