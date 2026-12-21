@@ -82,9 +82,9 @@ This design adds `pr-green-then-test` as a first-class, tool-agnostic PR gate av
    1. Rule 2 (**Branching**): Uses the standard focused feature branch rule (identical to `pr-with-test-plan` and `local-test-before-pr`).
    2. Rule 7 (**PR and merge gate**): Add an explicit branch for `sdlc.prGate === 'pr-green-then-test'`:
       ```js
-      `7. **PR and merge gate:** Push the feature branch and open a PR ${prChannel} with step-by-step verification instructions in the description, wait for CI and automated PR review checks, fix any reported issues until all checks are green, then stop and notify the user for testing before merge; ${mergeText}.${ciCheckClause}`
+      `7. **PR and merge gate:** Push the feature branch and open a PR ${prChannel} with step-by-step verification instructions in the description, ${reviewWaitClause}, then stop and notify the user for testing before merge; ${mergeText}.${ciCheckClause}`
       ```
-      Where `prChannel` comes from `describePrChannel(providers.source)`, `mergeText` comes from `mergeMap[sdlc.mergeGate] ?? stripTrailingPeriod(sdlc.mergeGate)` (preventing `..` on custom `mergeGate` values ending in `.`), and `ciCheckClause` appends ` Confirm ${describeCiProvider(providers.ci)} checks pass.` when `providers.ci.id` is neither `'none'` nor `'local-only'`.
+      Where `prChannel` comes from `describePrChannel(providers.source)`, `mergeText` comes from `mergeMap[sdlc.mergeGate] ?? stripTrailingPeriod(sdlc.mergeGate)` (preventing `..` on custom `mergeGate` values ending in `.`), `reviewWaitClause` is `'wait for CI and automated PR review checks, fix any reported issues until all checks are green'` when `providers.ci.id` is neither `'none'` nor `'local-only'` and `'wait for any automated PR review checks, fix any reported issues until checks are green'` when `providers.ci.id` is `'none'` or `'local-only'`, and `ciCheckClause` appends ` Confirm ${describeCiProvider(providers.ci)} checks pass.` when remote CI is configured.
 2. In `buildAutonomySection(cfg)`:
    1. Do **not** append the `local-test-before-pr` sign-off bullet for `pr-green-then-test`.
 

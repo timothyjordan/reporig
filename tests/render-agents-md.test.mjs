@@ -1169,8 +1169,11 @@ test('TJ-2354: renders pr-green-then-test and adversarial-zero-trust-pr across p
     assert.ok(out.markdown.includes('then stop and notify the user for testing before merge; require two approvals before merge.'));
     assert.equal(out.markdown.includes('..'), false, `Unexpected double period for source=${tc.source.id}`);
     if (tc.expectedCi) {
+      assert.ok(out.markdown.includes('wait for CI and automated PR review checks, fix any reported issues until all checks are green'));
       assert.ok(out.markdown.includes(tc.expectedCi));
     } else {
+      assert.doesNotMatch(out.markdown, /wait for CI/i);
+      assert.ok(out.markdown.includes('wait for any automated PR review checks, fix any reported issues until checks are green'));
       assert.doesNotMatch(out.markdown, /Confirm .* checks pass\./);
     }
     assertCleanStyle(out.markdown, `pr-green-then-test ${tc.source.id}/${tc.ci.id}`);

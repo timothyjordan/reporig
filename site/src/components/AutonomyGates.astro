@@ -30,7 +30,7 @@ import { AUTONOMY_GATES, PRESET_IDS } from '../data/reporig-meta.mjs';
     <div>
       <h4>Specs precede code. Tests verify the spec, not the implementation.</h4>
       <p>
-        Choose from five SDLC presets ({PRESET_IDS.map((id, idx) => (
+        Choose an SDLC preset ({PRESET_IDS.map((id, idx) => (
           <>
             {idx > 0 && idx === PRESET_IDS.length - 1 ? ', or ' : idx > 0 ? ', ' : ''}
             <code>{id}</code>
