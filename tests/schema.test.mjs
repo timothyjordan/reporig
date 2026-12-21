@@ -349,8 +349,11 @@ test('buildConfigFromPreset populates all 6 SDLC dimensions and neutral defaults
   }
 });
 
-test('buildConfigFromPreset throws on unknown preset id', () => {
+test('buildConfigFromPreset throws on unknown preset id including Object.prototype keys', () => {
   assert.throws(() => buildConfigFromPreset('non-existent-preset'), /Unknown SDLC preset/);
+  for (const protoKey of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf']) {
+    assert.throws(() => buildConfigFromPreset(protoKey), /Unknown SDLC preset/);
+  }
 });
 
 test('validateConfig requires spinePrecedence when 2+ spine packs are selected', () => {
