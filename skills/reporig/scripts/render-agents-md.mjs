@@ -294,6 +294,10 @@ function buildWorkflowRulesSection(cfg, flags) {
     numberedRules.push(
       `7. **PR and merge gate:** Open a PR ${prChannel} with step-by-step verification instructions in the description, and ${mergeText}.${ciCheckClause}`,
     );
+  } else if (sdlc.prGate === 'pr-green-then-test') {
+    numberedRules.push(
+      `7. **PR and merge gate:** Push the feature branch and open a PR ${prChannel} with step-by-step verification instructions in the description, wait for CI and automated PR review checks, fix any reported issues until all checks are green, then stop and notify the user for testing before merge; ${mergeText}.${ciCheckClause}`,
+    );
   } else if (sdlc.prGate === 'local-test-before-pr') {
     numberedRules.push(
       `7. **PR and merge gate:** Push the branch, provide step-by-step local test instructions (starting the dev server when applicable), and wait for explicit human sign-off on that test run before opening a PR ${prChannel}; ${mergeText}.${ciCheckClause}`,
