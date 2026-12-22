@@ -556,7 +556,7 @@ test('emits budget warnings when total length > 130 lines, > 16000 bytes, or man
   );
 });
 
-test('renders all 4 SDLC presets, all PR gates, and optional writingStyle toggle cleanly', () => {
+test('renders all 5 SDLC presets, all PR gates, and optional writingStyle toggle cleanly', () => {
   for (const presetId of Object.keys(SDLC_PRESETS)) {
     for (const prGate of PR_GATES) {
       const config = buildConfigFromPreset(presetId, {
@@ -1081,7 +1081,7 @@ test('TJ-2323: Rule 4 includes vendored testbotpro directive when timothyjordan/
       rendered.markdown,
       /^4\. \*\*Verification oracle:\*\* .*Use the vendored `testbotpro` skill to author and update unit, property, and E2E tests from specs \(rather than hand-writing against the implementation\), triage failures as candidate bugs, and commit generated tests\./m,
     );
-    if (presetId === 'adversarial-zero-trust') {
+    if (presetId === 'adversarial-zero-trust' || presetId === 'adversarial-zero-trust-pr') {
       assert.match(
         rendered.markdown,
         /^4\. \*\*Verification oracle:\*\* .*`testbotpro` skill.*Playwright E2E tests \(see `\.agents\/references\/playwright-e2e\.md`\)\.$/m,
@@ -1093,6 +1093,90 @@ test('TJ-2323: Rule 4 includes vendored testbotpro directive when timothyjordan/
       'Must never reference legacy testbotpro-workflow.md',
     );
     assertCleanStyle(rendered.markdown, `testbotpro ${presetId} managed block`);
+  }
+});
+
+test('TJ-2354: renders pr-green-then-test and adversarial-zero-trust-pr across providers without local-test askFirst gate', () => {
+  const defaultPrCfg = buildConfigFromPreset('adversarial-zero-trust-pr', {
+    providers: {
+      source: { id: 'github', customName: null, notes: null },
+      ci: { id: 'github-actions', customName: null, notes: null },
+    },
+  });
+  const rendered = renderManagedBlock(defaultPrCfg);
+  assert.ok(rendered.lineCount <= 85);
+  assert.match(
+    rendered.markdown,
+    /^2\. \*\*Branching:\*\* Create a focused feature branch from the default branch before editing code; never commit directly to `main`\.$/m,
+  );
+  assert.match(
+    rendered.markdown,
+    /^7\. \*\*PR and merge gate:\*\* Push the feature branch and open a PR via GitHub MCP or `gh pr create` with step-by-step verification instructions in the description, wait for CI and automated PR review checks, fix any reported issues until all checks are green, then stop and notify the user for testing before merge; never merge without explicit user approval\. Confirm GitHub Actions checks pass\.$/m,
+  );
+  assert.doesNotMatch(
+    rendered.markdown,
+    /Open a pull request only after explicit human sign-off/,
+    'pr-green-then-test must not add local-test-before-pr sign-off bullet to Autonomy boundaries',
+  );
+  assert.doesNotMatch(
+    rendered.markdown,
+    /roborev/i,
+    'Built-in pr-green-then-test wording must stay tool-agnostic',
+  );
+  assertCleanStyle(rendered.markdown, 'adversarial-zero-trust-pr GitHub + GitHub Actions');
+
+  // Non-GitHub source and non-CI providers adapt PR channel and omit redundant CI clause
+  const providerCases = [
+    {
+      source: { id: 'gitlab', customName: null, notes: null },
+      ci: { id: 'gitlab-ci', customName: null, notes: null },
+      expectedChannel: 'via GitLab MCP or `glab mr create`',
+      expectedCi: 'Confirm GitLab CI checks pass.',
+    },
+    {
+      source: { id: 'bitbucket', customName: null, notes: null },
+      ci: { id: 'local-only', customName: null, notes: null },
+      expectedChannel: 'in Bitbucket',
+      expectedCi: null,
+    },
+    {
+      source: { id: 'git-only', customName: null, notes: null },
+      ci: { id: 'none', customName: null, notes: null },
+      expectedChannel: 'for review',
+      expectedCi: null,
+    },
+    {
+      source: { id: 'custom', customName: 'Gitea', notes: null },
+      ci: { id: 'custom', customName: 'Buildkite', notes: null },
+      expectedChannel: 'in Gitea',
+      expectedCi: 'Confirm Buildkite checks pass.',
+    },
+  ];
+
+  for (const tc of providerCases) {
+    const cfg = buildConfigFromPreset('spec-driven', {
+      sdlc: {
+        prGate: 'pr-green-then-test',
+        mergeGate: 'require two approvals before merge.',
+      },
+      providers: {
+        source: tc.source,
+        ci: tc.ci,
+      },
+    });
+    const out = renderManagedBlock(cfg);
+    assert.ok(out.markdown.includes(`open a PR ${tc.expectedChannel} with step-by-step verification instructions`));
+    assert.ok(out.markdown.includes('then stop and notify the user for testing before merge; require two approvals before merge.'));
+    assert.equal(out.markdown.includes('..'), false, `Unexpected double period for source=${tc.source.id}`);
+    if (tc.expectedCi) {
+      assert.ok(out.markdown.includes('wait for CI and automated PR review checks, fix any reported issues until all checks are green'));
+      assert.ok(out.markdown.includes(tc.expectedCi));
+    } else {
+      assert.doesNotMatch(out.markdown, /wait for CI/i);
+      assert.ok(out.markdown.includes('wait for any automated PR review checks, fix any reported issues until checks are green'));
+      assert.doesNotMatch(out.markdown, /Confirm .* checks pass\./);
+    }
+    assertCleanStyle(out.markdown, `pr-green-then-test ${tc.source.id}/${tc.ci.id}`);
   }
 });
 

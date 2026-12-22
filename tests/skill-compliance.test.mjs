@@ -261,6 +261,16 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
   for (const prGate of PR_GATES) {
     assert.ok(content.includes(prGate), `Expected Stage 2 PR gate ${prGate}`);
   }
+  assert.match(
+    content,
+    /adversarial-zero-trust-pr[\s\S]{0,240}pr-green-then-test/i,
+    'Expected Stage 2 to tie adversarial-zero-trust-pr to pr-green-then-test',
+  );
+  assert.match(
+    content,
+    /When the user selects `adversarial-zero-trust-pr`[\s\S]{0,160}do not re-ask the PR gate question/i,
+    'Expected Stage 2 to skip redundant PR gate prompt when adversarial-zero-trust-pr is selected',
+  );
 
   // Stage 3 SDLC providers, Linear CLI fallback prompt, custom write-ins, and issueCadence reconciliation
   assert.ok(
@@ -1102,6 +1112,20 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
       'superpowers',
       'plans',
       '2026-12-13-testbotpro-and-update-optional-packs.md',
+    ),
+    path.join(
+      REPO_ROOT,
+      'docs',
+      'superpowers',
+      'specs',
+      '2026-12-21-adversarial-zero-trust-pr-preset-design.md',
+    ),
+    path.join(
+      REPO_ROOT,
+      'docs',
+      'superpowers',
+      'plans',
+      '2026-12-21-adversarial-zero-trust-pr-preset.md',
     ),
     SELF_TEST_PATH,
   ];

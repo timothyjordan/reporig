@@ -1,5 +1,5 @@
 ---
-import { AUTONOMY_GATES } from '../data/reporig-meta.mjs';
+import { AUTONOMY_GATES, PRESET_IDS } from '../data/reporig-meta.mjs';
 ---
 <div class="how-chapter">
   <h3 class="chapter-heading">Zero-trust patterns</h3>
@@ -30,16 +30,18 @@ import { AUTONOMY_GATES } from '../data/reporig-meta.mjs';
     <div>
       <h4>Specs precede code. Tests verify the spec, not the implementation.</h4>
       <p>
-        Choose from four SDLC presets (<code>adversarial-zero-trust</code>, <code>spec-driven</code>,
-        <code>test-driven</code>, or <code>lightweight</code>) and confirm your PR and human verification
-        gate explicitly during setup.
+        Choose an SDLC preset ({PRESET_IDS.map((id, idx) => (
+          <>
+            {idx > 0 && idx === PRESET_IDS.length - 1 ? ', or ' : idx > 0 ? ', ' : ''}
+            <code>{id}</code>
+          </>
+        ))}) and confirm your PR and human verification gate explicitly during setup.
       </p>
     </div>
     <div class="oracle-badges mono">
-      <span>adversarial-zero-trust</span>
-      <span>spec-driven</span>
-      <span>test-driven</span>
-      <span>lightweight</span>
+      {PRESET_IDS.map((id) => (
+        <span>{id}</span>
+      ))}
     </div>
   </div>
 </div>

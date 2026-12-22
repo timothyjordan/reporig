@@ -916,6 +916,54 @@ test('TJ-2277: profiles preserve skills.thirdPartyNotices while stripping runtim
   );
 });
 
+test('profiles preserve adversarial-zero-trust-pr and pr-green-then-test without matching adversarial-zero-trust', (t) => {
+  const tmpDir = createTempDir(t);
+  const profilesPath = path.join(tmpDir, 'profiles.json');
+
+  const prGreenCfg = buildConfigFromPreset('adversarial-zero-trust-pr', {
+    project: { name: 'pr-green-app', packageManager: 'npm', commands: {} },
+    sdlc: { e2eTool: 'none' },
+  });
+  const baseZeroTrustCfg = buildConfigFromPreset('adversarial-zero-trust', {
+    project: { name: 'base-app', packageManager: 'npm', commands: {} },
+    sdlc: { e2eTool: 'none' },
+  });
+
+  const saved = saveNamedProfile({
+    name: 'zero-trust-pr',
+    config: prGreenCfg,
+    profilesPath,
+  });
+  assert.equal(saved.profile.summary.preset, 'adversarial-zero-trust-pr');
+  assert.equal(saved.profile.summary.prGate, 'pr-green-then-test');
+
+  const listed = listSavedProfiles({ profilesPath });
+  assert.equal(listed.profiles.length, 1);
+  assert.equal(listed.profiles[0].summary.preset, 'adversarial-zero-trust-pr');
+  assert.equal(listed.profiles[0].summary.prGate, 'pr-green-then-test');
+
+  const drafted = draftNamedProfile({
+    name: 'zero-trust-pr',
+    inspection: {
+      projectName: 'new-cli',
+      packageManager: 'npm',
+      commands: {},
+      hasFrontendUi: false,
+      hasPlaywright: false,
+    },
+    profilesPath,
+  });
+  assert.equal(drafted.config.sdlc.preset, 'adversarial-zero-trust-pr');
+  assert.equal(drafted.config.sdlc.prGate, 'pr-green-then-test');
+
+  const selfMatch = matchSavedProfiles({ config: prGreenCfg, profilesPath });
+  assert.equal(selfMatch.matched, true);
+  assert.equal(selfMatch.matchedProfile, 'zero-trust-pr');
+
+  const baseMatch = matchSavedProfiles({ config: baseZeroTrustCfg, profilesPath });
+  assert.equal(baseMatch.matched, false);
+});
+
 test('profiles.mjs and profiles.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   for (const filePath of [PROFILES_MJS_PATH, SELF_PATH]) {
     const text = fs.readFileSync(filePath, 'utf8');

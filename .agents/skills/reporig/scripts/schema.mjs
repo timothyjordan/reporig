@@ -66,7 +66,10 @@ function findSecretTokens(node, currentPath, errors) {
 }
 
 export function buildConfigFromPreset(presetId, partialOverrides = {}) {
-  const preset = SDLC_PRESETS[presetId];
+  const preset =
+    typeof presetId === 'string' && Object.hasOwn(SDLC_PRESETS, presetId)
+      ? SDLC_PRESETS[presetId]
+      : null;
   if (!preset) {
     throw new Error(
       `Unknown SDLC preset "${presetId}". Expected one of: ${Object.keys(SDLC_PRESETS).join(', ')}.`,

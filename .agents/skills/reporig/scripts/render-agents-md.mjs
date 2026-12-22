@@ -285,14 +285,22 @@ function buildWorkflowRulesSection(cfg, flags) {
   const mergeText =
     mergeMap[sdlc.mergeGate] ?? stripTrailingPeriod(sdlc.mergeGate);
   const prChannel = describePrChannel(providers.source);
-  const ciCheckClause =
-    providers.ci.id !== 'none' && providers.ci.id !== 'local-only'
-      ? ` Confirm ${describeCiProvider(providers.ci)} checks pass.`
-      : '';
+  const hasRemoteCi =
+    providers.ci.id !== 'none' && providers.ci.id !== 'local-only';
+  const ciCheckClause = hasRemoteCi
+    ? ` Confirm ${describeCiProvider(providers.ci)} checks pass.`
+    : '';
 
   if (sdlc.prGate === 'pr-with-test-plan') {
     numberedRules.push(
       `7. **PR and merge gate:** Open a PR ${prChannel} with step-by-step verification instructions in the description, and ${mergeText}.${ciCheckClause}`,
+    );
+  } else if (sdlc.prGate === 'pr-green-then-test') {
+    const reviewWaitClause = hasRemoteCi
+      ? 'wait for CI and automated PR review checks, fix any reported issues until all checks are green'
+      : 'wait for any automated PR review checks, fix any reported issues until checks are green';
+    numberedRules.push(
+      `7. **PR and merge gate:** Push the feature branch and open a PR ${prChannel} with step-by-step verification instructions in the description, ${reviewWaitClause}, then stop and notify the user for testing before merge; ${mergeText}.${ciCheckClause}`,
     );
   } else if (sdlc.prGate === 'local-test-before-pr') {
     numberedRules.push(

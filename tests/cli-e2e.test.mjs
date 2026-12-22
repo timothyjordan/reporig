@@ -617,6 +617,21 @@ test('preset smart defaults adapt to non-JS backend repos and Playwright script 
   ]);
   assert.equal(pyAzPreset.status, 0);
   assert.equal(pyAzPreset.json.sdlc.e2eTool, 'none');
+  assert.equal(pyAzPreset.json.sdlc.prGate, 'pr-with-test-plan');
+
+  // Pure backend/CLI repo picking adversarial-zero-trust-pr adapts e2eTool to 'none' while preserving pr-green-then-test
+  const pyAzPrPreset = runCli([
+    'preset',
+    '--id',
+    'adversarial-zero-trust-pr',
+    '--cwd',
+    pyRepo,
+  ]);
+  assert.equal(pyAzPrPreset.status, 0);
+  assert.equal(pyAzPrPreset.json.sdlc.preset, 'adversarial-zero-trust-pr');
+  assert.equal(pyAzPrPreset.json.sdlc.prGate, 'pr-green-then-test');
+  assert.equal(pyAzPrPreset.json.sdlc.prGateCustom, null);
+  assert.equal(pyAzPrPreset.json.sdlc.e2eTool, 'none');
 
   // Verify Playwright script command triggers sdlc.e2eTool = 'playwright' even when commands.testE2e is 'pnpm test:e2e'
   const pwRepo = createTempDir(t, 'reporig-e2e-pw-cmd-');

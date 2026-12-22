@@ -832,6 +832,7 @@ const LIGHTWEIGHT_AUTONOMY_BOUNDARIES = {
 
 export const PR_GATES = [
   'pr-with-test-plan',
+  'pr-green-then-test',
   'local-test-before-pr',
   'direct-or-fast',
   'custom',
@@ -858,6 +859,26 @@ export const SDLC_PRESETS = {
     commitCadence: 'per-task',
     pushCadence: 'when-all-tasks-complete',
     prGate: 'pr-with-test-plan',
+    prGateCustom: null,
+    mergeGate: 'explicit-user-approval',
+    issueCadence: 'all-work',
+    autonomy: FULL_AUTONOMY_BOUNDARIES,
+    writingStyle: {
+      plainEnglish: true,
+      noEmDashes: false,
+    },
+  },
+  'adversarial-zero-trust-pr': {
+    id: 'adversarial-zero-trust-pr',
+    label: 'Adversarial Zero-Trust (PR Green Then Test)',
+    description:
+      'Written spec and plan before non-trivial code, black-box spec test oracle, strict 3-tier autonomy gates, full issue lifecycle, and PR-green-then-test gate (open PR, fix CI and review feedback until green, then notify user to test).',
+    intentPlanning: 'spec-and-plan',
+    verificationOracle: 'adversarial-spec-oracle',
+    e2eTool: 'playwright',
+    commitCadence: 'per-task',
+    pushCadence: 'when-all-tasks-complete',
+    prGate: 'pr-green-then-test',
     prGateCustom: null,
     mergeGate: 'explicit-user-approval',
     issueCadence: 'all-work',

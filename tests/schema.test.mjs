@@ -11,6 +11,7 @@ import {
   SPINE_STAGES,
   CURATED_SPINES,
   CURATED_SKILLS,
+  PR_GATES,
   SDLC_PRESETS,
   KNOWN_HARNESSES,
   PROVIDER_SLOTS,
@@ -220,12 +221,39 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     }
   }
 
+  assert.deepEqual(PR_GATES, [
+    'pr-with-test-plan',
+    'pr-green-then-test',
+    'local-test-before-pr',
+    'direct-or-fast',
+    'custom',
+  ]);
   assert.deepEqual(Object.keys(SDLC_PRESETS), [
     'adversarial-zero-trust',
+    'adversarial-zero-trust-pr',
     'spec-driven',
     'test-driven',
     'lightweight',
   ]);
+  assert.equal(SDLC_PRESETS['adversarial-zero-trust'].prGate, 'pr-with-test-plan');
+  assert.equal(SDLC_PRESETS['adversarial-zero-trust-pr'].prGate, 'pr-green-then-test');
+  assert.equal(SDLC_PRESETS['adversarial-zero-trust-pr'].prGateCustom, null);
+  assert.equal(
+    SDLC_PRESETS['adversarial-zero-trust-pr'].intentPlanning,
+    SDLC_PRESETS['adversarial-zero-trust'].intentPlanning,
+  );
+  assert.equal(
+    SDLC_PRESETS['adversarial-zero-trust-pr'].verificationOracle,
+    SDLC_PRESETS['adversarial-zero-trust'].verificationOracle,
+  );
+  assert.deepEqual(
+    SDLC_PRESETS['adversarial-zero-trust-pr'].autonomy,
+    SDLC_PRESETS['adversarial-zero-trust'].autonomy,
+  );
+  assert.equal(
+    SDLC_PRESETS['adversarial-zero-trust-pr'].issueCadence,
+    SDLC_PRESETS['adversarial-zero-trust'].issueCadence,
+  );
   for (const [presetId, preset] of Object.entries(SDLC_PRESETS)) {
     assert.deepEqual(
       preset.writingStyle,
@@ -321,8 +349,11 @@ test('buildConfigFromPreset populates all 6 SDLC dimensions and neutral defaults
   }
 });
 
-test('buildConfigFromPreset throws on unknown preset id', () => {
+test('buildConfigFromPreset throws on unknown preset id including Object.prototype keys', () => {
   assert.throws(() => buildConfigFromPreset('non-existent-preset'), /Unknown SDLC preset/);
+  for (const protoKey of ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf']) {
+    assert.throws(() => buildConfigFromPreset(protoKey), /Unknown SDLC preset/);
+  }
 });
 
 test('validateConfig requires spinePrecedence when 2+ spine packs are selected', () => {
