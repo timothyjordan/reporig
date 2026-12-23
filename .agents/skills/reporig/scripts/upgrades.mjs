@@ -459,7 +459,7 @@ export const UPGRADE_ADVISORIES = [
 
 const PR_MENTION_RE = /\b(?:pr|prs|mr|mrs|pull requests?|merge requests?)\b/i;
 const FIX_LOOP_VERB_RE =
-  /(?<!\bbug\s)(?<!\bhot)\b(?:fix|fixing|resolve|resolving|address|addressing|iterate|iterating|repair|remediate)\b/i;
+  /(?<!\bbug\s)(?<!\bhot\s)(?<!\bhot)\b(?:fix(?:es|ed|ing)?|resolv(?:e|es|ed|ing)|address(?:es|ed|ing)?|iterat(?:e|es|ed|ing)|repair(?:s|ed|ing)?|remediat(?:e|es|ed|ing))\b/i;
 const GREEN_OR_CHECKS_TARGET_RE =
   /\b(?:green|ci|checks?|pipelines?|roborev|automated\s+(?:pr\s+|code\s+)?reviews?)\b/i;
 

@@ -44,7 +44,7 @@ Export `matchesPrGreenThenTestCustomGate(prGateCustom)` from `skills/reporig/scr
 1. Return `false` if `typeof prGateCustom !== 'string'` or `prGateCustom.trim().length === 0`.
 2. Return `true` if and only if all 3 signals match:
    1. **PR or MR reference:** `/\b(?:pr|prs|mr|mrs|pull requests?|merge requests?)\b/i`
-   2. **Fix, resolve, address, or iterate action verb (excluding noun phrases like `bug fix` or `hotfix`):** `/(?<!\bbug\s)(?<!\bhot)\b(?:fix|fixing|resolve|resolving|address|addressing|iterate|iterating|repair|remediate)\b/i`
+   2. **Fix, resolve, address, or iterate action verb (excluding noun phrases like `bug fix(es)` or `hot fix(es)`):** `/(?<!\bbug\s)(?<!\bhot\s)(?<!\bhot)\b(?:fix(?:es|ed|ing)?|resolv(?:e|es|ed|ing)|address(?:es|ed|ing)?|iterat(?:e|es|ed|ing)|repair(?:s|ed|ing)?|remediat(?:e|es|ed|ing))\b/i`
    3. **Green, CI, checks, pipeline, or automated review target:** `/\b(?:green|ci|checks?|pipelines?|roborev|automated\s+(?:pr\s+|code\s+)?reviews?)\b/i`
 
 ### 2. Upgrade Advisory (`2026-12-22-pr-green-then-test-custom-migration`)

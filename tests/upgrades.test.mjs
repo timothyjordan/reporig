@@ -1645,6 +1645,9 @@ test('TJ-2361: matchesPrGreenThenTestCustomGate and 2026-12-22-pr-green-then-tes
   for (const positive of [
     'Push the feature branch and open a PR via GitHub MCP or `gh pr create` with step-by-step verification instructions, wait for roborev review and CI checks, fix any reported issues until both are green, then stop and notify the user for testing before merge',
     'Open PR and fix until green, then let me know to test.',
+    'Open a PR; the agent fixes CI failures until green, then pings me to test.',
+    'Open PR, resolves review findings until checks pass.',
+    'Open a PR; once CI failures are addressed and checks are green, notify the user.',
     'Create a pull request, monitor CI checks, resolve failures until all pass, then notify the user.',
     'Open MR via glab, fix pipeline failures until green, then ping maintainer to test.',
     'Open a PR, wait for automated code review comments and address reported issues before human testing.',
@@ -1670,6 +1673,8 @@ test('TJ-2361: matchesPrGreenThenTestCustomGate and 2026-12-22-pr-green-then-tes
     'Open a PR with screenshots and wait for design sign-off',
     'Auto-merge PRs once CI checks pass',
     'Open a PR only for bug fixes after architecture review',
+    'Open a PR only for bug fixes when CI checks pass',
+    'Open a PR for hot fixes when CI checks pass',
   ]) {
     assert.equal(
       matchesPrGreenThenTestCustomGate(negative),
