@@ -374,6 +374,10 @@ test('skills/reporig/SKILL.md covers Step 0 routing, Setup 3-stage funnel, Updat
     /questionnaire/i,
     'Expected Update Mode Step 2 to instruct presenting questionnaireItems in questionnaire format',
   );
+  assert.ok(
+    updateModeSection.includes('2026-12-22-pr-green-then-test-custom-migration'),
+    'Expected Update Mode Step 2 to document 2026-12-22-pr-green-then-test-custom-migration',
+  );
 
   // Update Mode Step 3 must use draft-upgrades with --out <draft-json> outside <repo>/.agents/reporig.json
   assert.match(
@@ -1126,6 +1130,20 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
       'superpowers',
       'plans',
       '2026-12-21-adversarial-zero-trust-pr-preset.md',
+    ),
+    path.join(
+      REPO_ROOT,
+      'docs',
+      'superpowers',
+      'specs',
+      '2026-12-22-pr-green-then-test-upgrade-advisory-design.md',
+    ),
+    path.join(
+      REPO_ROOT,
+      'docs',
+      'superpowers',
+      'plans',
+      '2026-12-22-pr-green-then-test-upgrade-advisory.md',
     ),
     SELF_TEST_PATH,
   ];
