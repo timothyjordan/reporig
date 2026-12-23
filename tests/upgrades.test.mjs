@@ -19,6 +19,7 @@ import {
   checkEslintIgnoreHygiene,
   inferRepoHarnesses,
   compareSemver,
+  matchesPrGreenThenTestCustomGate,
   UPGRADE_ADVISORIES,
   collectBaselineEvaluatedIds,
   evaluateRepoUpgrades,
@@ -1632,6 +1633,191 @@ test('TJ-2323: testbotpro fires veto signal on JS/TS repos only and availableOpt
     });
     assert.equal(
       installedEval.availableOptionalPacks.some((p) => p.source === 'timothyjordan/testbotpro'),
+      false,
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('TJ-2361: matchesPrGreenThenTestCustomGate and 2026-12-22-pr-green-then-test-custom-migration detect custom fix-until-green PR gates cleanly', () => {
+  // Positive matches
+  for (const positive of [
+    'Push the feature branch and open a PR via GitHub MCP or `gh pr create` with step-by-step verification instructions, wait for roborev review and CI checks, fix any reported issues until both are green, then stop and notify the user for testing before merge',
+    'Open PR and fix until green, then let me know to test.',
+    'Create a pull request, monitor CI checks, resolve failures until all pass, then notify the user.',
+    'Open MR via glab, fix pipeline failures until green, then ping maintainer to test.',
+    'Open a PR, wait for automated code review comments and address reported issues before human testing.',
+  ]) {
+    assert.equal(
+      matchesPrGreenThenTestCustomGate(positive),
+      true,
+      `Expected positive match for: ${positive}`,
+    );
+  }
+
+  // Negative matches (including non-strings, blanks, and unrelated custom PR policies)
+  for (const negative of [
+    null,
+    undefined,
+    '',
+    '   ',
+    42,
+    'Two reviewers from platform team before merge',
+    'Open draft PR and request architecture review before marking ready',
+    'Always run local smoke tests before opening a pull request',
+    'Require signed commits and linear history on all pull requests',
+    'Open a PR with screenshots and wait for design sign-off',
+    'Auto-merge PRs once CI checks pass',
+    'Open a PR only for bug fixes after architecture review',
+  ]) {
+    assert.equal(
+      matchesPrGreenThenTestCustomGate(negative),
+      false,
+      `Expected negative match for: ${String(negative)}`,
+    );
+  }
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-tj2361-'));
+  try {
+    const baseEvaluatedWithoutNew = collectBaselineEvaluatedIds(tmp, {}).filter(
+      (id) => id !== '2026-12-22-pr-green-then-test-custom-migration',
+    );
+    assert.equal(
+      collectBaselineEvaluatedIds(tmp, {}).includes(
+        '2026-12-22-pr-green-then-test-custom-migration',
+      ),
+      true,
+      'Fresh repos must record 2026-12-22-pr-green-then-test-custom-migration in baseline evaluatedUpgrades',
+    );
+
+    // 1. adversarial-zero-trust + matching custom PR gate surfaces 3-option questionnaire
+    const azCustomCfg = buildConfigFromPreset('adversarial-zero-trust', {
+      project: { name: 'az-custom', packageManager: 'npm', commands: {} },
+      sdlc: {
+        e2eTool: 'none',
+        prGate: 'custom',
+        prGateCustom:
+          'Open a PR with verification instructions, wait for CI checks, fix issues until green, then notify the user to test',
+      },
+      evaluatedUpgrades: baseEvaluatedWithoutNew,
+    });
+    const azEval = evaluateRepoUpgrades({
+      cwd: null,
+      rawConfigObject: azCustomCfg,
+      config: azCustomCfg,
+      inspection: {},
+    });
+    assert.equal(azEval.hasRecommendations, true);
+    const azQ = azEval.questionnaireItems.find(
+      (q) => q.id === '2026-12-22-pr-green-then-test-custom-migration',
+    );
+    assert.ok(azQ, 'Expected custom PR gate migration questionnaire for adversarial-zero-trust');
+    assert.deepEqual(
+      azQ.options.map((o) => o.id),
+      ['switch-to-preset-pr', 'switch-to-pr-gate', 'keep-custom'],
+    );
+    assert.equal(azQ.options[0].recommended, true);
+
+    // Selecting switch-to-preset-pr migrates preset + prGate and clears prGateCustom
+    const switchedPreset = draftUpgradedConfig({
+      cwd: null,
+      rawConfigObject: azCustomCfg,
+      config: azCustomCfg,
+      inspection: {},
+      answers: { '2026-12-22-pr-green-then-test-custom-migration': 'switch-to-preset-pr' },
+    });
+    assert.equal(switchedPreset.requiresApply, true);
+    assert.equal(switchedPreset.requiresSkillSync, false);
+    assert.equal(switchedPreset.config.sdlc.preset, 'adversarial-zero-trust-pr');
+    assert.equal(switchedPreset.config.sdlc.prGate, 'pr-green-then-test');
+    assert.equal(switchedPreset.config.sdlc.prGateCustom, null);
+    assert.equal(
+      switchedPreset.config.evaluatedUpgrades.includes(
+        '2026-12-22-pr-green-then-test-custom-migration',
+      ),
+      true,
+    );
+
+    // Selecting keep-custom preserves custom gate verbatim, sets requiresApply: false, and prevents re-prompting
+    const keptCustom = draftUpgradedConfig({
+      cwd: null,
+      rawConfigObject: azCustomCfg,
+      config: azCustomCfg,
+      inspection: {},
+      answers: { '2026-12-22-pr-green-then-test-custom-migration': 'keep-custom' },
+    });
+    assert.equal(keptCustom.requiresApply, false);
+    assert.equal(keptCustom.requiresSkillSync, false);
+    assert.equal(keptCustom.config.sdlc.preset, 'adversarial-zero-trust');
+    assert.equal(keptCustom.config.sdlc.prGate, 'custom');
+    assert.equal(keptCustom.config.sdlc.prGateCustom, azCustomCfg.sdlc.prGateCustom);
+    const reEvalAfterKeep = evaluateRepoUpgrades({
+      cwd: null,
+      rawConfigObject: keptCustom.config,
+      config: keptCustom.config,
+      inspection: {},
+    });
+    assert.equal(reEvalAfterKeep.hasRecommendations, false);
+
+    // 2. spec-driven + matching custom PR gate offers 2 options and preserves spec-driven preset
+    const specCustomCfg = buildConfigFromPreset('spec-driven', {
+      project: { name: 'spec-custom', packageManager: 'npm', commands: {} },
+      sdlc: {
+        prGate: 'custom',
+        prGateCustom: 'Open PR and fix until green, then let me know to test.',
+      },
+      evaluatedUpgrades: baseEvaluatedWithoutNew,
+    });
+    const specEval = evaluateRepoUpgrades({
+      cwd: null,
+      rawConfigObject: specCustomCfg,
+      config: specCustomCfg,
+      inspection: {},
+    });
+    const specQ = specEval.questionnaireItems.find(
+      (q) => q.id === '2026-12-22-pr-green-then-test-custom-migration',
+    );
+    assert.ok(specQ, 'Expected custom PR gate migration questionnaire for spec-driven');
+    assert.deepEqual(
+      specQ.options.map((o) => o.id),
+      ['switch-to-pr-gate', 'keep-custom'],
+    );
+    assert.equal(specQ.options[0].recommended, true);
+
+    const switchedGateOnly = draftUpgradedConfig({
+      cwd: null,
+      rawConfigObject: specCustomCfg,
+      config: specCustomCfg,
+      inspection: {},
+      answers: { '2026-12-22-pr-green-then-test-custom-migration': 'switch-to-pr-gate' },
+    });
+    assert.equal(switchedGateOnly.requiresApply, true);
+    assert.equal(switchedGateOnly.requiresSkillSync, false);
+    assert.equal(switchedGateOnly.config.sdlc.preset, 'spec-driven');
+    assert.equal(switchedGateOnly.config.sdlc.prGate, 'pr-green-then-test');
+    assert.equal(switchedGateOnly.config.sdlc.prGateCustom, null);
+
+    // 3. Unrelated custom PR gate does NOT trigger the advisory
+    const unrelatedCustomCfg = buildConfigFromPreset('adversarial-zero-trust', {
+      project: { name: 'unrelated-custom', packageManager: 'npm', commands: {} },
+      sdlc: {
+        e2eTool: 'none',
+        prGate: 'custom',
+        prGateCustom: 'Require two platform team reviewers before merging any pull request.',
+      },
+      evaluatedUpgrades: baseEvaluatedWithoutNew,
+    });
+    const unrelatedEval = evaluateRepoUpgrades({
+      cwd: null,
+      rawConfigObject: unrelatedCustomCfg,
+      config: unrelatedCustomCfg,
+      inspection: {},
+    });
+    assert.equal(
+      unrelatedEval.questionnaireItems.some(
+        (q) => q.id === '2026-12-22-pr-green-then-test-custom-migration',
+      ),
       false,
     );
   } finally {
