@@ -384,7 +384,95 @@ export const UPGRADE_ADVISORIES = [
       }
     },
   },
+  {
+    id: '2026-12-22-pr-green-then-test-custom-migration',
+    kind: 'questionnaire',
+    category: 'recommendation-change',
+    introducedIn: 'unreleased',
+    title: 'Adopt built-in pr-green-then-test PR gate',
+    question: (config) =>
+      config?.sdlc?.preset === 'adversarial-zero-trust'
+        ? 'Your custom PR gate matches the built-in pr-green-then-test workflow. Switch to the built-in adversarial-zero-trust-pr preset and core template language?'
+        : 'Your custom PR gate matches the built-in pr-green-then-test workflow. Switch to the built-in pr-green-then-test gate and core template language?',
+    rationale:
+      'reporig now ships a built-in pr-green-then-test PR gate (and adversarial-zero-trust-pr preset) that renders provider-adapted Rule 7 prose for opening a PR, fixing CI and automated PR review checks until green, and notifying the user to test before merge.',
+    trackInEvaluated: true,
+    appliesWhen: (config) =>
+      config?.sdlc?.prGate === 'custom' &&
+      matchesPrGreenThenTestCustomGate(config?.sdlc?.prGateCustom),
+    options: (config) => {
+      if (config?.sdlc?.preset === 'adversarial-zero-trust') {
+        return [
+          {
+            id: 'switch-to-preset-pr',
+            label:
+              'Switch to adversarial-zero-trust-pr preset with built-in pr-green-then-test gate (Recommended)',
+            recommended: true,
+          },
+          {
+            id: 'switch-to-pr-gate',
+            label:
+              'Keep adversarial-zero-trust preset and set sdlc.prGate to pr-green-then-test',
+            recommended: false,
+          },
+          {
+            id: 'keep-custom',
+            label: 'Keep current custom PR gate unchanged',
+            recommended: false,
+          },
+        ];
+      }
+      return [
+        {
+          id: 'switch-to-pr-gate',
+          label:
+            'Switch sdlc.prGate to built-in pr-green-then-test and clear prGateCustom (Recommended)',
+          recommended: true,
+        },
+        {
+          id: 'keep-custom',
+          label: 'Keep current custom PR gate unchanged',
+          recommended: false,
+        },
+      ];
+    },
+    applyAnswer: (draft, answerId) => {
+      if (answerId === 'switch-to-preset-pr') {
+        if (!draft.sdlc) {
+          draft.sdlc = {};
+        }
+        draft.sdlc.preset = 'adversarial-zero-trust-pr';
+        draft.sdlc.prGate = 'pr-green-then-test';
+        draft.sdlc.prGateCustom = null;
+      } else if (answerId === 'switch-to-pr-gate') {
+        if (!draft.sdlc) {
+          draft.sdlc = {};
+        }
+        draft.sdlc.prGate = 'pr-green-then-test';
+        draft.sdlc.prGateCustom = null;
+      } else if (answerId === 'keep-custom') {
+        // Leave custom PR gate unchanged
+      }
+    },
+  },
 ];
+
+const PR_MENTION_RE = /\b(?:pr|prs|mr|mrs|pull requests?|merge requests?)\b/i;
+const FIX_LOOP_VERB_RE =
+  /(?<!\bbug\s)(?<!\bhot\s)(?<!\bhot)\b(?:fix(?:es|ed|ing)?|resolv(?:e|es|ed|ing)|address(?:es|ed|ing)?|iterat(?:e|es|ed|ing)|repair(?:s|ed|ing)?|remediat(?:e|es|ed|ing))\b/i;
+const GREEN_OR_CHECKS_TARGET_RE =
+  /\b(?:green|ci|checks?|pipelines?|roborev|automated\s+(?:pr\s+|code\s+)?reviews?)\b/i;
+
+export function matchesPrGreenThenTestCustomGate(prGateCustom) {
+  if (typeof prGateCustom !== 'string' || prGateCustom.trim().length === 0) {
+    return false;
+  }
+  return (
+    PR_MENTION_RE.test(prGateCustom) &&
+    FIX_LOOP_VERB_RE.test(prGateCustom) &&
+    GREEN_OR_CHECKS_TARGET_RE.test(prGateCustom)
+  );
+}
 
 function detectManagedFilesDrift(cwd, config) {
   if (!cwd) {

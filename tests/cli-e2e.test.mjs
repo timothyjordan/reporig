@@ -3498,6 +3498,96 @@ test('TJ-2323: preset pre-selects testbotpro on compatible JS/TS repos only and 
   assert.equal(tbpOpt.licenseCompatibility.status, 'compatible');
 });
 
+test('TJ-2361: check-upgrades, draft-upgrades, and apply --skip-skills migrate custom fix-until-green PR gate to built-in pr-green-then-test template', (t) => {
+  const repoDir = createTempDir(t, 'reporig-tj2361-e2e-');
+  const scratchDir = createTempDir(t, 'reporig-tj2361-scratch-');
+  writeFiles(repoDir, {
+    'package.json': JSON.stringify(
+      { name: 'custom-pr-repo', version: '1.0.0', scripts: { test: 'node --test' } },
+      null,
+      2,
+    ),
+    '.github/workflows/ci.yml': 'name: CI\non: [push]\njobs: {}\n',
+  });
+
+  const presetRes = runCli(['preset', '--id', 'adversarial-zero-trust', '--cwd', repoDir]);
+  assert.equal(presetRes.status, 0, `preset failed: ${presetRes.stderr}`);
+
+  const initialCfg = presetRes.json;
+  initialCfg.sdlc.prGate = 'custom';
+  initialCfg.sdlc.prGateCustom = 'Open PR and fix until green, then let me know to test.';
+  initialCfg.evaluatedUpgrades = (initialCfg.evaluatedUpgrades ?? []).filter(
+    (id) => id !== '2026-12-22-pr-green-then-test-custom-migration',
+  );
+  initialCfg.providers.source = { id: 'github', customName: null, notes: null };
+  initialCfg.providers.ci = { id: 'github-actions', customName: null, notes: null };
+  const initialDraftPath = path.join(scratchDir, 'initial.json');
+  fs.writeFileSync(initialDraftPath, `${JSON.stringify(initialCfg, null, 2)}\n`, 'utf8');
+
+  const initialApply = runCli([
+    'apply',
+    '--cwd',
+    repoDir,
+    '--config',
+    initialDraftPath,
+    '--skip-skills',
+  ]);
+  assert.equal(initialApply.status, 0, `initial apply failed: ${initialApply.stderr}`);
+
+  const check1 = runCli(['check-upgrades', '--cwd', repoDir]);
+  assert.equal(check1.status, 0, `check-upgrades failed: ${check1.stderr}`);
+  assert.equal(check1.json?.hasRecommendations, true);
+  const qItem = check1.json?.questionnaireItems?.find(
+    (q) => q.id === '2026-12-22-pr-green-then-test-custom-migration',
+  );
+  assert.ok(qItem, 'Expected 2026-12-22-pr-green-then-test-custom-migration questionnaire item');
+
+  const upgradedDraftPath = path.join(scratchDir, 'upgraded.json');
+  const draftRes = runCli([
+    'draft-upgrades',
+    '--cwd',
+    repoDir,
+    '--out',
+    upgradedDraftPath,
+    '--answer',
+    '2026-12-22-pr-green-then-test-custom-migration=switch-to-preset-pr',
+  ]);
+  assert.equal(draftRes.status, 0, `draft-upgrades failed: ${draftRes.stderr}`);
+  assert.equal(draftRes.json?.requiresApply, true);
+  assert.equal(draftRes.json?.requiresSkillSync, false);
+
+  const upgradedApply = runCli([
+    'apply',
+    '--cwd',
+    repoDir,
+    '--config',
+    upgradedDraftPath,
+    '--skip-skills',
+  ]);
+  assert.equal(upgradedApply.status, 0, `upgraded apply failed: ${upgradedApply.stderr}`);
+
+  const finalCfg = JSON.parse(
+    fs.readFileSync(path.join(repoDir, '.agents', 'reporig.json'), 'utf8'),
+  );
+  assert.equal(finalCfg.sdlc.preset, 'adversarial-zero-trust-pr');
+  assert.equal(finalCfg.sdlc.prGate, 'pr-green-then-test');
+  assert.equal(finalCfg.sdlc.prGateCustom, null);
+  assert.equal(
+    finalCfg.evaluatedUpgrades.includes('2026-12-22-pr-green-then-test-custom-migration'),
+    true,
+  );
+
+  const finalAgents = fs.readFileSync(path.join(repoDir, 'AGENTS.md'), 'utf8');
+  assert.match(
+    finalAgents,
+    /^7\. \*\*PR and merge gate:\*\* Push the feature branch and open a PR via GitHub MCP or `gh pr create` with step-by-step verification instructions in the description, wait for CI and automated PR review checks, fix any reported issues until all checks are green, then stop and notify the user for testing before merge; never merge without explicit user approval\. Confirm GitHub Actions checks pass\.$/m,
+  );
+
+  const check2 = runCli(['check-upgrades', '--cwd', repoDir]);
+  assert.equal(check2.status, 0);
+  assert.equal(check2.json?.hasRecommendations, false);
+});
+
 test('cli.mjs and cli-e2e.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     CLI_PATH,
