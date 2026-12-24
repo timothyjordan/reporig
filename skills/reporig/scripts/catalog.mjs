@@ -187,7 +187,10 @@ export const CURATED_SPINES = {
       notes: null,
     },
     includePaths: ['skills/**'],
-    excludePaths: ['skills/ce-riffrec-feedback-analysis/**'],
+    excludePaths: [
+      'skills/afg/**',
+      'skills/ce-riffrec-feedback-analysis/**',
+    ],
     stageSkills: {
       discoverySpec: ['ce-brainstorm', 'ce-ideate', 'ce-strategy', 'ce-prototype'],
       taskBreakdown: ['ce-plan'],
@@ -309,7 +312,7 @@ export const CURATED_SKILLS = {
       hasNoticeFile: false,
       notes: null,
     },
-    includePaths: [],
+    includePaths: ['skills/humanizer/**', 'SKILL.md'],
     excludePaths: [],
     skillNames: ['humanizer'],
     description:
@@ -372,12 +375,14 @@ export const CURATED_SKILLS = {
       'fix-layout-shift',
       'gestures',
       'improve-animations',
+      'interrupt-ui',
       'learn-taste',
       'mobile-native',
       'pick-ui-library',
       'prototype',
       'remove-animations',
       'review-animations',
+      'ui-research',
       'write-swift',
     ],
     description:
@@ -447,7 +452,7 @@ export const CURATED_SKILLS = {
       hasNoticeFile: false,
       notes: null,
     },
-    includePaths: [],
+    includePaths: ['skills/a14y/**'],
     excludePaths: [],
     skillNames: ['a14y'],
     description:

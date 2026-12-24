@@ -6,6 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+  CURATED_SKILLS,
+  CURATED_SPINES,
+} from '../skills/reporig/scripts/catalog.mjs';
+import {
   buildConfigFromPreset,
   validateConfig,
 } from '../skills/reporig/scripts/schema.mjs';
@@ -3431,6 +3435,218 @@ test('TJ-2277: retired Trail of Bits packs without explicit includePaths preserv
   assert.deepEqual(updated.packs[1].installedDirs, ['modern-python']);
   assert.equal(
     fs.existsSync(path.join(targetRepo, '.agents', 'skills', 'unrelated-skill')),
+    false,
+  );
+});
+
+test('TJ-2137 and TJ-2337: catalog path filters exclude afg, scope a14y, preserve humanizer fallback, and discover new emilkowalski skills', async (t) => {
+  // 1. EveryInc/compound-engineering-plugin excludes skills/afg/** and skills/ce-riffrec-feedback-analysis/**
+  const compoundRepo = createGitFixtureRepo(t, 'compound-eng-afg-', {
+    'skills/ce-brainstorm/SKILL.md':
+      '---\nname: ce-brainstorm\ndescription: Brainstorm\n---\n# Brainstorm\n',
+    'skills/afg/SKILL.md':
+      '---\nname: afg\ndescription: AFG workflow\n---\n# AFG\n',
+    'skills/ce-riffrec-feedback-analysis/SKILL.md':
+      '---\nname: ce-riffrec-feedback-analysis\ndescription: Feedback analysis\n---\n# Feedback\n',
+  });
+  const compoundEntry = CURATED_SPINES['EveryInc/compound-engineering-plugin'];
+  assert.deepEqual(
+    discoverSkillsInClone(compoundRepo.repoDir, {
+      includePaths: compoundEntry.includePaths,
+      excludePaths: compoundEntry.excludePaths,
+    }).map((s) => s.name),
+    ['ce-brainstorm'],
+  );
+
+  // 2. emilkowalski/skills discovers interrupt-ui and ui-research while excluding ask-emil and ask-sonner
+  const emilRepo = createGitFixtureRepo(t, 'emilkowalski-skills-', {
+    'skills/interrupt-ui/SKILL.md':
+      '---\nname: interrupt-ui\ndescription: Interruptible UI\n---\n# Interrupt UI\n',
+    'skills/ui-research/SKILL.md':
+      '---\nname: ui-research\ndescription: UI research\n---\n# UI Research\n',
+    'skills/ask-emil/SKILL.md':
+      '---\nname: ask-emil\ndescription: Ask Emil\n---\n# Ask Emil\n',
+    'skills/ask-sonner/SKILL.md':
+      '---\nname: ask-sonner\ndescription: Ask Sonner\n---\n# Ask Sonner\n',
+  });
+  const emilEntry = CURATED_SKILLS['emilkowalski/skills'];
+  assert.deepEqual(
+    discoverSkillsInClone(emilRepo.repoDir, {
+      includePaths: emilEntry.includePaths,
+      excludePaths: emilEntry.excludePaths,
+    }).map((s) => s.name),
+    ['interrupt-ui', 'ui-research'],
+  );
+
+  // 3. timothyjordan/a14y scopes strictly to skills/a14y/** and ignores .agents/skills/**
+  const a14yRepo = createGitFixtureRepo(t, 'a14y-scoped-', {
+    'skills/a14y/SKILL.md':
+      '---\nname: a14y\ndescription: Agent readability\n---\n# a14y\n',
+    'skills/other-skill/SKILL.md':
+      '---\nname: other-skill\ndescription: Other\n---\n# Other\n',
+    '.agents/skills/brainstorming/SKILL.md':
+      '---\nname: brainstorming\ndescription: Vendored\n---\n# Brainstorming\n',
+  });
+  const a14yEntry = CURATED_SKILLS['timothyjordan/a14y'];
+  assert.deepEqual(
+    discoverSkillsInClone(a14yRepo.repoDir, {
+      includePaths: a14yEntry.includePaths,
+      excludePaths: a14yEntry.excludePaths,
+      fallbackName: 'a14y',
+    }).map((s) => s.name),
+    ['a14y'],
+  );
+
+  const a14yHiddenOnlyDir = createTempDir(t, 'reporig-a14y-hidden-only-');
+  writeFiles(a14yHiddenOnlyDir, {
+    '.agents/skills/a14y/SKILL.md':
+      '---\nname: a14y\ndescription: Hidden a14y\n---\n# Hidden a14y\n',
+    '.agents/skills/other/SKILL.md':
+      '---\nname: other\ndescription: Hidden other\n---\n# Hidden other\n',
+  });
+  assert.deepEqual(
+    discoverSkillsInClone(a14yHiddenOnlyDir, {
+      includePaths: a14yEntry.includePaths,
+      excludePaths: a14yEntry.excludePaths,
+      fallbackName: 'a14y',
+    }),
+    [],
+    'Expected timothyjordan/a14y includePaths to ignore .agents/skills/** even without a workspace manifest',
+  );
+
+  // 4. blader/humanizer matches skills/humanizer/SKILL.md and preserves root SKILL.md fallback
+  const humanizerNestedRepo = createGitFixtureRepo(t, 'humanizer-nested-', {
+    'skills/humanizer/SKILL.md':
+      '---\nname: humanizer\ndescription: Nested humanizer\n---\n# Nested Humanizer\n',
+    'skills/other/SKILL.md':
+      '---\nname: other\ndescription: Unrelated skill\n---\n# Other\n',
+    '.agents/skills/vendored-extra/SKILL.md':
+      '---\nname: vendored-extra\ndescription: Vendored\n---\n# Vendored\n',
+  });
+  const humanizerRootRepo = createGitFixtureRepo(t, 'humanizer-root-', {
+    'SKILL.md':
+      '---\nname: humanizer\ndescription: Root humanizer\n---\n# Root Humanizer\n',
+    '.agents/skills/vendored-extra/SKILL.md':
+      '---\nname: vendored-extra\ndescription: Vendored\n---\n# Vendored\n',
+  });
+  const humanizerEntry = CURATED_SKILLS['blader/humanizer'];
+  assert.deepEqual(
+    discoverSkillsInClone(humanizerNestedRepo.repoDir, {
+      includePaths: humanizerEntry.includePaths,
+      excludePaths: humanizerEntry.excludePaths,
+      fallbackName: 'humanizer',
+    }).map((s) => s.name),
+    ['humanizer'],
+  );
+  assert.deepEqual(
+    discoverSkillsInClone(humanizerRootRepo.repoDir, {
+      includePaths: humanizerEntry.includePaths,
+      excludePaths: humanizerEntry.excludePaths,
+      fallbackName: 'humanizer',
+    }).map((s) => s.name),
+    ['humanizer'],
+  );
+
+  // 5. End-to-end syncSkillPacks applies catalog defaults when pack config omits includePaths/excludePaths
+  const targetNested = createTempDir(t, 'reporig-catalog-sync-nested-');
+  const cfgNested = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'EveryInc/compound-engineering-plugin',
+            url: compoundRepo.url,
+            kind: 'spine',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+          {
+            source: 'emilkowalski/skills',
+            url: emilRepo.url,
+            kind: 'craft',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+          {
+            source: 'timothyjordan/a14y',
+            url: a14yRepo.url,
+            kind: 'craft',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+          {
+            source: 'blader/humanizer',
+            url: humanizerNestedRepo.url,
+            kind: 'craft',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+        ],
+        spinePrecedence: null,
+        thirdPartyNotices: 'none',
+      },
+    }),
+  ).value;
+
+  const syncedNested = await syncSkillPacks({ cwd: targetNested, config: cfgNested });
+  assert.deepEqual(syncedNested.packs[0].installedDirs, ['ce-brainstorm']);
+  assert.deepEqual(syncedNested.packs[1].installedDirs, ['interrupt-ui', 'ui-research']);
+  assert.deepEqual(syncedNested.packs[2].installedDirs, ['a14y']);
+  assert.deepEqual(syncedNested.packs[3].installedDirs, ['humanizer']);
+  for (const excluded of [
+    'afg',
+    'ce-riffrec-feedback-analysis',
+    'ask-emil',
+    'ask-sonner',
+    'other-skill',
+    'other',
+    'brainstorming',
+    'vendored-extra',
+  ]) {
+    assert.equal(
+      fs.existsSync(path.join(targetNested, '.agents', 'skills', excluded)),
+      false,
+      `Expected ${excluded} not to be installed`,
+    );
+  }
+  assert.match(
+    fs.readFileSync(path.join(targetNested, '.agents', 'skills', 'humanizer', 'SKILL.md'), 'utf8'),
+    /Nested Humanizer/,
+  );
+
+  // 6. End-to-end syncSkillPacks falls back to root SKILL.md for blader/humanizer when skills/humanizer is absent
+  const targetRoot = createTempDir(t, 'reporig-catalog-sync-root-');
+  const cfgRoot = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'blader/humanizer',
+            url: humanizerRootRepo.url,
+            kind: 'craft',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+        ],
+        spinePrecedence: null,
+        thirdPartyNotices: 'none',
+      },
+    }),
+  ).value;
+
+  const syncedRoot = await syncSkillPacks({ cwd: targetRoot, config: cfgRoot });
+  assert.deepEqual(syncedRoot.packs[0].installedDirs, ['humanizer']);
+  assert.match(
+    fs.readFileSync(path.join(targetRoot, '.agents', 'skills', 'humanizer', 'SKILL.md'), 'utf8'),
+    /Root Humanizer/,
+  );
+  assert.equal(
+    fs.existsSync(path.join(targetRoot, '.agents', 'skills', 'vendored-extra')),
     false,
   );
 });
