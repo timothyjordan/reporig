@@ -106,11 +106,12 @@ Present the curated spine and craft/verification catalog using smart defaults fr
   3. **PostgreSQL choice (when `stackSignals.hasPostgres` is `true`, offer the choice between both packs or `none`):**
      1. `supabase/agent-skills#postgres-best-practices` (`kind: "craft"`, **Recommended default** when `stackSignals.hasPostgres` is `true`): Pure PostgreSQL indexing, query tuning, connection pooling, locking, and schema design (excludes Supabase BaaS SDK skill).
      2. `microsoft/postgres-skills#postgresql-best-practices` (`kind: "craft"`, opt-in alternative when `stackSignals.hasPostgres` is `true`): Deep 33-reference PostgreSQL DDL, partitioning, JSONB, RLS, pgvector, and vacuuming guide.
-  4. `samber/cc-skills-golang` (`kind: "craft"`, default ON when `languages` includes `"go"`): Idiomatic Go concurrency, context propagation, error handling, benchmarks, and testing.
-  5. `morganlinton/BeautifulRust` (`kind: "craft"`, default ON when `languages` includes `"rust"`): Idiomatic Rust ownership, error modeling, unsafe invariants, and review checklists.
-  6. `callstackincubator/agent-skills` (`kind: "craft"`, default ON when `stackSignals.hasReactNative` is `true`): React Native New Architecture rendering, list performance, and navigation patterns.
-  7. `AvdLee/SwiftUI-Agent-Skill` (`kind: "craft"`, default ON when `stackSignals.hasSwift` is `true`): SwiftUI Observation state flow, view identity, and Swift 6 concurrency safety.
-  8. Custom GitHub `<owner>/<repo>` or git URL write-in (`kind: "verification"`, `"craft"`, or `"custom"`), including any cloud-provider or platform-specific packs wanted by the team.
+  4. `astral-sh/agent-plugins` (`kind: "craft"`, default ON when `languages` includes `"python"`, dual-licensed `Apache-2.0 OR MIT`): Official Astral Python workflow skills for `uv` package management, `ruff` linting and formatting, and `ty` type checking.
+  5. `samber/cc-skills-golang` (`kind: "craft"`, default ON when `languages` includes `"go"`): Idiomatic Go concurrency, context propagation, error handling, benchmarks, and testing.
+  6. `morganlinton/BeautifulRust` (`kind: "craft"`, default ON when `languages` includes `"rust"`): Idiomatic Rust ownership, error modeling, unsafe invariants, and review checklists.
+  7. `callstackincubator/agent-skills` (`kind: "craft"`, default ON when `stackSignals.hasReactNative` is `true`): React Native New Architecture rendering, list performance, and navigation patterns.
+  8. `AvdLee/SwiftUI-Agent-Skill` (`kind: "craft"`, default ON when `stackSignals.hasSwift` is `true`): SwiftUI Observation state flow, view identity, and Swift 6 concurrency safety.
+  9. Custom GitHub `<owner>/<repo>` or git URL write-in (`kind: "verification"`, `"craft"`, or `"custom"`), including any cloud-provider or platform-specific packs wanted by the team.
 
 ### Stage 2: SDLC Profile Preset and Mandatory PR Gate
 

@@ -917,6 +917,11 @@ test('skills/reporig/SKILL.md and README.md stay neutral, omit em-dash setup cal
     'Expected README.md to list curated timothyjordan/testbotpro pack',
   );
   assert.equal(
+    readme.includes('astral-sh/agent-plugins'),
+    true,
+    'Expected README.md to list curated astral-sh/agent-plugins pack',
+  );
+  assert.equal(
     /no em dashes/i.test(skillMd),
     false,
     'Expected skills/reporig/SKILL.md not to include "no em dashes" setup callouts',

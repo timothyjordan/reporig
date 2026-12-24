@@ -25,6 +25,10 @@ import {
   renderThirdPartyNotices,
   writePerSkillLicenseFiles,
 } from '../skills/reporig/scripts/licenses.mjs';
+import {
+  CURATED_SKILLS,
+  CURATED_SPINES,
+} from '../skills/reporig/scripts/catalog.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LICENSES_MODULE_PATH = path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'licenses.mjs');
@@ -1447,6 +1451,116 @@ test('TJ-2277 review fixes: verbatim GNU/MPL texts, weak-copyleft/unlicensed/bid
     'acme/ccbysa-pack',
   );
   assert.equal(ccBySaInGpl3.status, 'compatible');
+});
+
+test('TJ-2338: astral-sh/agent-plugins dual Apache-2.0 OR MIT license is permissive with zero catalog compatibility warnings', () => {
+  const astralEntry = CURATED_SKILLS['astral-sh/agent-plugins'];
+  assert.ok(astralEntry, 'Expected astral-sh/agent-plugins in CURATED_SKILLS');
+  assert.equal(astralEntry.license.spdx, 'Apache-2.0 OR MIT');
+  assert.equal(classifyLicenseFamily(astralEntry.license.spdx), 'permissive');
+  assert.equal(isOpenSourceSpdx(astralEntry.license.spdx), true);
+
+  const hosts = [
+    { spdx: 'MIT', source: 'LICENSE', isOpenSource: true },
+    { spdx: 'Apache-2.0', source: 'LICENSE', isOpenSource: true },
+    { spdx: 'GPL-2.0-only', source: 'LICENSE', isOpenSource: true },
+    { spdx: 'GPL-3.0-only', source: 'LICENSE', isOpenSource: true },
+    { spdx: 'unlicensed', source: 'none', isOpenSource: false },
+    { spdx: 'proprietary', source: 'LICENSE', isOpenSource: false },
+  ];
+
+  for (const host of hosts) {
+    const compat = evaluateLicenseCompatibility(
+      host,
+      astralEntry.license,
+      astralEntry.source,
+    );
+    assert.notEqual(
+      compat.status,
+      'incompatible',
+      `Expected astral-sh/agent-plugins to be compatible with ${host.spdx}`,
+    );
+    assert.notEqual(
+      compat.status,
+      'warning',
+      `Expected zero warnings for astral-sh/agent-plugins on ${host.spdx}`,
+    );
+    assert.equal(isPackCompatibleForDefault(host, astralEntry), true);
+
+    const advisories = evaluateCatalogCompatibility(
+      host,
+      CURATED_SPINES,
+      CURATED_SKILLS,
+    );
+    assert.equal(
+      advisories.some((a) => a.source === 'astral-sh/agent-plugins'),
+      false,
+      `Expected zero catalog advisories for astral-sh/agent-plugins on ${host.spdx}`,
+    );
+  }
+
+  withTempDir('reporig-tj2338-astral-license-', (cloneDir) => {
+    const astralMitText = [
+      'MIT License',
+      '',
+      'Copyright (c) 2025-2026 Astral Software Inc.',
+      'Copyright (c) 2026 OpenAI',
+      '',
+      'Permission is hereby granted, free of charge, to any person obtaining a copy',
+      'of this software and associated documentation files (the "Software"), to deal',
+      'in the Software without restriction, including without limitation the rights',
+      'to use, copy, modify, merge, publish, distribute, sublicense, and/or sell',
+      'copies of the Software.',
+    ].join('\n');
+
+    writeFiles(cloneDir, {
+      'LICENSE-APACHE': APACHE_TEXT,
+      'LICENSE-MIT': astralMitText,
+      'plugins/astral/skills/ruff/SKILL.md': '---\nname: ruff\n---\n',
+      'plugins/astral/skills/ty/SKILL.md': '---\nname: ty\n---\n',
+      'plugins/astral/skills/uv/SKILL.md': '---\nname: uv\n---\n',
+    });
+
+    const inspected = inspectUpstreamPackLicense(cloneDir, {
+      skillSourceDirs: [
+        'plugins/astral/skills/ruff',
+        'plugins/astral/skills/ty',
+        'plugins/astral/skills/uv',
+      ],
+    });
+    assert.equal(inspected.metadata.spdx, 'Apache-2.0 OR MIT');
+    assert.equal(inspected.metadata.licenseFile, 'LICENSE-APACHE');
+    assert.equal(inspected.metadata.noticeFile, null);
+    assert.match(inspected.metadata.copyright ?? '', /Astral Software Inc\./);
+    assert.match(inspected.metadata.copyright ?? '', /OpenAI/);
+    assert.equal(inspected.uncoveredSkillDirs.length, 0);
+
+    const rendered = renderThirdPartyNotices({
+      entries: [
+        {
+          source: 'astral-sh/agent-plugins',
+          url: astralEntry.url,
+          commitSha: '0123456789abcdef0123456789abcdef01234567',
+          installedDirs: ['ruff', 'ty', 'uv'],
+          license: inspected.metadata,
+          licenseText: inspected.licenseText,
+          noticeText: inspected.noticeText,
+        },
+      ],
+    });
+    const parsed = parseThirdPartyNoticesFile(rendered);
+    assert.equal(parsed.isManaged, true);
+    assert.equal(parsed.hasModificationDisclosure, true);
+    assert.deepEqual(parsed.summaryRows.get('astral-sh/agent-plugins'), {
+      shortSha: '0123456',
+      installedDirs: ['ruff', 'ty', 'uv'],
+      licenseLabel: 'Apache-2.0 OR MIT',
+    });
+    const section = parsed.packSections.get('astral-sh/agent-plugins');
+    assert.ok(section?.licenseText?.includes('=== LICENSE-APACHE (Apache-2.0) ==='));
+    assert.ok(section?.licenseText?.includes('=== LICENSE-MIT (MIT) ==='));
+    assert.equal(section?.noticeText, null);
+  });
 });
 
 test('licenses.mjs and licenses.test.mjs obey prose hygiene rules', () => {

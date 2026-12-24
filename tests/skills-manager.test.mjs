@@ -3651,6 +3651,143 @@ test('TJ-2137 and TJ-2337: catalog path filters exclude afg, scope a14y, preserv
   );
 });
 
+test('TJ-2338: discoverSkillsInClone and syncSkillPacks handle astral-sh/agent-plugins layout and dual Apache-2.0 OR MIT notices', async (t) => {
+  const astralApacheText = [
+    '                                 Apache License',
+    '                           Version 2.0, January 2004',
+    '                        http://www.apache.org/licenses/',
+    '',
+    '   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION',
+  ].join('\n');
+  const astralMitText = [
+    'MIT License',
+    '',
+    'Copyright (c) 2025-2026 Astral Software Inc.',
+    'Copyright (c) 2026 OpenAI',
+    '',
+    'Permission is hereby granted, free of charge, to any person obtaining a copy',
+    'of this software and associated documentation files (the "Software"), to deal',
+    'in the Software without restriction, including without limitation the rights',
+    'to use, copy, modify, merge, publish, distribute, sublicense, and/or sell',
+    'copies of the Software.',
+  ].join('\n');
+
+  const astralRepo = createGitFixtureRepo(t, 'astral-agent-plugins-', {
+    'LICENSE-APACHE': `${astralApacheText}\n`,
+    'LICENSE-MIT': `${astralMitText}\n`,
+    'plugins/astral/plugin.json': '{"name":"astral"}\n',
+    'plugins/astral/skills/ruff/SKILL.md':
+      '---\nname: ruff\ndescription: Guide for using ruff.\n---\n# ruff\n',
+    'plugins/astral/skills/ty/SKILL.md':
+      '---\nname: ty\ndescription: Guide for using ty.\n---\n# ty\n',
+    'plugins/astral/skills/uv/SKILL.md':
+      '---\nname: uv\ndescription: Guide for using uv.\n---\n# uv\n',
+    'scripts/sync-manifests.py': 'print("manifest sync")\n',
+  });
+
+  const catalogEntry = CURATED_SKILLS['astral-sh/agent-plugins'];
+  const discovered = discoverSkillsInClone(astralRepo.repoDir, {
+    includePaths: catalogEntry.includePaths,
+    excludePaths: catalogEntry.excludePaths,
+  });
+  assert.deepEqual(
+    discovered.map((s) => s.name),
+    ['ruff', 'ty', 'uv'],
+  );
+
+  // 1. file mode generates .agents/THIRD_PARTY_NOTICES.md with Apache-2.0 OR MIT and both texts
+  const fileTarget = createTempDir(t, 'reporig-astral-file-target-');
+  const fileCfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'astral-sh/agent-plugins',
+            url: astralRepo.url,
+            kind: 'craft',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+        ],
+        spinePrecedence: null,
+        thirdPartyNotices: 'file',
+      },
+    }),
+  ).value;
+
+  const syncedFile = await syncSkillPacks({ cwd: fileTarget, config: fileCfg });
+  assert.deepEqual(syncedFile.packs[0].installedDirs, ['ruff', 'ty', 'uv']);
+  assert.equal(syncedFile.packs[0].license?.spdx, 'Apache-2.0 OR MIT');
+  assert.equal(syncedFile.packs[0].license?.licenseFile, 'LICENSE-APACHE');
+  assert.equal(syncedFile.packs[0].license?.noticeFile, null);
+  assert.match(
+    syncedFile.packs[0].license?.copyright ?? '',
+    /Astral Software Inc\./,
+  );
+  assert.match(syncedFile.packs[0].license?.copyright ?? '', /OpenAI/);
+
+  for (const skillName of ['ruff', 'ty', 'uv']) {
+    const mdPath = path.join(fileTarget, '.agents', 'skills', skillName, 'SKILL.md');
+    assert.equal(fs.existsSync(mdPath), true, `Expected installed ${skillName}/SKILL.md`);
+    assert.equal(hasMetadataInternal(fs.readFileSync(mdPath, 'utf8')), true);
+  }
+
+  const noticesMd = fs.readFileSync(
+    path.join(fileTarget, '.agents', 'THIRD_PARTY_NOTICES.md'),
+    'utf8',
+  );
+  assert.ok(noticesMd.includes('| `astral-sh/agent-plugins` |'));
+  assert.ok(noticesMd.includes('`ruff`, `ty`, `uv` | Apache-2.0 OR MIT |'));
+  assert.ok(noticesMd.includes('=== LICENSE-APACHE (Apache-2.0) ==='));
+  assert.ok(noticesMd.includes('=== LICENSE-MIT (MIT) ==='));
+  const fileDrift = checkThirdPartyNoticesDrift(fileTarget, {
+    ...fileCfg,
+    skills: { ...fileCfg.skills, packs: syncedFile.packs },
+  });
+  assert.equal(fileDrift.drifted, false, `Unexpected notice drift: ${fileDrift.reasons.join('; ')}`);
+
+  // 2. per-skill mode copies both LICENSE-APACHE and LICENSE-MIT into each skill folder
+  const perSkillTarget = createTempDir(t, 'reporig-astral-perskill-target-');
+  const perSkillCfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      skills: {
+        packs: [
+          {
+            source: 'astral-sh/agent-plugins',
+            url: astralRepo.url,
+            kind: 'craft',
+            installedDirs: [],
+            commitSha: null,
+            installedAt: null,
+          },
+        ],
+        spinePrecedence: null,
+        thirdPartyNotices: 'per-skill',
+      },
+    }),
+  ).value;
+
+  const syncedPerSkill = await syncSkillPacks({ cwd: perSkillTarget, config: perSkillCfg });
+  assert.deepEqual(syncedPerSkill.packs[0].installedDirs, ['ruff', 'ty', 'uv']);
+  for (const skillName of ['ruff', 'ty', 'uv']) {
+    const skillDir = path.join(perSkillTarget, '.agents', 'skills', skillName);
+    const apacheOut = fs.readFileSync(path.join(skillDir, 'LICENSE-APACHE'), 'utf8');
+    const mitOut = fs.readFileSync(path.join(skillDir, 'LICENSE-MIT'), 'utf8');
+    assert.ok(apacheOut.includes('Apache License'));
+    assert.ok(mitOut.includes('Astral Software Inc.'));
+  }
+  const perSkillDrift = checkThirdPartyNoticesDrift(perSkillTarget, {
+    ...perSkillCfg,
+    skills: { ...perSkillCfg.skills, packs: syncedPerSkill.packs },
+  });
+  assert.equal(
+    perSkillDrift.drifted,
+    false,
+    `Unexpected per-skill drift: ${perSkillDrift.reasons.join('; ')}`,
+  );
+});
+
 test('skills-manager.mjs and skills-manager.test.mjs contain zero em dashes and zero spaced hyphens', () => {
   const files = [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'skills-manager.mjs'),
