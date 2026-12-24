@@ -97,6 +97,17 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
       `Expected addyosmani/agent-skills stageSkills.${stage} to include ${skill}`,
     );
   }
+  assert.deepEqual(
+    CURATED_SPINES['EveryInc/compound-engineering-plugin'].excludePaths,
+    ['skills/afg/**', 'skills/ce-riffrec-feedback-analysis/**'],
+  );
+  for (const stage of [...SPINE_STAGES, 'utility']) {
+    assert.equal(
+      CURATED_SPINES['EveryInc/compound-engineering-plugin'].stageSkills[stage].includes('afg'),
+      false,
+      `Expected EveryInc/compound-engineering-plugin stageSkills.${stage} to exclude afg`,
+    );
+  }
 
   for (const [source, spine] of Object.entries(CURATED_SPINES)) {
     assert.equal(spine.source, source);
@@ -150,10 +161,25 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
   assert.equal(catalogMod.matchesCatalogCondition('hasJsTs', { languages: ['js-ts'] }), true);
   assert.equal(catalogMod.matchesCatalogCondition('hasJsTs', { languages: ['go'] }), false);
   assert.equal(catalogMod.matchesCatalogCondition('hasJsTs', {}), false);
-  assert.equal(
-    CURATED_SKILLS['emilkowalski/skills'].skillNames.includes('fix-layout-shift'),
-    true,
+  for (const skillName of ['fix-layout-shift', 'interrupt-ui', 'ui-research']) {
+    assert.equal(
+      CURATED_SKILLS['emilkowalski/skills'].skillNames.includes(skillName),
+      true,
+      `Expected emilkowalski/skills skillNames to include ${skillName}`,
+    );
+  }
+  assert.deepEqual(
+    CURATED_SKILLS['emilkowalski/skills'].skillNames,
+    [...CURATED_SKILLS['emilkowalski/skills'].skillNames].sort(),
+    'Expected emilkowalski/skills skillNames to remain alphabetically sorted',
   );
+  assert.deepEqual(CURATED_SKILLS['timothyjordan/a14y'].includePaths, [
+    'skills/a14y/**',
+  ]);
+  assert.deepEqual(CURATED_SKILLS['blader/humanizer'].includePaths, [
+    'skills/humanizer/**',
+    'SKILL.md',
+  ]);
   assert.deepEqual(CURATED_SKILLS['pbakaus/impeccable'].includePaths, [
     '.agents/skills/impeccable/**',
     '.claude/skills/impeccable/**',
