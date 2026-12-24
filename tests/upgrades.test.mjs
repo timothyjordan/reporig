@@ -1210,12 +1210,19 @@ test('TJ-2277: evaluateRepoUpgrades surfaces incompatible pack, missing license,
     assert.match(incompatVeto.rationale, /CC-BY-SA-4\.0/);
     assert.match(incompatVeto.rationale, /metadata\.internal: true/);
 
-    // Retired ShareAlike Python pack (trailofbits/skills#modern-python) must NOT be recommended
+    // Retired ShareAlike Python pack (trailofbits/skills#modern-python) must NOT be recommended,
+    // while dual-licensed permissive astral-sh/agent-plugins IS recommended on Python repos
     assert.equal(
       eval1.vetoItems.some(
         (i) => i.id === 'signal:curated-skill:trailofbits/skills#modern-python',
       ),
       false,
+    );
+    assert.equal(
+      eval1.vetoItems.some(
+        (i) => i.id === 'signal:curated-skill:astral-sh/agent-plugins',
+      ),
+      true,
     );
 
     // Questionnaire items for third-party notices setup and unlicensed pack
@@ -1228,7 +1235,7 @@ test('TJ-2277: evaluateRepoUpgrades surfaces incompatible pack, missing license,
     );
     assert.ok(missingLicQ, 'Expected license:missing questionnaire');
 
-    // Drafting removes trailofbits/skills#appsec, keeps acknowledged unlicensed pack, and enables file notices
+    // Drafting removes trailofbits/skills#appsec, keeps acknowledged unlicensed pack, adds astral-sh/agent-plugins, and enables file notices
     const drafted = draftUpgradedConfig({
       cwd: tmp,
       rawConfigObject: config,
@@ -1245,7 +1252,7 @@ test('TJ-2277: evaluateRepoUpgrades surfaces incompatible pack, missing license,
     assert.equal(drafted.config.skills.thirdPartyNotices, 'file');
     assert.deepEqual(
       drafted.config.skills.packs.map((p) => p.source),
-      ['acme/unlicensed-pack'],
+      ['acme/unlicensed-pack', 'astral-sh/agent-plugins'],
     );
 
     // Now when thirdPartyNotices is "file" without .agents/THIRD_PARTY_NOTICES.md on disk, drift:third-party-notices fires
@@ -1828,6 +1835,96 @@ test('TJ-2361: matchesPrGreenThenTestCustomGate and 2026-12-22-pr-green-then-tes
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('TJ-2338: astral-sh/agent-plugins fires veto signal on Python repos including GPL-2.0-only and surfaces in availableOptionalPacks when declined', () => {
+  const baseEvaluated = [
+    ...UPGRADE_ADVISORIES.map((a) => a.id),
+    'signal:curated-skill:cloudflare/security-audit-skill',
+    'signal:curated-skill:blader/humanizer',
+    'signal:curated-skill:vercel-labs/agent-skills#writing-guidelines',
+  ];
+
+  const cfg = validateConfig(
+    buildConfigFromPreset('lightweight', {
+      reporigVersion: REPORIG_VERSION,
+      evaluatedUpgrades: baseEvaluated,
+      skills: {
+        packs: [],
+        spinePrecedence: null,
+        thirdPartyNotices: 'none',
+      },
+    }),
+  ).value;
+
+  // 1. Python repo (even GPL-2.0-only) triggers signal:curated-skill:astral-sh/agent-plugins
+  const pyGplEval = evaluateRepoUpgrades({
+    cwd: null,
+    rawConfigObject: cfg,
+    config: cfg,
+    inspection: {
+      languages: ['python'],
+      license: { spdx: 'GPL-2.0-only', source: 'LICENSE', isOpenSource: true },
+      commands: {},
+    },
+  });
+  const pyVeto = pyGplEval.vetoItems.find(
+    (i) => i.id === 'signal:curated-skill:astral-sh/agent-plugins',
+  );
+  assert.ok(pyVeto, 'Expected signal:curated-skill:astral-sh/agent-plugins on GPL-2.0-only Python repo');
+  assert.equal(pyVeto.requiresSkillSync, true);
+
+  // 2. Non-Python repo does NOT trigger the signal or list astral-sh/agent-plugins as optional
+  const goEval = evaluateRepoUpgrades({
+    cwd: null,
+    rawConfigObject: cfg,
+    config: cfg,
+    inspection: {
+      languages: ['go'],
+      license: { spdx: 'MIT', source: 'LICENSE', isOpenSource: true },
+      commands: {},
+    },
+  });
+  assert.equal(
+    goEval.vetoItems.some(
+      (i) => i.id === 'signal:curated-skill:astral-sh/agent-plugins',
+    ),
+    false,
+  );
+  assert.equal(
+    goEval.availableOptionalPacks.some(
+      (p) => p.source === 'astral-sh/agent-plugins',
+    ),
+    false,
+  );
+
+  // 3. When declined on a Python repo, astral-sh/agent-plugins appears in availableOptionalPacks with previouslyDeclined: true
+  const declinedCfg = validateConfig({
+    ...cfg,
+    evaluatedUpgrades: [
+      ...baseEvaluated,
+      'signal:curated-skill:astral-sh/agent-plugins',
+    ],
+  }).value;
+  const declinedEval = evaluateRepoUpgrades({
+    cwd: null,
+    rawConfigObject: declinedCfg,
+    config: declinedCfg,
+    inspection: {
+      languages: ['python'],
+      license: { spdx: 'MIT', source: 'LICENSE', isOpenSource: true },
+      commands: {},
+    },
+  });
+  assert.equal(declinedEval.hasRecommendations, false);
+  const optPack = declinedEval.availableOptionalPacks.find(
+    (p) => p.source === 'astral-sh/agent-plugins',
+  );
+  assert.ok(optPack, 'Expected declined astral-sh/agent-plugins in availableOptionalPacks');
+  assert.equal(optPack.previouslyDeclined, true);
+  assert.equal(optPack.license?.spdx, 'Apache-2.0 OR MIT');
+  assert.equal(optPack.licenseCompatibility.status, 'notice');
+  assert.equal(optPack.licenseCompatibility.code, 'permissive-attribution');
 });
 
 test('upgrades.mjs and upgrades.test.mjs obey prose hygiene (no em dashes or spaced hyphens)', () => {

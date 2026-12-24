@@ -144,6 +144,7 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     'vercel-labs/agent-skills#react-web',
     'supabase/agent-skills#postgres-best-practices',
     'microsoft/postgres-skills#postgresql-best-practices',
+    'astral-sh/agent-plugins',
     'samber/cc-skills-golang',
     'morganlinton/BeautifulRust',
     'callstackincubator/agent-skills',
@@ -158,9 +159,27 @@ test('catalog exports exact constants, spines, skills, presets, harnesses, and p
     'SKILL.md',
   ]);
   assert.deepEqual(CURATED_SKILLS['timothyjordan/testbotpro'].skillNames, ['testbotpro']);
+  assert.equal(CURATED_SKILLS['astral-sh/agent-plugins'].url, 'https://github.com/astral-sh/agent-plugins.git');
+  assert.equal(CURATED_SKILLS['astral-sh/agent-plugins'].kind, 'craft');
+  assert.equal(CURATED_SKILLS['astral-sh/agent-plugins'].tier, 2);
+  assert.equal(CURATED_SKILLS['astral-sh/agent-plugins'].suggestWhen, 'hasPython');
+  assert.equal(CURATED_SKILLS['astral-sh/agent-plugins'].defaultWhen, 'hasPython');
+  assert.equal(CURATED_SKILLS['astral-sh/agent-plugins'].choiceGroup, null);
+  assert.deepEqual(CURATED_SKILLS['astral-sh/agent-plugins'].includePaths, [
+    'plugins/astral/skills/**',
+  ]);
+  assert.deepEqual(CURATED_SKILLS['astral-sh/agent-plugins'].excludePaths, []);
+  assert.deepEqual(CURATED_SKILLS['astral-sh/agent-plugins'].skillNames, [
+    'ruff',
+    'ty',
+    'uv',
+  ]);
   assert.equal(catalogMod.matchesCatalogCondition('hasJsTs', { languages: ['js-ts'] }), true);
   assert.equal(catalogMod.matchesCatalogCondition('hasJsTs', { languages: ['go'] }), false);
   assert.equal(catalogMod.matchesCatalogCondition('hasJsTs', {}), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasPython', { languages: ['python'] }), true);
+  assert.equal(catalogMod.matchesCatalogCondition('hasPython', { languages: ['go'] }), false);
+  assert.equal(catalogMod.matchesCatalogCondition('hasPython', {}), false);
   for (const skillName of ['fix-layout-shift', 'interrupt-ui', 'ui-research']) {
     assert.equal(
       CURATED_SKILLS['emilkowalski/skills'].skillNames.includes(skillName),
@@ -1084,6 +1103,9 @@ test('TJ-2277: catalog includes license metadata and schema validates thirdParty
   assert.equal(catalogMod.CURATED_SKILLS['timothyjordan/testbotpro'].license.spdx, 'Apache-2.0');
   assert.equal(catalogMod.CURATED_SKILLS['timothyjordan/testbotpro'].license.hasLicenseFile, true);
   assert.equal(catalogMod.CURATED_SKILLS['timothyjordan/testbotpro'].license.hasNoticeFile, true);
+  assert.equal(catalogMod.CURATED_SKILLS['astral-sh/agent-plugins'].license.spdx, 'Apache-2.0 OR MIT');
+  assert.equal(catalogMod.CURATED_SKILLS['astral-sh/agent-plugins'].license.hasLicenseFile, true);
+  assert.equal(catalogMod.CURATED_SKILLS['astral-sh/agent-plugins'].license.hasNoticeFile, false);
 
   const defaultCfg = buildConfigFromPreset('lightweight');
   assert.equal(defaultCfg.skills.thirdPartyNotices, 'none');

@@ -599,6 +599,28 @@ export const CURATED_SKILLS = {
     description:
       'Comprehensive PostgreSQL DDL, partitioning, JSONB, RLS, pgvector, vacuuming, and SQL tuning reference.',
   },
+  'astral-sh/agent-plugins': {
+    source: 'astral-sh/agent-plugins',
+    url: 'https://github.com/astral-sh/agent-plugins.git',
+    label: 'Astral Python Tooling (astral-sh/agent-plugins)',
+    kind: 'craft',
+    tier: 2,
+    suggestWhen: 'hasPython',
+    defaultWhen: 'hasPython',
+    choiceGroup: null,
+    license: {
+      spdx: 'Apache-2.0 OR MIT',
+      hasLicenseFile: true,
+      hasNoticeFile: false,
+      notes:
+        'Dual-licensed under Apache-2.0 or MIT (root LICENSE-APACHE and LICENSE-MIT files).',
+    },
+    includePaths: ['plugins/astral/skills/**'],
+    excludePaths: [],
+    skillNames: ['ruff', 'ty', 'uv'],
+    description:
+      'Official Astral Python workflow skills for uv package management, ruff linting and formatting, and ty type checking.',
+  },
   'samber/cc-skills-golang': {
     source: 'samber/cc-skills-golang',
     url: 'https://github.com/samber/cc-skills-golang.git',

@@ -573,6 +573,7 @@ test('preset smart defaults adapt to non-JS backend repos and Playwright script 
       'cloudflare/security-audit-skill',
       'blader/humanizer',
       'vercel-labs/agent-skills#writing-guidelines',
+      'astral-sh/agent-plugins',
     ],
   );
 
@@ -3586,6 +3587,87 @@ test('TJ-2361: check-upgrades, draft-upgrades, and apply --skip-skills migrate c
   const check2 = runCli(['check-upgrades', '--cwd', repoDir]);
   assert.equal(check2.status, 0);
   assert.equal(check2.json?.hasRecommendations, false);
+});
+
+test('TJ-2338: Python repo inspect and preset pre-select astral-sh/agent-plugins with zero license advisories across MIT and GPL-2.0-only hosts', (t) => {
+  // 1. MIT Python repo detects python, emits zero catalog advisories for astral-sh/agent-plugins, and pre-selects it in preset
+  const mitPyRepo = createTempDir(t, 'reporig-tj2338-py-mit-');
+  writeFiles(mitPyRepo, {
+    'pyproject.toml': [
+      '[project]',
+      'name = "py-mit-app"',
+      'version = "0.1.0"',
+      'license = "MIT"',
+    ].join('\n'),
+    'src/app.py': 'def main() -> int:\n    return 0\n',
+  });
+
+  const mitInspect = runCli(['inspect', '--cwd', mitPyRepo]);
+  assert.equal(mitInspect.status, 0, `inspect failed: ${mitInspect.stderr}`);
+  assert.ok(mitInspect.json.languages.includes('python'));
+  assert.equal(mitInspect.json.license.spdx, 'MIT');
+  assert.equal(
+    mitInspect.json.catalogLicenseAdvisories.some(
+      (a) => a.source === 'astral-sh/agent-plugins',
+    ),
+    false,
+  );
+
+  const mitPreset = runCli(['preset', '--id', 'spec-driven', '--cwd', mitPyRepo]);
+  assert.equal(mitPreset.status, 0, `preset failed: ${mitPreset.stderr}`);
+  const astralPack = mitPreset.json.skills.packs.find(
+    (p) => p.source === 'astral-sh/agent-plugins',
+  );
+  assert.ok(astralPack, 'Expected MIT Python repo preset to include astral-sh/agent-plugins');
+  assert.equal(astralPack.kind, 'craft');
+  assert.equal(astralPack.url, 'https://github.com/astral-sh/agent-plugins.git');
+  assert.equal(
+    mitPreset.json.evaluatedUpgrades.includes('signal:curated-skill:astral-sh/agent-plugins'),
+    true,
+  );
+
+  // 2. GPL-2.0-only Python repo STILL pre-selects dual-licensed Apache-2.0 OR MIT astral-sh/agent-plugins with zero advisories
+  const gplPyRepo = createTempDir(t, 'reporig-tj2338-py-gpl2-');
+  writeFiles(gplPyRepo, {
+    'pyproject.toml': [
+      '[project]',
+      'name = "py-gpl2-app"',
+      'version = "0.1.0"',
+      'license = "GPL-2.0-only"',
+    ].join('\n'),
+    'src/app.py': 'def main() -> int:\n    return 0\n',
+  });
+
+  const gplInspect = runCli(['inspect', '--cwd', gplPyRepo]);
+  assert.equal(gplInspect.status, 0, `gpl inspect failed: ${gplInspect.stderr}`);
+  assert.equal(gplInspect.json.license.spdx, 'GPL-2.0-only');
+  assert.equal(
+    gplInspect.json.catalogLicenseAdvisories.some(
+      (a) => a.source === 'astral-sh/agent-plugins',
+    ),
+    false,
+  );
+
+  const gplPreset = runCli(['preset', '--id', 'spec-driven', '--cwd', gplPyRepo]);
+  assert.equal(gplPreset.status, 0, `gpl preset failed: ${gplPreset.stderr}`);
+  assert.equal(
+    gplPreset.json.skills.packs.some((p) => p.source === 'astral-sh/agent-plugins'),
+    true,
+    'Expected GPL-2.0-only Python repo preset to include dual-licensed astral-sh/agent-plugins',
+  );
+
+  // 3. Non-Python repo omits astral-sh/agent-plugins from preset
+  const goRepo = createTempDir(t, 'reporig-tj2338-go-only-');
+  writeFiles(goRepo, {
+    'go.mod': 'module example.com/nopy\n\ngo 1.22\n',
+    'main.go': 'package main\nfunc main() {}\n',
+  });
+  const goPreset = runCli(['preset', '--id', 'spec-driven', '--cwd', goRepo]);
+  assert.equal(goPreset.status, 0, `go preset failed: ${goPreset.stderr}`);
+  assert.equal(
+    goPreset.json.skills.packs.some((p) => p.source === 'astral-sh/agent-plugins'),
+    false,
+  );
 });
 
 test('cli.mjs and cli-e2e.test.mjs contain zero em dashes and zero spaced hyphens', () => {
