@@ -8,7 +8,7 @@ import {
 } from '../../../skills/reporig/scripts/catalog.mjs';
 
 const SELF_DIR = path.dirname(fileURLToPath(import.meta.url));
-const FALLBACK_VERSION = '0.1.4'; // x-release-please-version
+const FALLBACK_VERSION = '0.1.5'; // x-release-please-version
 
 function findRootPackageJson(startDir) {
   let dir = path.resolve(startDir);

@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.5](https://github.com/timothyjordan/reporig/compare/v0.1.4...v0.1.5) (2026-12-24)
+
+
+### Features
+
+* add adversarial-zero-trust-pr preset and pr-green-then-test PR gate (TJ-2354) ([#41](https://github.com/timothyjordan/reporig/issues/41)) ([e17e143](https://github.com/timothyjordan/reporig/commit/e17e143b764b6e9a085e030845ed6ff542d99526))
+* add Update Mode advisory to migrate custom fix-until-green PR gates (TJ-2361) ([#43](https://github.com/timothyjordan/reporig/issues/43)) ([0d220da](https://github.com/timothyjordan/reporig/commit/0d220da209acbb47970f17ad42491f516deb6acd))
+* **catalog:** add astral-sh/agent-plugins Tier 2 Python craft pack (TJ-2338) ([#44](https://github.com/timothyjordan/reporig/issues/44)) ([bc9d9d3](https://github.com/timothyjordan/reporig/commit/bc9d9d331124bdb00086e2236f4a94ddeae5368d))
+
 ## [0.1.4](https://github.com/timothyjordan/reporig/compare/v0.1.3...v0.1.4) (2026-12-13)
 
 
