@@ -220,6 +220,12 @@ export function extractPortablePreferences(config) {
       validation.errors,
     );
   }
+  if (validation.value.managementMode === 'audit') {
+    throw new ProfileError(
+      'Saved preference profiles only support full reporig configs (managementMode: "full"); audit-managed configs cannot be saved as profiles.',
+      ['Saved preference profiles only support managementMode "full".'],
+    );
+  }
   return extractFromNormalizedConfig(validation.value);
 }
 
@@ -699,12 +705,29 @@ export function matchSavedProfiles({
   inspection = null,
   profilesPath,
 }) {
-  const candidatePrefs = extractPortablePreferences(config);
+  const validation = validateConfig(config);
+  if (!validation.valid) {
+    throw new ProfileError(
+      'Cannot extract profile preferences from an invalid reporig config.',
+      validation.errors,
+    );
+  }
   const store = loadProfilesStore(profilesPath);
   const sortedNames = Object.keys(store.profiles).sort((a, b) =>
     a.localeCompare(b),
   );
+  if (validation.value.managementMode === 'audit') {
+    return {
+      ok: true,
+      profilesPath: store.profilesPath,
+      matched: false,
+      matchedProfile: null,
+      matchedProfiles: [],
+      profileCount: sortedNames.length,
+    };
+  }
 
+  const candidatePrefs = extractFromNormalizedConfig(validation.value);
   const matchedProfiles = [];
   for (const name of sortedNames) {
     const stored = store.profiles[name];
