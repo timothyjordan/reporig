@@ -868,6 +868,521 @@ export function discoverScaffoldContextPointers(cwd, options = {}) {
     }));
 }
 
+const PROJECT_MANIFEST_FILES = [
+  'package.json',
+  'pyproject.toml',
+  'requirements.txt',
+  'setup.py',
+  'Cargo.toml',
+  'go.mod',
+  'Gemfile',
+  'pom.xml',
+  'build.gradle',
+  'build.gradle.kts',
+  'composer.json',
+  'mix.exs',
+  'Package.swift',
+  'pubspec.yaml',
+  'Makefile',
+  'GNUmakefile',
+  'CMakeLists.txt',
+];
+
+const NON_SHELL_OR_TEMPLATE_FENCE_RE =
+  /\b(?:example|template|sample|placeholder|json|yaml|yml|toml|markdown|md|text|txt|html|xml|css)\b/i;
+
+const PLACEHOLDER_SCRIPT_NAMES = new Set([
+  'script',
+  'script-name',
+  'your-script',
+  'my-script',
+  'command',
+  'cmd',
+  'task',
+  'target',
+  'name',
+]);
+
+const PNPM_BUILTIN_SUBCOMMANDS = new Set([
+  'access',
+  'add',
+  'approve-builds',
+  'audit',
+  'bin',
+  'bugs',
+  'cat-file',
+  'cat-index',
+  'ci',
+  'config',
+  'create',
+  'dedupe',
+  'delete',
+  'deploy',
+  'deprecate',
+  'dist-tag',
+  'dlx',
+  'doctor',
+  'docs',
+  'env',
+  'exec',
+  'fetch',
+  'find-hash',
+  'get',
+  'help',
+  'i',
+  'ignored-builds',
+  'import',
+  'info',
+  'init',
+  'install',
+  'licenses',
+  'link',
+  'list',
+  'login',
+  'logout',
+  'ls',
+  'outdated',
+  'owner',
+  'pack',
+  'patch',
+  'patch-commit',
+  'patch-remove',
+  'ping',
+  'prune',
+  'publish',
+  'rebuild',
+  'recursive',
+  'remove',
+  'repo',
+  'rm',
+  'root',
+  'run',
+  'search',
+  'self-update',
+  'server',
+  'set',
+  'setup',
+  'show',
+  'star',
+  'store',
+  'team',
+  'token',
+  'un',
+  'uninstall',
+  'unlink',
+  'unpublish',
+  'unstar',
+  'up',
+  'update',
+  'upgrade',
+  'version',
+  'view',
+  'whoami',
+  'why',
+  'workspace',
+]);
+
+const YARN_BUILTIN_SUBCOMMANDS = new Set([
+  'add',
+  'audit',
+  'autoclean',
+  'bin',
+  'cache',
+  'check',
+  'ci',
+  'config',
+  'constraints',
+  'create',
+  'dedupe',
+  'dlx',
+  'exec',
+  'explain',
+  'global',
+  'help',
+  'import',
+  'info',
+  'init',
+  'install',
+  'licenses',
+  'link',
+  'list',
+  'login',
+  'logout',
+  'node',
+  'npm',
+  'outdated',
+  'pack',
+  'patch',
+  'patch-commit',
+  'plugin',
+  'pnpify',
+  'policies',
+  'publish',
+  'rebuild',
+  'remove',
+  'run',
+  'sdks',
+  'search',
+  'set',
+  'stage',
+  'tag',
+  'team',
+  'unlink',
+  'unplug',
+  'up',
+  'upgrade',
+  'upgrade-interactive',
+  'version',
+  'versions',
+  'whoami',
+  'why',
+  'workspace',
+  'workspaces',
+]);
+
+export function hasSecretsGitignoreHygiene(gitignoreContent) {
+  if (gitignoreContent === null || gitignoreContent === undefined) {
+    return false;
+  }
+  const nonCommentLines = String(gitignoreContent)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith('#'));
+
+  let lastEnvGlobIndex = -1;
+  let lastEnvExampleIndex = -1;
+  for (let i = 0; i < nonCommentLines.length; i += 1) {
+    const entry = nonCommentLines[i];
+    if (entry === '.env*' || entry === '**/.env*') {
+      lastEnvGlobIndex = i;
+    } else if (entry === '!.env.example' || entry === '!**/.env.example') {
+      lastEnvExampleIndex = i;
+    }
+  }
+  return lastEnvGlobIndex !== -1 && lastEnvExampleIndex > lastEnvGlobIndex;
+}
+
+function stripHtmlComments(text) {
+  return text.replace(/<!--[\s\S]*?-->/g, '');
+}
+
+function readJsonObjectIfExists(filePath) {
+  const raw = readTextIfExists(filePath);
+  if (raw === null) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function isPlaceholderOrNonScriptToken(token) {
+  if (typeof token !== 'string') {
+    return true;
+  }
+  const cleaned = token.replace(/[`'",.;:!?)]+$/g, '');
+  if (cleaned.length === 0) {
+    return true;
+  }
+  if (
+    /[<>{}$*[\]/\\]/.test(cleaned) ||
+    cleaned.includes('...') ||
+    /\.(?:[cm]?[jt]sx?|sh|py|rb|go|rs)$/i.test(cleaned)
+  ) {
+    return true;
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9:._-]*$/.test(cleaned)) {
+    return true;
+  }
+  return PLACEHOLDER_SCRIPT_NAMES.has(cleaned.toLowerCase());
+}
+
+function extractActiveMarkdownSegments(markdown) {
+  const cleaned = stripHtmlComments(markdown);
+  const lines = cleaned.replace(/\r\n/g, '\n').split('\n');
+  const activeLines = [];
+  const shellCommandSpans = [];
+  let openFence = null;
+
+  for (const line of lines) {
+    if (openFence !== null) {
+      const closeMatch = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/);
+      if (
+        closeMatch &&
+        closeMatch[1][0] === openFence.char &&
+        closeMatch[1].length >= openFence.length
+      ) {
+        openFence = null;
+        continue;
+      }
+      if (!openFence.skip) {
+        activeLines.push(line);
+        shellCommandSpans.push(line);
+      }
+      continue;
+    }
+
+    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      const info = fenceMatch[2].trim();
+      if (marker[0] === '~' || !info.includes('`')) {
+        openFence = {
+          char: marker[0],
+          length: marker.length,
+          skip: NON_SHELL_OR_TEMPLATE_FENCE_RE.test(info),
+        };
+        continue;
+      }
+    }
+
+    activeLines.push(line);
+    const backtickRe = /`([^`]+)`/g;
+    let m;
+    while ((m = backtickRe.exec(line)) !== null) {
+      shellCommandSpans.push(m[1]);
+    }
+  }
+
+  return { activeLines, shellCommandSpans };
+}
+
+function detectRootLockfileManagers(rootDir) {
+  const managers = [];
+  if (isFile(path.join(rootDir, 'pnpm-lock.yaml'))) {
+    managers.push({ pm: 'pnpm', file: 'pnpm-lock.yaml' });
+  }
+  if (isFile(path.join(rootDir, 'yarn.lock'))) {
+    managers.push({ pm: 'yarn', file: 'yarn.lock' });
+  }
+  if (isFile(path.join(rootDir, 'bun.lock'))) {
+    managers.push({ pm: 'bun', file: 'bun.lock' });
+  } else if (isFile(path.join(rootDir, 'bun.lockb'))) {
+    managers.push({ pm: 'bun', file: 'bun.lockb' });
+  }
+  if (isFile(path.join(rootDir, 'package-lock.json'))) {
+    managers.push({ pm: 'npm', file: 'package-lock.json' });
+  } else if (isFile(path.join(rootDir, 'npm-shrinkwrap.json'))) {
+    managers.push({ pm: 'npm', file: 'npm-shrinkwrap.json' });
+  }
+  return managers;
+}
+
+function detectStaleDocumentedCommands(agentsContent, rootDir) {
+  if (typeof agentsContent !== 'string' || agentsContent.trim().length === 0) {
+    return { missingScripts: [], lockfileMismatch: null };
+  }
+
+  const pkgJson = readJsonObjectIfExists(path.join(rootDir, 'package.json'));
+  if (!pkgJson) {
+    return { missingScripts: [], lockfileMismatch: null };
+  }
+
+  const scripts =
+    typeof pkgJson.scripts === 'object' &&
+    pkgJson.scripts !== null &&
+    !Array.isArray(pkgJson.scripts)
+      ? pkgJson.scripts
+      : {};
+
+  const { activeLines, shellCommandSpans } =
+    extractActiveMarkdownSegments(agentsContent);
+  const missingScripts = new Set();
+
+  // Explicit `<pm> run <script>` invocations anywhere in active text
+  const explicitRunRe =
+    /(?:^|[\s`"'|;&(])(npm|pnpm|yarn|bun)\s+run\s+([^\s`"'|;&()]+)/g;
+  for (const line of activeLines) {
+    explicitRunRe.lastIndex = 0;
+    let match;
+    while ((match = explicitRunRe.exec(line)) !== null) {
+      const pm = match[1];
+      const rawToken = match[2];
+      if (rawToken.startsWith('-')) {
+        continue;
+      }
+      const scriptName = rawToken.replace(/[`'",.;:!?)]+$/g, '');
+      if (isPlaceholderOrNonScriptToken(rawToken)) {
+        continue;
+      }
+      if (!Object.hasOwn(scripts, scriptName)) {
+        missingScripts.add(`${pm} run ${scriptName}`);
+      }
+    }
+  }
+
+  // Shorthand `pnpm <script>` or `yarn <script>` only inside backticks or shell code blocks
+  const shorthandRe =
+    /(?:^|[\s|;&(])(pnpm|yarn)\s+([^\s`"'|;&()]+)/g;
+  for (const span of shellCommandSpans) {
+    shorthandRe.lastIndex = 0;
+    let match;
+    while ((match = shorthandRe.exec(span)) !== null) {
+      const pm = match[1];
+      const rawToken = match[2];
+      if (rawToken.startsWith('-')) {
+        continue;
+      }
+      const scriptName = rawToken.replace(/[`'",.;:!?)]+$/g, '');
+      if (isPlaceholderOrNonScriptToken(rawToken)) {
+        continue;
+      }
+      if (
+        (pm === 'pnpm' && PNPM_BUILTIN_SUBCOMMANDS.has(scriptName)) ||
+        (pm === 'yarn' && YARN_BUILTIN_SUBCOMMANDS.has(scriptName))
+      ) {
+        continue;
+      }
+      if (!Object.hasOwn(scripts, scriptName)) {
+        missingScripts.add(`${pm} ${scriptName}`);
+      }
+    }
+  }
+
+  let lockfileMismatch = null;
+  const lockManagers = detectRootLockfileManagers(rootDir);
+  if (lockManagers.length === 1) {
+    const { pm: expectedPm, file: lockfileName } = lockManagers[0];
+    const activeText = activeLines.join('\n');
+    const mentionsExpected = new RegExp(`\\b${expectedPm}\\b`, 'i').test(activeText);
+    if (!mentionsExpected) {
+      const otherPmRe =
+        /(?:^|[\s`"'|;&(])(npm|pnpm|yarn|bun)\s+(?:install|ci|add|run|test|exec|dlx)\b/gi;
+      const otherPms = new Set();
+      let pmMatch;
+      while ((pmMatch = otherPmRe.exec(activeText)) !== null) {
+        const foundPm = pmMatch[1].toLowerCase();
+        if (foundPm !== expectedPm) {
+          otherPms.add(foundPm);
+        }
+      }
+      if (otherPms.size > 0) {
+        lockfileMismatch = {
+          expectedPm,
+          lockfileName,
+          documentedPms: [...otherPms].sort(lexCompare),
+        };
+      }
+    }
+  }
+
+  return {
+    missingScripts: [...missingScripts].sort(lexCompare),
+    lockfileMismatch,
+  };
+}
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function detectManifestCheckCommands(rootDir) {
+  const displayCommands = [];
+  const matchPatterns = [];
+
+  const pkgJson = readJsonObjectIfExists(path.join(rootDir, 'package.json'));
+  if (pkgJson && typeof pkgJson.scripts === 'object' && pkgJson.scripts !== null) {
+    const lockManagers = detectRootLockfileManagers(rootDir);
+    const pm = lockManagers.length === 1 ? lockManagers[0].pm : 'npm';
+    const checkScriptCandidates = [
+      'test',
+      'test:unit',
+      'unit',
+      'lint',
+      'check:lint',
+      'eslint',
+      'typecheck',
+      'type-check',
+      'check-types',
+      'types',
+      'build',
+      'compile',
+    ];
+    for (const name of checkScriptCandidates) {
+      const scriptVal = pkgJson.scripts[name];
+      if (typeof scriptVal !== 'string' || scriptVal.trim().length === 0) {
+        continue;
+      }
+      if (name === 'test' && scriptVal.includes('Error: no test specified')) {
+        continue;
+      }
+      const display =
+        pm === 'npm' && name !== 'test' ? `npm run ${name}` : `${pm} ${name}`;
+      displayCommands.push(display);
+      const escaped = escapeRegExp(name);
+      matchPatterns.push(
+        new RegExp(`\\b(?:npm|pnpm|yarn|bun)\\s+(?:run\\s+)?${escaped}\\b`, 'i'),
+      );
+    }
+  }
+
+  const pyprojectText = readTextIfExists(path.join(rootDir, 'pyproject.toml'));
+  if (pyprojectText !== null) {
+    if (/\bpytest\b/i.test(pyprojectText)) {
+      displayCommands.push('pytest');
+      matchPatterns.push(/\bpytest\b/i);
+    }
+    if (/\bruff\b/i.test(pyprojectText)) {
+      displayCommands.push('ruff check');
+      matchPatterns.push(/\bruff\b/i);
+    }
+    if (/\bmypy\b/i.test(pyprojectText)) {
+      displayCommands.push('mypy');
+      matchPatterns.push(/\bmypy\b/i);
+    }
+    if (/\bpyright\b/i.test(pyprojectText)) {
+      displayCommands.push('pyright');
+      matchPatterns.push(/\bpyright\b/i);
+    }
+  }
+
+  if (isFile(path.join(rootDir, 'Cargo.toml'))) {
+    displayCommands.push('cargo test');
+    matchPatterns.push(/\bcargo\s+(?:test|check|clippy|build)\b/i);
+  }
+
+  if (isFile(path.join(rootDir, 'go.mod'))) {
+    displayCommands.push('go test');
+    matchPatterns.push(/\bgo\s+(?:test|vet|build)\b/i);
+  }
+
+  const makefileText =
+    readTextIfExists(path.join(rootDir, 'Makefile')) ??
+    readTextIfExists(path.join(rootDir, 'GNUmakefile'));
+  if (makefileText !== null) {
+    for (const target of ['test', 'lint', 'check', 'build']) {
+      if (new RegExp(`^${target}\\s*:(?!=)`, 'm').test(makefileText)) {
+        displayCommands.push(`make ${target}`);
+        matchPatterns.push(new RegExp(`\\bmake\\s+${target}\\b`, 'i'));
+      }
+    }
+  }
+
+  return { displayCommands, matchPatterns };
+}
+
+function hasAutonomyOrSafetyCues(agentsContent) {
+  if (typeof agentsContent !== 'string' || agentsContent.trim().length === 0) {
+    return false;
+  }
+  const cleaned = stripHtmlComments(agentsContent);
+  if (
+    /^#{1,3}\s+.*(?:autonomy|boundar|guardrail|safety|constraint|prohibit|forbidden|permission|approval|security\s+rules)/im.test(
+      cleaned,
+    )
+  ) {
+    return true;
+  }
+  return /\b(?:never|do\s+not|don't|must\s+not|ask\s+first|ask\s+before|require(?:s|d)?\s+(?:explicit\s+)?approval|human\s+(?:gate|approval)|hard\s+stop|forbidden|prohibited)\b/i.test(
+    cleaned,
+  );
+}
+
 export function auditRepo(cwd) {
   if (typeof cwd !== 'string' || cwd.trim().length === 0) {
     throw new Error('auditRepo requires a non-empty cwd directory path.');
@@ -1173,16 +1688,56 @@ export function auditRepo(cwd) {
     });
   }
 
-  if (foundAgents.exists && !hasReporigFence && !hasMalformedFence) {
-    findings.push({
-      id: 'agents-md-unfenced',
-      severity: 'medium',
-      tier: 1,
-      title: 'AGENTS.md is not managed with a deterministic reporig fence',
-      detail: `Root ${foundAgents.filename} has ${totalAgentsLines} lines without ${FENCE_START} / ${FENCE_END} markers.`,
-      recommendation:
-        'Run /reporig to reconcile existing rules into a Tier 1 header + deterministic managed fence.',
-    });
+  if (foundAgents.exists && agentsContent !== null) {
+    const staleCmds = detectStaleDocumentedCommands(agentsContent, rootDir);
+    if (
+      staleCmds.missingScripts.length > 0 ||
+      staleCmds.lockfileMismatch !== null
+    ) {
+      const detailParts = [];
+      if (staleCmds.missingScripts.length > 0) {
+        detailParts.push(
+          `Scripts not found in root package.json: ${staleCmds.missingScripts.join(', ')}.`,
+        );
+      }
+      if (staleCmds.lockfileMismatch !== null) {
+        const mismatch = staleCmds.lockfileMismatch;
+        detailParts.push(
+          `Root ${mismatch.lockfileName} establishes ${mismatch.expectedPm}, but ${foundAgents.filename} invokes ${mismatch.documentedPms.join(', ')} without mentioning ${mismatch.expectedPm}.`,
+        );
+      }
+      findings.push({
+        id: 'stale-documented-commands',
+        severity: 'medium',
+        tier: 1,
+        title: 'Documented commands in AGENTS.md do not match repository manifests',
+        detail: detailParts.join(' '),
+        recommendation:
+          'Update AGENTS.md commands so every named script exists in package.json and matches the repository lockfile package manager.',
+      });
+    }
+  }
+
+  const gitignorePath = path.join(rootDir, '.gitignore');
+  const hasGitignore = isFile(gitignorePath);
+  const hasProjectManifest = PROJECT_MANIFEST_FILES.some((name) =>
+    isFile(path.join(rootDir, name)),
+  );
+  if (hasGitignore || hasProjectManifest) {
+    const gitignoreContent = hasGitignore ? readTextIfExists(gitignorePath) : null;
+    if (!hasSecretsGitignoreHygiene(gitignoreContent)) {
+      findings.push({
+        id: 'missing-secrets-gitignore',
+        severity: 'medium',
+        tier: 1,
+        title: 'Repository .gitignore is missing .env* secrets hygiene',
+        detail: hasGitignore
+          ? 'Root .gitignore does not ignore .env* files (with !.env.example exception).'
+          : 'Repository has project manifests without a root .gitignore ignoring .env* files (and !.env.example).',
+        recommendation:
+          'Add .env* and !.env.example to root .gitignore so local environment secrets are never committed.',
+      });
+    }
   }
 
   if (foundAgents.exists && unindexedDocs.length > 0) {
@@ -1404,14 +1959,26 @@ export function auditRepo(cwd) {
     });
   }
 
-  if (hostLicense.isOpenSource && configuredPacks.length > 0) {
+  const isAuditModeWithSelfSkills =
+    parsedConfig.valid &&
+    parsedConfig.config?.managementMode === 'audit' &&
+    hasSelfSkills;
+
+  if (
+    hostLicense.isOpenSource &&
+    (configuredPacks.length > 0 || isAuditModeWithSelfSkills)
+  ) {
     if (thirdPartyNoticesMode === 'none') {
+      const vendoredSummary =
+        configuredPacks.length > 0
+          ? `vendors ${configuredPacks.length} skill pack(s)`
+          : 'self-vendors reporig skills';
       findings.push({
         id: 'missing-third-party-notices',
         severity: 'medium',
         tier: 2,
         title: 'Third-party license notices are not configured for open-source repository',
-        detail: `Repository is licensed under ${hostLicense.spdx} and vendors ${configuredPacks.length} skill pack(s) with skills.thirdPartyNotices set to "none".`,
+        detail: `Repository is licensed under ${hostLicense.spdx} and ${vendoredSummary} with skills.thirdPartyNotices set to "none".`,
         recommendation:
           'Run /reporig and set skills.thirdPartyNotices to "file" (.agents/THIRD_PARTY_NOTICES.md) or "per-skill" to preserve upstream copyright, NOTICE, and modification disclosures.',
       });
@@ -1428,29 +1995,87 @@ export function auditRepo(cwd) {
     }
   }
 
+  // Deterministic opt-in Agentic Execution Advisories (never drive status)
+  const advisories = [];
+  if (foundAgents.exists && agentsContent !== null) {
+    const strippedAgents = stripHtmlComments(agentsContent);
+    const manifestChecks = detectManifestCheckCommands(rootDir);
+    if (
+      manifestChecks.displayCommands.length > 0 &&
+      !manifestChecks.matchPatterns.some((re) => re.test(strippedAgents))
+    ) {
+      advisories.push({
+        id: 'exec-verification-loop',
+        tier: 1,
+        title: 'AGENTS.md does not document detected verification commands',
+        detail: `Repository manifests define runnable check commands (${manifestChecks.displayCommands.join(', ')}), but none appear in root ${foundAgents.filename}.`,
+        recommendation:
+          'Document canonical build, lint, typecheck, and test commands in AGENTS.md and require agents to verify green output before claiming completion.',
+      });
+    }
+
+    if (!hasAutonomyOrSafetyCues(agentsContent)) {
+      advisories.push({
+        id: 'exec-autonomy-tiers',
+        tier: 1,
+        title: 'AGENTS.md does not define explicit safety or autonomy boundaries',
+        detail: `Root ${foundAgents.filename} has no detectable safety/boundary heading or explicit guardrail cues (such as ask-first gates or never/do-not hard stops).`,
+        recommendation:
+          'Consider adding a concise Always / Ask-first / Never boundary list for high-blast-radius actions (dependencies, migrations, CI/deploy edits, shared branches, secrets).',
+      });
+    }
+  }
+
+  const ackSet = new Set(
+    parsedConfig.valid &&
+      Array.isArray(parsedConfig.config?.audit?.acknowledgedFindings)
+      ? parsedConfig.config.audit.acknowledgedFindings
+      : [],
+  );
+
+  const annotatedFindings = findings.map((item) => ({
+    ...item,
+    acknowledged: ackSet.has(item.id),
+  }));
+  const annotatedAdvisories = advisories.map((item) => ({
+    ...item,
+    acknowledged: ackSet.has(item.id),
+  }));
+
+  const rubricMeta = loadAuditRubricMeta();
+  const rubric = {
+    version: rubricMeta.version,
+    lastReviewed: rubricMeta.lastReviewed,
+    harnesses: rubricMeta.harnesses,
+    rules: rubricMeta.rules,
+    coreRuleIds: rubricMeta.coreRuleIds,
+    advisoryRuleIds: rubricMeta.advisoryRuleIds,
+  };
+
   const migrationTriggerIds = new Set([
     'malformed-reporig-fence',
     'tier1-over-ceiling',
     'monolithic-wiki-sections',
     'broken-context-pointers',
     'fragmented-always-on-files',
-    'agents-md-unfenced',
   ]);
 
   const hasExistingInstructionFootprint =
     foundAgents.exists || otherAlwaysOnFiles.length > 0;
   const needsProgressiveDisclosureMigration = Boolean(
     hasExistingInstructionFootprint &&
-      findings.some((f) => migrationTriggerIds.has(f.id)),
+      annotatedFindings.some((f) => migrationTriggerIds.has(f.id)),
   );
 
   let status = 'healthy';
   if (
     needsProgressiveDisclosureMigration ||
-    findings.some((f) => f.id === 'missing-agents-md')
+    annotatedFindings.some((f) => f.id === 'missing-agents-md')
   ) {
     status = 'needs-migration';
-  } else if (findings.length > 0) {
+  } else if (
+    annotatedFindings.some((f) => f.severity !== 'low' || !f.acknowledged)
+  ) {
     status = 'needs-recommendations';
   }
 
@@ -1458,6 +2083,7 @@ export function auditRepo(cwd) {
     ok: true,
     status,
     needsProgressiveDisclosureMigration,
+    rubric,
     budgets: {
       targetLines: TARGET_TOTAL_LINE_BUDGET,
       ceilingLines: TOTAL_LINE_BUDGET,
@@ -1511,6 +2137,7 @@ export function auditRepo(cwd) {
       noticesDriftReasons: noticesDrift.reasons,
       packs: licensingPacks,
     },
-    findings,
+    findings: annotatedFindings,
+    advisories: annotatedAdvisories,
   };
 }

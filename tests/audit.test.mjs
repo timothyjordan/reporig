@@ -6,7 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
+import {
+  buildAuditConfig,
+  buildConfigFromPreset,
+} from '../skills/reporig/scripts/schema.mjs';
 import { applyAgentsMd } from '../skills/reporig/scripts/render-agents-md.mjs';
 import { syncReferences } from '../skills/reporig/scripts/render-references.mjs';
 import {
@@ -178,7 +181,8 @@ test('detects tier-1 ceiling bloat, monolithic wiki sections, ASCII trees, broke
     assert.ok(findingIds.has('monolithic-wiki-sections'));
     assert.ok(findingIds.has('broken-context-pointers'));
     assert.ok(findingIds.has('fragmented-always-on-files'));
-    assert.ok(findingIds.has('agents-md-unfenced'));
+    assert.equal(findingIds.has('agents-md-unfenced'), false);
+    assert.equal(report.tier1.agentsMd.hasReporigFence, false);
     assert.ok(findingIds.has('missing-context-map'));
 
     const wikiFinding = report.findings.find(
@@ -804,4 +808,312 @@ test('loads bundled audit-rubric.md metadata, diffs changed rule IDs, and fails 
   assert.deepEqual(malformedResult.coreRuleIds, []);
   assert.deepEqual(malformedResult.advisoryRuleIds, []);
   assert.ok(typeof malformedResult.error === 'string' && malformedResult.error.length > 0);
+});
+
+test('auditRepo exposes rubric metadata and flags stale-documented-commands without false positives on placeholders or non-Node repos', () => {
+  // 1. Missing package.json script and lockfile package-manager mismatch
+  withTempDir('reporig-audit-stale-cmds-', (dir) => {
+    writeFiles(dir, {
+      'package.json': JSON.stringify({
+        name: 'demo-pkg',
+        scripts: {
+          test: 'node --test',
+          build: 'node build.mjs',
+        },
+      }),
+      'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
+      '.gitignore': '.env*\n!.env.example\n',
+      'AGENTS.md': [
+        '# AGENTS.md',
+        '',
+        '## Commands',
+        '',
+        '- Install: `npm install`',
+        '- Lint: `npm run nonexistent-lint`',
+        '- Test: `npm test`',
+        '',
+        '## Boundaries',
+        '',
+        '- Never commit secrets.',
+        '',
+      ].join('\n'),
+    });
+
+    const report = auditRepo(dir);
+    assert.equal(report.rubric.version, '2026-12-29');
+    assert.equal(report.rubric.lastReviewed, '2026-12-29');
+    assert.ok(Array.isArray(report.rubric.rules) && report.rubric.rules.length > 0);
+    assert.ok(Array.isArray(report.advisories));
+    assert.equal(report.status, 'needs-recommendations');
+
+    const staleFinding = report.findings.find(
+      (f) => f.id === 'stale-documented-commands',
+    );
+    assert.ok(staleFinding, 'Expected stale-documented-commands finding');
+    assert.equal(staleFinding.severity, 'medium');
+    assert.equal(staleFinding.acknowledged, false);
+    assert.match(staleFinding.detail, /nonexistent-lint/);
+    assert.match(staleFinding.detail, /pnpm-lock\.yaml/);
+  });
+
+  // 2. Placeholders, template code blocks, and valid scripts produce zero false positives
+  withTempDir('reporig-audit-valid-cmds-', (dir) => {
+    writeFiles(dir, {
+      'package.json': JSON.stringify({
+        name: 'clean-pkg',
+        scripts: {
+          test: 'node --test',
+          lint: 'eslint .',
+        },
+      }),
+      'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
+      '.gitignore': '.env*\n!.env.example\n',
+      'AGENTS.md': [
+        '# AGENTS.md',
+        '',
+        '## Commands',
+        '',
+        '- Install: `pnpm install`',
+        '- Lint: `pnpm lint`',
+        '- Test: `pnpm test`',
+        '- Example syntax: `npm run <script>` or `pnpm run <task>`',
+        '',
+        '```bash example',
+        'npm run totally-fake-template-script',
+        '```',
+        '',
+        'Use pnpm instead of npm install when updating dependencies.',
+        '',
+        '## Boundaries',
+        '',
+        '- Never commit `.env` files.',
+        '',
+      ].join('\n'),
+    });
+
+    const report = auditRepo(dir);
+    assert.equal(
+      report.findings.some((f) => f.id === 'stale-documented-commands'),
+      false,
+      `Unexpected stale-documented-commands: ${JSON.stringify(report.findings)}`,
+    );
+    assert.equal(report.status, 'healthy');
+  });
+
+  // 3. Non-Node repo without package.json must never emit stale-documented-commands
+  withTempDir('reporig-audit-python-cmds-', (dir) => {
+    writeFiles(dir, {
+      'pyproject.toml': '[project]\nname = "py-svc"\n[tool.pytest.ini_options]\n',
+      '.gitignore': '.env*\n!.env.example\n',
+      'AGENTS.md': [
+        '# AGENTS.md',
+        '',
+        '## Commands',
+        '',
+        '- Test: `pytest`',
+        '- Example docs mention `npm run nonexistent` in a snippet.',
+        '',
+        '## Safety',
+        '',
+        '- Do not push directly to main.',
+        '',
+      ].join('\n'),
+    });
+
+    const report = auditRepo(dir);
+    assert.equal(
+      report.findings.some((f) => f.id === 'stale-documented-commands'),
+      false,
+    );
+    assert.equal(report.status, 'healthy');
+  });
+});
+
+test('auditRepo detects missing-secrets-gitignore and separates opt-in advisories from status', () => {
+  withTempDir('reporig-audit-gitignore-advisories-', (dir) => {
+    writeFiles(dir, {
+      'package.json': JSON.stringify({
+        name: 'no-gitignore-app',
+        scripts: {
+          test: 'node --test',
+          lint: 'eslint .',
+        },
+      }),
+      '.gitignore': 'node_modules/\n',
+      'AGENTS.md': [
+        '# AGENTS.md',
+        '',
+        '## Project',
+        '',
+        'Small Node service for testing advisories.',
+        '',
+      ].join('\n'),
+    });
+
+    const report = auditRepo(dir);
+    const gitignoreFinding = report.findings.find(
+      (f) => f.id === 'missing-secrets-gitignore',
+    );
+    assert.ok(gitignoreFinding, 'Expected missing-secrets-gitignore finding');
+    assert.equal(gitignoreFinding.severity, 'medium');
+    assert.equal(report.status, 'needs-recommendations');
+
+    const advisoryIds = new Set(report.advisories.map((a) => a.id));
+    assert.ok(advisoryIds.has('exec-verification-loop'));
+    assert.ok(advisoryIds.has('exec-autonomy-tiers'));
+    assert.equal(report.advisories.every((a) => a.acknowledged === false), true);
+
+    // Fix .gitignore: advisories remain, but status becomes healthy
+    writeFiles(dir, {
+      '.gitignore': 'node_modules/\n.env*\n!.env.example\n',
+    });
+    const fixedReport = auditRepo(dir);
+    assert.equal(
+      fixedReport.findings.some((f) => f.id === 'missing-secrets-gitignore'),
+      false,
+    );
+    assert.equal(fixedReport.findings.length, 0);
+    assert.equal(fixedReport.advisories.length, 2);
+    assert.equal(fixedReport.status, 'healthy');
+    assert.equal(fixedReport.needsProgressiveDisclosureMigration, false);
+  });
+});
+
+test('auditRepo applies acknowledgedFindings semantics and checks OSS notices in audit mode', () => {
+  // 1. Acknowledging a low finding (tier1-over-target) yields healthy status without omitting it;
+  // acknowledging a medium or high finding keeps status elevated.
+  withTempDir('reporig-audit-ack-', (dir) => {
+    const makeSection = (title, count) => [
+      `## ${title}`,
+      ...Array.from({ length: count }, (_, idx) => `${title} item ${idx + 1}.`),
+      '',
+    ];
+    const targetExceededLines = [
+      '# AGENTS.md',
+      '',
+      '## Boundaries',
+      '- Never commit secrets.',
+      '',
+      ...makeSection('Architecture', 18),
+      ...makeSection('Modules', 18),
+      ...makeSection('Testing', 18),
+      ...makeSection('Observability', 18),
+      ...makeSection('Operations', 18),
+    ].join('\n');
+
+    const auditCfgLowAck = buildAuditConfig({
+      project: { name: 'ack-demo', packageManager: 'npm', commands: {} },
+      audit: {
+        acknowledgedFindings: ['tier1-over-target', 'exec-verification-loop'],
+      },
+    });
+
+    writeFiles(dir, {
+      '.agents/reporig.json': JSON.stringify(auditCfgLowAck, null, 2),
+      'package.json': JSON.stringify({
+        name: 'ack-demo',
+        scripts: { test: 'node --test' },
+      }),
+      '.gitignore': '.env*\n!.env.example\n',
+      'AGENTS.md': targetExceededLines,
+    });
+
+    const lowAckReport = auditRepo(dir);
+    const lowFinding = lowAckReport.findings.find(
+      (f) => f.id === 'tier1-over-target',
+    );
+    assert.ok(lowFinding, 'Acknowledged low finding must remain in findings[]');
+    assert.equal(lowFinding.severity, 'low');
+    assert.equal(lowFinding.acknowledged, true);
+    assert.equal(lowAckReport.status, 'healthy');
+
+    const verifyAdvisory = lowAckReport.advisories.find(
+      (a) => a.id === 'exec-verification-loop',
+    );
+    assert.ok(verifyAdvisory, 'Acknowledged advisory must remain in advisories[]');
+    assert.equal(verifyAdvisory.acknowledged, true);
+
+    // Now introduce a medium finding (stale-documented-commands) AND acknowledge it:
+    // medium findings must STILL drive status to needs-recommendations.
+    const auditCfgMedAck = buildAuditConfig({
+      project: { name: 'ack-demo', packageManager: 'npm', commands: {} },
+      audit: {
+        acknowledgedFindings: [
+          'tier1-over-target',
+          'stale-documented-commands',
+          'broken-context-pointers',
+        ],
+      },
+    });
+    writeFiles(dir, {
+      '.agents/reporig.json': JSON.stringify(auditCfgMedAck, null, 2),
+      'AGENTS.md': [
+        '# AGENTS.md',
+        '',
+        '## Commands',
+        '- Check: `npm run missing-check`',
+        '',
+        '## Boundaries',
+        '- Never commit secrets.',
+        '',
+      ].join('\n'),
+    });
+
+    const medAckReport = auditRepo(dir);
+    const staleFinding = medAckReport.findings.find(
+      (f) => f.id === 'stale-documented-commands',
+    );
+    assert.ok(staleFinding);
+    assert.equal(staleFinding.acknowledged, true);
+    assert.equal(medAckReport.status, 'needs-recommendations');
+
+    // Now introduce a high finding (broken-context-pointers) even though acknowledged:
+    // high findings must STILL drive needs-migration.
+    writeFiles(dir, {
+      'AGENTS.md': [
+        '# AGENTS.md',
+        '',
+        'See `.agents/references/does-not-exist.md`.',
+        '',
+        '## Boundaries',
+        '- Never commit secrets.',
+        '',
+      ].join('\n'),
+    });
+    const highAckReport = auditRepo(dir);
+    const brokenFinding = highAckReport.findings.find(
+      (f) => f.id === 'broken-context-pointers',
+    );
+    assert.ok(brokenFinding);
+    assert.equal(brokenFinding.acknowledged, true);
+    assert.equal(highAckReport.status, 'needs-migration');
+    assert.equal(highAckReport.needsProgressiveDisclosureMigration, true);
+  });
+
+  // 2. OSS audit-mode repo with self-vendored reporig skill and thirdPartyNotices none emits missing-third-party-notices
+  withTempDir('reporig-audit-mode-notices-', (dir) => {
+    const auditCfg = buildAuditConfig({
+      project: { name: 'oss-audit-demo', packageManager: 'npm', commands: {} },
+      skills: { thirdPartyNotices: 'none' },
+    });
+    writeFiles(dir, {
+      LICENSE:
+        'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\n',
+      '.agents/reporig.json': JSON.stringify(auditCfg, null, 2),
+      '.agents/skills/reporig/SKILL.md':
+        '---\nname: reporig\ndescription: Rig repos.\nmetadata:\n  internal: true\n---\n# reporig\n',
+      'AGENTS.md': '# AGENTS.md\n\n## Boundaries\n- Never commit secrets.\n',
+    });
+
+    const report = auditRepo(dir);
+    const noticeFinding = report.findings.find(
+      (f) => f.id === 'missing-third-party-notices',
+    );
+    assert.ok(
+      noticeFinding,
+      'Expected missing-third-party-notices in OSS audit-mode repo with self-vendored reporig skill',
+    );
+    assert.equal(noticeFinding.severity, 'medium');
+    assert.equal(report.status, 'needs-recommendations');
+  });
 });
