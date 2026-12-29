@@ -29,6 +29,19 @@ import {
   MANAGED_REFERENCE_FILES,
 } from './render-references.mjs';
 import { parseConfigFile } from './schema.mjs';
+import {
+  DEFAULT_AUDIT_RUBRIC_PATH,
+  getRubricChangedRuleIds,
+  loadAuditRubricMeta,
+  parseAuditRubricMarkdown,
+} from './rubric.mjs';
+
+export {
+  DEFAULT_AUDIT_RUBRIC_PATH,
+  getRubricChangedRuleIds,
+  loadAuditRubricMeta,
+  parseAuditRubricMarkdown,
+};
 
 export const NON_MANAGED_SECTION_LINE_LIMIT = 25;
 export const NON_MANAGED_CODE_BLOCK_LIMIT = 12;

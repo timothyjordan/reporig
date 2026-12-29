@@ -10,9 +10,13 @@ import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
 import { applyAgentsMd } from '../skills/reporig/scripts/render-agents-md.mjs';
 import { syncReferences } from '../skills/reporig/scripts/render-references.mjs';
 import {
+  DEFAULT_AUDIT_RUBRIC_PATH,
   auditRepo,
-  validateAgentsMdPointers,
   discoverScaffoldContextPointers,
+  getRubricChangedRuleIds,
+  loadAuditRubricMeta,
+  parseAuditRubricMarkdown,
+  validateAgentsMdPointers,
 } from '../skills/reporig/scripts/audit.mjs';
 
 const SELF_PATH = fileURLToPath(import.meta.url);
@@ -695,6 +699,8 @@ test('cli.mjs audit succeeds on reporig repository itself with clean licensing s
 
   for (const checkFile of [
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'audit.mjs'),
+    path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'rubric.mjs'),
+    path.join(REPO_ROOT, 'skills', 'reporig', 'references', 'audit-rubric.md'),
     SELF_PATH,
   ]) {
     const text = fs.readFileSync(checkFile, 'utf8');
@@ -705,4 +711,97 @@ test('cli.mjs audit succeeds on reporig repository itself with clean licensing s
       `Found spaced hyphen in ${checkFile}`,
     );
   }
+});
+
+test('loads bundled audit-rubric.md metadata, diffs changed rule IDs, and fails gracefully on missing or malformed rubrics', () => {
+  assert.equal(
+    DEFAULT_AUDIT_RUBRIC_PATH,
+    path.join(REPO_ROOT, 'skills', 'reporig', 'references', 'audit-rubric.md'),
+  );
+
+  const meta = loadAuditRubricMeta();
+  assert.equal(meta.ok, true);
+  assert.equal(meta.error, null);
+  assert.equal(meta.version, '2026-12-29');
+  assert.equal(meta.lastReviewed, '2026-12-29');
+  assert.deepEqual(meta.harnesses, [
+    'antigravity',
+    'claude-code',
+    'codex',
+    'cursor',
+    'gemini-cli',
+    'github-copilot',
+  ]);
+
+  const expectedCoreIds = [
+    'harness-universal-agents-md',
+    'harness-claude-bridge',
+    'harness-legacy-cursor-copilot',
+    'harness-unified-skills-dir',
+    'harness-context-limits',
+    'structure-tier1-budget',
+    'structure-monolithic-sections',
+    'structure-context-map-pointers',
+    'structure-tier2-limits',
+    'core-stale-commands',
+    'core-contradictions-and-duplication',
+    'core-linter-prose-bloat',
+    'core-vague-filler',
+    'core-secrets-and-safety',
+  ];
+  for (const id of expectedCoreIds) {
+    assert.ok(
+      meta.coreRuleIds.includes(id),
+      `Expected coreRuleIds to include ${id}`,
+    );
+  }
+
+  assert.deepEqual(meta.advisoryRuleIds, [
+    'exec-autonomy-tiers',
+    'exec-context-and-review-isolation',
+    'exec-spec-before-code',
+    'exec-spec-verification-oracle',
+    'exec-verification-loop',
+  ]);
+
+  const allRuleIds = [...meta.coreRuleIds, ...meta.advisoryRuleIds].sort();
+  assert.deepEqual(getRubricChangedRuleIds(meta, null), allRuleIds);
+  assert.deepEqual(getRubricChangedRuleIds(meta, '2026-12-01'), allRuleIds);
+  assert.deepEqual(getRubricChangedRuleIds(meta, '2026-12-29'), []);
+
+  const mixedRubric = parseAuditRubricMarkdown([
+    '---',
+    'rubricVersion: "2026-12-29"',
+    'lastReviewed: "2026-12-29"',
+    'harnesses:',
+    `${'  '}-${' antigravity'}`,
+    `${'  '}-${' codex'}`,
+    '---',
+    '',
+    '### [rule-old]',
+    'Meta: category=core | scope=harness | detection=deterministic | updated=2026-11-01',
+    '',
+    '### [rule-new]',
+    'Meta: category=advisory | scope=execution | detection=semantic | updated=2026-12-29',
+    '',
+  ].join('\n'));
+  assert.equal(mixedRubric.ok, true);
+  assert.deepEqual(mixedRubric.harnesses, ['antigravity', 'codex']);
+  assert.deepEqual(getRubricChangedRuleIds(mixedRubric, '2026-12-01'), ['rule-new']);
+
+  const missingResult = loadAuditRubricMeta('/nonexistent/path/audit-rubric.md');
+  assert.equal(missingResult.ok, false);
+  assert.equal(missingResult.version, null);
+  assert.deepEqual(missingResult.rules, []);
+  assert.deepEqual(missingResult.coreRuleIds, []);
+  assert.deepEqual(missingResult.advisoryRuleIds, []);
+  assert.ok(typeof missingResult.error === 'string' && missingResult.error.length > 0);
+
+  const malformedResult = parseAuditRubricMarkdown('no frontmatter at all');
+  assert.equal(malformedResult.ok, false);
+  assert.equal(malformedResult.version, null);
+  assert.deepEqual(malformedResult.rules, []);
+  assert.deepEqual(malformedResult.coreRuleIds, []);
+  assert.deepEqual(malformedResult.advisoryRuleIds, []);
+  assert.ok(typeof malformedResult.error === 'string' && malformedResult.error.length > 0);
 });

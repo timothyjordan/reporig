@@ -303,6 +303,10 @@ test('Scenario 4: self-vendoring copies selfSkillDir into .agents/skills/reporig
     fs.existsSync(path.join(vendoredReporigDir, 'scripts', 'schema.mjs')),
     true,
   );
+  assert.equal(
+    fs.existsSync(path.join(vendoredReporigDir, 'references', 'audit-rubric.md')),
+    true,
+  );
 
   // Running again with selfSkillDir pointing directly at .agents/skills/reporig must be a safe no-op
   const secondSync = await syncSkillPacks({
