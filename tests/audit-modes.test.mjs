@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(SELF_PATH), '..');
@@ -275,6 +275,369 @@ test('TJ-2380: apply-audit migrates custom .claude/skills without vendoring repo
   } finally {
     fs.chmodSync(gitignorePath, 0o644);
   }
+});
+
+function gitRun(cwd, args) {
+  return execFileSync('git', args, {
+    cwd,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_AUTHOR_NAME: 'Reporig Test',
+      GIT_AUTHOR_EMAIL: 'test@reporig.dev',
+      GIT_COMMITTER_NAME: 'Reporig Test',
+      GIT_COMMITTER_EMAIL: 'test@reporig.dev',
+    },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+}
+
+test('TJ-2380: preset --mode audit, apply in audit mode, fence guards, and --ack-findings', (t) => {
+  const mitRepo = createTempDir(t, 'reporig-audit-mode-mit-');
+  const unlicensedRepo = createTempDir(t, 'reporig-audit-mode-unlicensed-');
+  const scratchDir = createTempDir(t, 'reporig-audit-mode-scratch-');
+
+  writeFiles(mitRepo, {
+    LICENSE:
+      'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\n',
+    'package.json': JSON.stringify({
+      name: 'mit-audit-app',
+      scripts: { test: 'node --test' },
+    }),
+    '.agents/skills/custom-local/SKILL.md':
+      '---\nname: custom-local\ndescription: Custom team skill.\n---\n# Custom\n',
+    'AGENTS.md': '# Old Agents\n',
+  });
+
+  writeFiles(unlicensedRepo, {
+    'package.json': JSON.stringify({ name: 'private-audit-app' }),
+  });
+
+  // 1. preset --mode audit rejects --id
+  const badPreset = runCli([
+    'preset',
+    '--mode',
+    'audit',
+    '--id',
+    'lightweight',
+    '--cwd',
+    mitRepo,
+  ]);
+  assert.equal(badPreset.exitCode, 1);
+  assert.equal(badPreset.json?.ok, false);
+  assert.match(badPreset.json?.error ?? '', /--id|--mode/i);
+
+  // 2. preset --mode audit generates schema-valid audit configs respecting host license
+  const mitPreset = runCli(['preset', '--mode', 'audit', '--cwd', mitRepo]);
+  assert.equal(mitPreset.exitCode, 0, JSON.stringify(mitPreset));
+  assert.equal(mitPreset.json.managementMode, 'audit');
+  assert.equal(mitPreset.json.sdlc, null);
+  assert.equal(mitPreset.json.providers, null);
+  assert.deepEqual(mitPreset.json.skills.packs, []);
+  assert.equal(mitPreset.json.skills.thirdPartyNotices, 'file');
+  assert.equal(mitPreset.json.audit.rubricVersion, '2026-12-29');
+
+  const unlicensedPreset = runCli([
+    'preset',
+    '--mode',
+    'audit',
+    '--cwd',
+    unlicensedRepo,
+  ]);
+  assert.equal(unlicensedPreset.exitCode, 0, JSON.stringify(unlicensedPreset));
+  assert.equal(unlicensedPreset.json.managementMode, 'audit');
+  assert.equal(unlicensedPreset.json.skills.thirdPartyNotices, 'none');
+
+  // 3. apply in audit mode with --agents-md writes unfenced AGENTS.md, self-vendors reporig + reporig-audit,
+  // copies references/audit-rubric.md, links .claude/skills, writes THIRD_PARTY_NOTICES.md,
+  // stamps audit.rubricVersion and lastAuditedAt, and preserves custom skills.
+  const auditDraftPath = path.join(scratchDir, 'audit-draft.json');
+  fs.writeFileSync(auditDraftPath, `${JSON.stringify(mitPreset.json, null, 2)}\n`, 'utf8');
+  const cleanAgentsPath = path.join(scratchDir, 'clean-agents.md');
+  const cleanAgentsContent = [
+    '# AGENTS.md',
+    '',
+    '## Commands',
+    '- Test: `npm test`',
+    '',
+    '## Boundaries',
+    '- Never commit secrets.',
+    '',
+  ].join('\n');
+  fs.writeFileSync(cleanAgentsPath, cleanAgentsContent, 'utf8');
+
+  const dryApply = runCli([
+    'apply',
+    '--cwd',
+    mitRepo,
+    '--config',
+    auditDraftPath,
+    '--agents-md',
+    cleanAgentsPath,
+    '--dry-run',
+  ]);
+  assert.equal(dryApply.exitCode, 0, JSON.stringify(dryApply));
+  assert.equal(dryApply.json.dryRun, true);
+  assert.equal(dryApply.json.agentsMdPreview, cleanAgentsContent);
+  assert.equal(fs.existsSync(path.join(mitRepo, '.agents', 'reporig.json')), false);
+
+  const realApply = runCli([
+    'apply',
+    '--cwd',
+    mitRepo,
+    '--config',
+    auditDraftPath,
+    '--agents-md',
+    cleanAgentsPath,
+  ]);
+  assert.equal(realApply.exitCode, 0, JSON.stringify(realApply));
+  assert.equal(realApply.json.ok, true);
+  assert.equal(realApply.json.dryRun, false);
+  const writtenAgents = fs.readFileSync(path.join(mitRepo, 'AGENTS.md'), 'utf8');
+  assert.equal(writtenAgents, cleanAgentsContent);
+  assert.equal(writtenAgents.includes('<!-- reporig:start -->'), false);
+  assert.equal(
+    fs.existsSync(
+      path.join(mitRepo, '.agents', 'skills', 'reporig', 'references', 'audit-rubric.md'),
+    ),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(mitRepo, '.agents', 'skills', 'reporig-audit', 'SKILL.md')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(mitRepo, '.agents', 'skills', 'custom-local', 'SKILL.md')),
+    true,
+  );
+  assert.equal(
+    fs.lstatSync(path.join(mitRepo, '.claude', 'skills')).isSymbolicLink(),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(mitRepo, '.agents', 'THIRD_PARTY_NOTICES.md')),
+    true,
+  );
+  const persistedAuditCfg = JSON.parse(
+    fs.readFileSync(path.join(mitRepo, '.agents', 'reporig.json'), 'utf8'),
+  );
+  assert.equal(persistedAuditCfg.managementMode, 'audit');
+  assert.equal(persistedAuditCfg.audit.rubricVersion, '2026-12-29');
+  assert.ok(
+    typeof persistedAuditCfg.audit.lastAuditedAt === 'string' &&
+      persistedAuditCfg.audit.lastAuditedAt.length > 0,
+  );
+
+  // 4. Fence guards (Review Focus #2):
+  // (a) --agents-md with a fence fails cleanly in audit mode
+  const fencedScratch = path.join(scratchDir, 'fenced.md');
+  fs.writeFileSync(
+    fencedScratch,
+    '# AGENTS.md\n<!-- reporig:start -->\nManaged\n<!-- reporig:end -->\n',
+    'utf8',
+  );
+  const fencedErr = runCli([
+    'apply',
+    '--cwd',
+    mitRepo,
+    '--config',
+    auditDraftPath,
+    '--agents-md',
+    fencedScratch,
+  ]);
+  assert.equal(fencedErr.exitCode, 1);
+  assert.match(fencedErr.json?.error ?? '', /fence/i);
+
+  // (b) --agents-md rejected in managementMode full
+  const fullPreset = runCli([
+    'preset',
+    '--id',
+    'lightweight',
+    '--cwd',
+    unlicensedRepo,
+  ]);
+  const fullDraftPath = path.join(scratchDir, 'full-draft.json');
+  fs.writeFileSync(fullDraftPath, `${JSON.stringify(fullPreset.json, null, 2)}\n`, 'utf8');
+  const fullAgentsFlagErr = runCli([
+    'apply',
+    '--cwd',
+    unlicensedRepo,
+    '--config',
+    fullDraftPath,
+    '--agents-md',
+    cleanAgentsPath,
+    '--dry-run',
+  ]);
+  assert.equal(fullAgentsFlagErr.exitCode, 1);
+  assert.match(fullAgentsFlagErr.json?.error ?? '', /--agents-md|audit/i);
+
+  // (c) Omitting --agents-md on an already-fenced AGENTS.md in audit mode preserves file verbatim and warns
+  const fencedRepo = createTempDir(t, 'reporig-audit-fenced-existing-');
+  const existingFencedContent =
+    '# AGENTS.md\n\n<!-- reporig:start -->\nExisting rules\n<!-- reporig:end -->\n';
+  writeFiles(fencedRepo, {
+    'AGENTS.md': existingFencedContent,
+    'package.json': JSON.stringify({ name: 'fenced-audit' }),
+  });
+  const fencedAuditPreset = runCli(['preset', '--mode', 'audit', '--cwd', fencedRepo]);
+  const fencedAuditDraft = path.join(scratchDir, 'fenced-audit-draft.json');
+  fs.writeFileSync(
+    fencedAuditDraft,
+    `${JSON.stringify(fencedAuditPreset.json, null, 2)}\n`,
+    'utf8',
+  );
+  const preserveFencedRes = runCli([
+    'apply',
+    '--cwd',
+    fencedRepo,
+    '--config',
+    fencedAuditDraft,
+    '--skip-skills',
+  ]);
+  assert.equal(preserveFencedRes.exitCode, 0, JSON.stringify(preserveFencedRes));
+  assert.equal(
+    fs.readFileSync(path.join(fencedRepo, 'AGENTS.md'), 'utf8'),
+    existingFencedContent,
+    'Expected existing fenced AGENTS.md to remain verbatim when --agents-md is omitted in audit mode',
+  );
+  assert.ok(
+    preserveFencedRes.json.warnings.some((w) => /fence/i.test(w)),
+    'Expected warning when existing AGENTS.md contains a reporig fence in audit mode',
+  );
+
+  // 5. ack-upgrades --ack-findings and draft-upgrades --ack-findings persist acknowledgedFindings and rubric timestamps
+  const ackRes = runCli([
+    'ack-upgrades',
+    '--cwd',
+    mitRepo,
+    '--ack-findings',
+    'exec-autonomy-tiers',
+  ]);
+  assert.equal(ackRes.exitCode, 0, JSON.stringify(ackRes));
+  const afterAckCfg = JSON.parse(
+    fs.readFileSync(path.join(mitRepo, '.agents', 'reporig.json'), 'utf8'),
+  );
+  assert.deepEqual(afterAckCfg.audit.acknowledgedFindings, ['exec-autonomy-tiers']);
+  assert.equal(afterAckCfg.audit.rubricVersion, '2026-12-29');
+
+  const upgradeDraftOut = path.join(scratchDir, 'upgraded-audit-draft.json');
+  const draftRes = runCli([
+    'draft-upgrades',
+    '--cwd',
+    mitRepo,
+    '--out',
+    upgradeDraftOut,
+    '--ack-findings',
+    'tier1-over-target',
+  ]);
+  assert.equal(draftRes.exitCode, 0, JSON.stringify(draftRes));
+  const draftedCfg = JSON.parse(fs.readFileSync(upgradeDraftOut, 'utf8'));
+  assert.deepEqual(draftedCfg.audit.acknowledgedFindings, [
+    'exec-autonomy-tiers',
+    'tier1-over-target',
+  ]);
+  assert.equal(draftedCfg.audit.rubricVersion, '2026-12-29');
+});
+
+test('TJ-2380: upgrading Option 2 (managementMode audit) to Option 3 (managementMode full) splices fence, preserves acknowledgedFindings, and installs packs', (t) => {
+  const repoDir = createTempDir(t, 'reporig-opt2-to-opt3-');
+  const scratchDir = createTempDir(t, 'reporig-opt2-to-opt3-scratch-');
+  const packParent = createTempDir(t, 'reporig-opt2-to-opt3-pack-');
+  const localPackDir = path.join(packParent, 'local-craft-pack');
+  fs.mkdirSync(localPackDir, { recursive: true });
+  gitRun(localPackDir, ['init', '-b', 'main']);
+  writeFiles(localPackDir, {
+    LICENSE: 'MIT License\n\nCopyright (c) 2026 Local Craft\n',
+    'skills/craft-helper/SKILL.md':
+      '---\nname: craft-helper\ndescription: Local craft helper skill.\n---\n# Craft Helper\n',
+  });
+  gitRun(localPackDir, ['add', '-A']);
+  gitRun(localPackDir, ['commit', '-m', 'init craft pack']);
+
+  // Set up an Option 2 (audit-managed) repository first
+  writeFiles(repoDir, {
+    LICENSE:
+      'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\n',
+    'package.json': JSON.stringify({
+      name: 'upgrade-demo',
+      scripts: { test: 'node --test' },
+    }),
+    'AGENTS.md': '# AGENTS.md\n\n## Custom Team Notes\n\nKeep routes stateless.\n',
+  });
+
+  const auditPreset = runCli(['preset', '--mode', 'audit', '--cwd', repoDir]);
+  assert.equal(auditPreset.exitCode, 0);
+  const auditDraftPath = path.join(scratchDir, 'opt2-draft.json');
+  fs.writeFileSync(auditDraftPath, `${JSON.stringify(auditPreset.json, null, 2)}\n`, 'utf8');
+  const applyOpt2 = runCli(['apply', '--cwd', repoDir, '--config', auditDraftPath]);
+  assert.equal(applyOpt2.exitCode, 0, JSON.stringify(applyOpt2));
+
+  // Record an acknowledged finding while in Option 2
+  const ackOpt2 = runCli([
+    'ack-upgrades',
+    '--cwd',
+    repoDir,
+    '--ack-findings',
+    'exec-autonomy-tiers',
+  ]);
+  assert.equal(ackOpt2.exitCode, 0, JSON.stringify(ackOpt2));
+
+  // Now upgrade to Option 3 (managementMode: full) with a local third-party pack (Review Focus #5)
+  const fullPreset = runCli(['preset', '--id', 'lightweight', '--cwd', repoDir]);
+  assert.equal(fullPreset.exitCode, 0);
+  const fullUpgradeDraft = {
+    ...fullPreset.json,
+    skills: {
+      packs: [
+        {
+          source: 'acme/local-craft-pack',
+          url: pathToFileURL(localPackDir).href,
+          kind: 'craft',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+      spinePrecedence: null,
+      thirdPartyNotices: 'file',
+    },
+  };
+  const fullDraftPath = path.join(scratchDir, 'opt3-draft.json');
+  fs.writeFileSync(fullDraftPath, `${JSON.stringify(fullUpgradeDraft, null, 2)}\n`, 'utf8');
+
+  const applyOpt3 = runCli(['apply', '--cwd', repoDir, '--config', fullDraftPath]);
+  assert.equal(applyOpt3.exitCode, 0, JSON.stringify(applyOpt3));
+
+  // Verify fence spliced around existing header, acknowledgedFindings preserved, pack installed alongside reporig & reporig-audit
+  const finalAgents = fs.readFileSync(path.join(repoDir, 'AGENTS.md'), 'utf8');
+  assert.match(finalAgents, /Keep routes stateless\./);
+  assert.match(finalAgents, /<!-- reporig:start -->/);
+  assert.match(finalAgents, /<!-- reporig:end -->/);
+
+  const finalConfig = JSON.parse(
+    fs.readFileSync(path.join(repoDir, '.agents', 'reporig.json'), 'utf8'),
+  );
+  assert.equal(finalConfig.managementMode, 'full');
+  assert.equal(finalConfig.audit.rubricVersion, '2026-12-29');
+  assert.deepEqual(finalConfig.audit.acknowledgedFindings, ['exec-autonomy-tiers']);
+  assert.deepEqual(
+    finalConfig.skills.packs.map((p) => p.source),
+    ['acme/local-craft-pack'],
+  );
+
+  assert.equal(
+    fs.existsSync(path.join(repoDir, '.agents', 'skills', 'craft-helper', 'SKILL.md')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(repoDir, '.agents', 'skills', 'reporig', 'SKILL.md')),
+    true,
+  );
+  assert.equal(
+    fs.existsSync(path.join(repoDir, '.agents', 'skills', 'reporig-audit', 'SKILL.md')),
+    true,
+  );
 });
 
 test('audit-modes.test.mjs obeys prose hygiene (no em dashes or spaced hyphens)', () => {

@@ -51,7 +51,10 @@ import {
   resolveProfilesPath,
   saveNamedProfile,
 } from './profiles.mjs';
+import { loadAuditRubricMeta } from './rubric.mjs';
 import {
+  MANAGEMENT_MODES,
+  buildAuditConfig,
   buildConfigFromPreset,
   parseConfigFile,
   validateConfig,
@@ -252,15 +255,57 @@ async function handleAudit(restArgs) {
 async function handlePreset(restArgs) {
   const values = parseSubcommandFlags(restArgs, {
     id: { type: 'string' },
+    mode: { type: 'string' },
     cwd: { type: 'string' },
   });
+
+  const mode =
+    values.mode !== undefined ? String(values.mode).trim() : 'full';
+  if (!MANAGEMENT_MODES.includes(mode)) {
+    throw new CliError(
+      `Invalid --mode "${mode}". Expected one of: ${MANAGEMENT_MODES.join(', ')}.`,
+    );
+  }
+
+  const cwd = resolveExistingCwd(values.cwd);
+
+  if (mode === 'audit') {
+    if (values.id !== undefined) {
+      throw new CliError(
+        'Flag --id cannot be combined with --mode audit; audit-managed configs do not use an SDLC preset.',
+      );
+    }
+    const inspection = await inspectRepo(cwd);
+    const auditDraft = buildAuditConfig({
+      project: {
+        name: inspection.projectName,
+        packageManager: inspection.packageManager,
+        commands: inspection.commands,
+      },
+      claudeBridge: true,
+      skills: {
+        packs: [],
+        spinePrecedence: null,
+        thirdPartyNotices: inspection.license?.isOpenSource ? 'file' : 'none',
+      },
+      evaluatedUpgrades: [],
+    });
+    const validation = validateConfig(auditDraft);
+    if (!validation.valid) {
+      throw new CliError(
+        'Generated audit preset draft failed schema validation.',
+        validation.errors,
+      );
+    }
+    writeJson(validation.value, 0);
+    return;
+  }
 
   if (typeof values.id !== 'string' || values.id.trim().length === 0) {
     throw new CliError('Missing required --id <presetId> flag.');
   }
 
   const presetId = values.id.trim();
-  const cwd = resolveExistingCwd(values.cwd);
   const inspection = await inspectRepo(cwd);
 
   const packs = [
@@ -1290,6 +1335,7 @@ async function handleApply(restArgs) {
     config: { type: 'string' },
     'dry-run': { type: 'boolean', default: false },
     'skip-skills': { type: 'boolean', default: false },
+    'agents-md': { type: 'string' },
     'non-managed-header': { type: 'string' },
     'write-reference': { type: 'string', multiple: true },
     'write-scoped-agents': { type: 'string', multiple: true },
@@ -1358,8 +1404,20 @@ async function handleApply(restArgs) {
       : targetReporigJsonPath;
 
   const config = loadRequiredConfig(configPath);
+  const isAuditMode = config.managementMode === 'audit';
   const dryRun = Boolean(values['dry-run']);
   const skipSkills = Boolean(values['skip-skills']);
+
+  if (values['agents-md'] !== undefined && !isAuditMode) {
+    throw new CliError(
+      'Flag --agents-md is only supported when managementMode is "audit". Use --non-managed-header for managementMode "full".',
+    );
+  }
+  if (values['non-managed-header'] !== undefined && isAuditMode) {
+    throw new CliError(
+      'Flag --non-managed-header is only supported when managementMode is "full". Use --agents-md for managementMode "audit".',
+    );
+  }
 
   const priorParsed = parseConfigFile(targetReporigJsonPath);
   const previousPacks = priorParsed.valid ? priorParsed.config.skills.packs : [];
@@ -1381,7 +1439,7 @@ async function handleApply(restArgs) {
   const existingGitignore = readTextIfExists(path.join(cwd, '.gitignore'));
 
   const greenfieldContextPointers =
-    existingAgentsMd === null && nonManagedHeader === null
+    !isAuditMode && existingAgentsMd === null && nonManagedHeader === null
       ? discoverScaffoldContextPointers(cwd, {
           stagedCustomReferences: customReferencesToWrite.map((r) => r.name),
           stagedScopedAgents: scopedAgentsToWrite.map((s) => s.relFilePath),
@@ -1396,15 +1454,60 @@ async function handleApply(restArgs) {
   }
 
   let agentsMdResult;
+  let shouldWriteAgents = true;
   let claudeMdResult;
   let skillPreview;
   try {
-    agentsMdResult = applyAgentsMd({
-      existingContent: existingAgentsMd,
-      nonManagedHeader,
-      config,
-      contextPointers: greenfieldContextPointers,
-    });
+    if (isAuditMode) {
+      if (values['agents-md'] !== undefined) {
+        const stagedAuditAgents = loadAndValidateUnfencedAgentsMd(
+          values['agents-md'],
+          cwd,
+          foundAgents.fullPath,
+          '--agents-md',
+        );
+        agentsMdResult = {
+          content: stagedAuditAgents.content,
+          managedLineCount: 0,
+          totalLineCount: stagedAuditAgents.totalLineCount,
+          appendedToUnfencedFile: false,
+          reconciledNonManagedHeader: false,
+          warnings: [...stagedAuditAgents.budgetWarnings],
+        };
+        shouldWriteAgents = true;
+      } else {
+        const preserveWarnings = [];
+        if (existingAgentsMd !== null) {
+          const { startMatches, endMatches } = scanFenceMarkers(existingAgentsMd);
+          if (startMatches.length > 0 || endMatches.length > 0) {
+            preserveWarnings.push(
+              'Existing AGENTS.md contains reporig fence markers; leaving it untouched because managementMode is "audit" and --agents-md was not provided.',
+            );
+          }
+        }
+        agentsMdResult = {
+          content: existingAgentsMd,
+          managedLineCount: 0,
+          totalLineCount: countTextLines(existingAgentsMd ?? ''),
+          appendedToUnfencedFile: false,
+          reconciledNonManagedHeader: false,
+          warnings: preserveWarnings,
+        };
+        shouldWriteAgents = Boolean(
+          existingAgentsMd !== null &&
+            existingAgentsFilename &&
+            existingAgentsFilename !== 'AGENTS.md',
+        );
+      }
+    } else {
+      agentsMdResult = applyAgentsMd({
+        existingContent: existingAgentsMd,
+        nonManagedHeader,
+        config,
+        contextPointers: greenfieldContextPointers,
+      });
+      shouldWriteAgents = true;
+    }
     claudeMdResult = applyClaudeMd({
       existingContent: existingClaudeMd,
       includeClaudeBridge,
@@ -1452,7 +1555,9 @@ async function handleApply(restArgs) {
     pathExistsOrSymlink(path.join(cwd, relPath)),
   );
 
-  const plannedReferenceFiles = [...renderReferenceFiles(config).keys()].sort();
+  const plannedReferenceFiles = isAuditMode
+    ? []
+    : [...renderReferenceFiles(config).keys()].sort();
   const referencesWouldWriteCustom = customReferencesToWrite.map((r) => r.name);
   const scopedAgentsWouldWrite = scopedAgentsToWrite.map((s) => s.relFilePath);
 
@@ -1463,20 +1568,19 @@ async function handleApply(restArgs) {
           config.providers.specs.plansDir,
         ].filter(Boolean)
       : [];
-  const pointerValidation = validateAgentsMdPointers(
-    agentsMdResult.content,
-    cwd,
-    {
-      additionalValidPaths: [
-        ...(includeClaudeBridge ? ['CLAUDE.md'] : []),
-        ...plannedReferenceFiles.map((f) => `.agents/references/${f}`),
-        ...referencesWouldWriteCustom.map((f) => `.agents/references/${f}`),
-        ...scopedAgentsWouldWrite,
-      ],
-      removedPaths: legacyFilesToRemove,
-      lazyDirs: extraLazyDirs,
-    },
-  );
+  const pointerValidation =
+    typeof agentsMdResult.content === 'string'
+      ? validateAgentsMdPointers(agentsMdResult.content, cwd, {
+          additionalValidPaths: [
+            ...(includeClaudeBridge ? ['CLAUDE.md'] : []),
+            ...plannedReferenceFiles.map((f) => `.agents/references/${f}`),
+            ...referencesWouldWriteCustom.map((f) => `.agents/references/${f}`),
+            ...scopedAgentsWouldWrite,
+          ],
+          removedPaths: legacyFilesToRemove,
+          lazyDirs: extraLazyDirs,
+        })
+      : { referencedPaths: [], brokenPointers: [] };
   const brokenPointerWarning =
     pointerValidation.brokenPointers.length > 0
       ? `AGENTS.md contains broken file or directory pointers: ${pointerValidation.brokenPointers.map((b) => `${b.path} (line ${b.line})`).join(', ')}.`
@@ -1540,8 +1644,9 @@ async function handleApply(restArgs) {
         dryRun: true,
         agentsMd: {
           changed:
-            existingAgentsMd !== agentsMdResult.content ||
-            agentsWouldNormalizeCaseFrom !== null,
+            shouldWriteAgents &&
+            (existingAgentsMd !== agentsMdResult.content ||
+              agentsWouldNormalizeCaseFrom !== null),
           managedLineCount: agentsMdResult.managedLineCount,
           totalLineCount: agentsMdResult.totalLineCount,
           appendedToUnfencedFile: agentsMdResult.appendedToUnfencedFile,
@@ -1620,7 +1725,7 @@ async function handleApply(restArgs) {
     reporigJsonWritten: false,
   };
 
-  let referencesResult;
+  let referencesResult = { written: [], removed: [] };
   let nextPacks = config.skills.packs;
   let nextSelfLicense = config.skills.selfLicense ?? null;
   let thirdPartyNoticesResult = {
@@ -1635,13 +1740,15 @@ async function handleApply(restArgs) {
 
   try {
     // Write AGENTS.md, CLAUDE.md, references, and .gitignore before syncing skill packs so a local write failure (such as EACCES/EPERM on AGENTS.md) never leaves unrecorded skill directories in .agents/skills/, and roll back if syncSkillPacks or persisting reporig.json throws.
-    writeCanonicalRootFile(
-      cwd,
-      'AGENTS.md',
-      existingAgentsFilename,
-      agentsMdResult.content,
-    );
-    mutationFlags.agentsMdWritten = true;
+    if (shouldWriteAgents && typeof agentsMdResult.content === 'string') {
+      writeCanonicalRootFile(
+        cwd,
+        'AGENTS.md',
+        existingAgentsFilename,
+        agentsMdResult.content,
+      );
+      mutationFlags.agentsMdWritten = true;
+    }
 
     if (shouldWriteClaude) {
       writeCanonicalRootFile(
@@ -1653,8 +1760,10 @@ async function handleApply(restArgs) {
       mutationFlags.claudeMdWritten = true;
     }
 
-    referencesResult = syncReferences(cwd, config);
-    mutationFlags.referencesSynced = true;
+    if (!isAuditMode) {
+      referencesResult = syncReferences(cwd, config);
+      mutationFlags.referencesSynced = true;
+    }
 
     if (customReferencesToWrite.length > 0) {
       const refsDir = path.join(cwd, '.agents', 'references');
@@ -1835,10 +1944,48 @@ async function handleApply(restArgs) {
     }
 
     const updatedAt = new Date().toISOString();
+    const rubricMeta = loadAuditRubricMeta();
+    const currentRubricVersion = rubricMeta.ok ? rubricMeta.version : null;
+    const priorAckFindings =
+      priorParsed.valid &&
+      Array.isArray(priorParsed.config?.audit?.acknowledgedFindings)
+        ? priorParsed.config.audit.acknowledgedFindings
+        : [];
+    let nextAudit = config.audit ?? null;
+    if (isAuditMode) {
+      const mergedAck = [
+        ...priorAckFindings,
+        ...(config.audit?.acknowledgedFindings ?? []),
+      ];
+      nextAudit = {
+        rubricVersion: currentRubricVersion ?? config.audit?.rubricVersion ?? null,
+        lastAuditedAt: updatedAt,
+        acknowledgedFindings: [...new Set(mergedAck)].sort(),
+      };
+    } else if (config.audit !== null || priorAckFindings.length > 0) {
+      const mergedAck = [
+        ...priorAckFindings,
+        ...(config.audit?.acknowledgedFindings ?? []),
+      ];
+      nextAudit = {
+        rubricVersion:
+          config.audit?.rubricVersion ??
+          priorParsed.config?.audit?.rubricVersion ??
+          currentRubricVersion ??
+          null,
+        lastAuditedAt:
+          config.audit?.lastAuditedAt ??
+          priorParsed.config?.audit?.lastAuditedAt ??
+          null,
+        acknowledgedFindings: [...new Set(mergedAck)].sort(),
+      };
+    }
+
     const finalValidation = validateConfig({
       ...config,
       reporigVersion: REPORIG_VERSION,
       updatedAt,
+      audit: nextAudit,
       skills: {
         ...config.skills,
         packs: nextPacks,
@@ -1893,15 +2040,16 @@ async function handleApply(restArgs) {
       dryRun: false,
       reporigJsonPath: targetReporigJsonPath,
       agentsMd: {
-        written: true,
+        written: Boolean(shouldWriteAgents && typeof agentsMdResult.content === 'string'),
         changed:
-          existingAgentsMd !== agentsMdResult.content ||
-          agentsWouldNormalizeCaseFrom !== null,
+          shouldWriteAgents &&
+          (existingAgentsMd !== agentsMdResult.content ||
+            agentsWouldNormalizeCaseFrom !== null),
         managedLineCount: agentsMdResult.managedLineCount,
         totalLineCount: agentsMdResult.totalLineCount,
         appendedToUnfencedFile: agentsMdResult.appendedToUnfencedFile,
         reconciledNonManagedHeader: agentsMdResult.reconciledNonManagedHeader,
-        normalizedCaseFrom: agentsWouldNormalizeCaseFrom,
+        normalizedCaseFrom: shouldWriteAgents ? agentsWouldNormalizeCaseFrom : null,
         warnings: agentsMdWarnings,
       },
       claudeMd: {
@@ -2437,12 +2585,38 @@ async function handleCheckUpgrades(restArgs) {
   );
 }
 
+function parseAckFindingsCsvFlag(rawValue) {
+  if (rawValue === undefined) {
+    return [];
+  }
+  if (typeof rawValue !== 'string' || rawValue.trim().length === 0) {
+    throw new CliError(
+      'Flag --ack-findings must be a non-empty comma-separated list of lowercase kebab-case finding IDs.',
+    );
+  }
+  const segments = rawValue.split(',').map((entry) => entry.trim());
+  if (segments.some((entry) => entry.length === 0)) {
+    throw new CliError('Flag --ack-findings contains an empty finding ID entry.');
+  }
+  const unique = new Set();
+  for (const entry of segments) {
+    if (!SAFE_SKILL_NAME_RE.test(entry)) {
+      throw new CliError(
+        `Invalid finding ID in --ack-findings: "${entry}". Expected lowercase kebab-case.`,
+      );
+    }
+    unique.add(entry);
+  }
+  return [...unique].sort(lexCompare);
+}
+
 async function handleDraftUpgrades(restArgs) {
   const values = parseSubcommandFlags(restArgs, {
     cwd: { type: 'string' },
     accept: { type: 'string' },
     veto: { type: 'string' },
     answer: { type: 'string', multiple: true },
+    'ack-findings': { type: 'string' },
     out: { type: 'string' },
   });
 
@@ -2450,6 +2624,7 @@ async function handleDraftUpgrades(restArgs) {
   const reporigJsonPath = path.join(cwd, '.agents', 'reporig.json');
   const { config, rawConfigObject } = loadRequiredConfigWithRaw(reporigJsonPath);
   const inspection = await inspectRepo(cwd);
+  const ackFindings = parseAckFindingsCsvFlag(values['ack-findings']);
 
   if (
     values.accept !== undefined &&
@@ -2526,6 +2701,7 @@ async function handleDraftUpgrades(restArgs) {
       accept: values.accept !== undefined ? values.accept.trim() : 'all',
       veto: values.veto !== undefined ? values.veto.trim() : [],
       answers,
+      ackFindings,
     });
   } catch (err) {
     throw new CliError(err.message, err.errors);
@@ -2560,12 +2736,14 @@ async function handleDraftUpgrades(restArgs) {
 async function handleAckUpgrades(restArgs) {
   const values = parseSubcommandFlags(restArgs, {
     cwd: { type: 'string' },
+    'ack-findings': { type: 'string' },
   });
 
   const cwd = resolveExistingCwd(values.cwd);
   const reporigJsonPath = path.join(cwd, '.agents', 'reporig.json');
   const { config, rawConfigObject } = loadRequiredConfigWithRaw(reporigJsonPath);
   const inspection = await inspectRepo(cwd);
+  const ackFindings = parseAckFindingsCsvFlag(values['ack-findings']);
 
   const evaluation = evaluateRepoUpgrades({
     cwd,
@@ -2586,11 +2764,39 @@ async function handleAckUpgrades(restArgs) {
   const nextEvaluatedUpgrades = [...new Set(combinedEvaluated)].sort();
 
   const updatedAt = new Date().toISOString();
+  const rubricMeta = loadAuditRubricMeta();
+  const currentRubricVersion = rubricMeta.ok ? rubricMeta.version : null;
+  const hasRubricUpdateItem = evaluation.vetoItems.some((item) =>
+    item.id.startsWith('rubric-update:'),
+  );
+  let nextAudit = config.audit ?? null;
+  if (
+    hasRubricUpdateItem ||
+    config.managementMode === 'audit' ||
+    ackFindings.length > 0
+  ) {
+    const prevAudit = config.audit ?? {
+      rubricVersion: currentRubricVersion,
+      lastAuditedAt: null,
+      acknowledgedFindings: [],
+    };
+    const mergedAck = [
+      ...(prevAudit.acknowledgedFindings ?? []),
+      ...ackFindings,
+    ];
+    nextAudit = {
+      rubricVersion: currentRubricVersion ?? prevAudit.rubricVersion ?? null,
+      lastAuditedAt: updatedAt,
+      acknowledgedFindings: [...new Set(mergedAck)].sort(),
+    };
+  }
+
   const nextValidation = validateConfig({
     ...config,
     reporigVersion: REPORIG_VERSION,
     updatedAt,
     evaluatedUpgrades: nextEvaluatedUpgrades,
+    audit: nextAudit,
   });
 
   if (!nextValidation.valid) {
@@ -2614,6 +2820,7 @@ async function handleAckUpgrades(restArgs) {
       reporigVersion: persisted.reporigVersion,
       addedEvaluatedIds,
       evaluatedUpgrades: persisted.evaluatedUpgrades,
+      audit: persisted.audit,
     },
     0,
   );
