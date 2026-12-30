@@ -1789,6 +1789,7 @@ export async function inspectRepo(cwd) {
 
   return {
     mode,
+    managementMode: currentConfig ? currentConfig.managementMode : null,
     configErrors,
     currentConfig,
     projectName,
