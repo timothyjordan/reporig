@@ -1,18 +1,18 @@
 ---
 name: reporig
-description: Use when setting up a repository for AI coding agents, generating or updating AGENTS.md workflow rules, configuring SDLC presets, autonomy gates, or tool providers like Linear and GitHub, or checking and updating vendored repository skills.
+description: Use when setting up or auditing a repository for AI coding agents, generating or updating AGENTS.md workflow rules, configuring SDLC presets, autonomy gates, or tool providers like Linear and GitHub, or checking and updating vendored repository skills.
 ---
 
 # Reporig (`/reporig`)
 
-Rig a repository with portable, zero-trust agent rules, curated vendored skills, and deterministic `AGENTS.md` updates across coding harnesses.
+Rig or audit a repository with portable, zero-trust agent rules, curated vendored skills, a versioned best-practices rubric, and deterministic `AGENTS.md` updates across coding harnesses.
 
 ## Core Rules
 
 1. **Resolve `<skill-dir>` first:** Set `<skill-dir>` to the directory containing this `SKILL.md` file (whether loaded from a global skill folder, a harness plugin, `skills/reporig`, or a repo-vendored `.agents/skills/reporig` copy).
-2. **Always invoke the engine via `node`:** Run `node <skill-dir>/scripts/cli.mjs <subcommand> ...` for every inspection, audit, preset draft, profile operation, validation, apply, `check-upgrades`, `draft-upgrades`, `ack-upgrades`, and update check. Never invoke bare script paths without `node` and `<skill-dir>/`, because plugin packagers strip executable bits and current working directories vary.
-3. **Deterministic rendering and Three-Tier Progressive Disclosure:** Keep root `AGENTS.md` as a concise Tier 1 routing map (`<= 100` target lines, `130` line ceiling, `85` managed line ceiling) with a `## Context map` of pointers to Tier 2 (`<subdir>/AGENTS.md` and `SKILL.md` bodies) and Tier 3 (`.agents/references/*` and `docs/*`). Never hand-edit content inside `<!-- reporig:start -->` and `<!-- reporig:end -->`, never hand-edit `<repo>/AGENTS.md` directly prior to `cli.mjs apply`, never invent bespoke `.harness/` manifests or custom hook scripts, and never hand-write stub skills in `.agents/skills/` for upstream packs. Always write configuration drafts to a temporary scratch `<draft-json>` file outside `<repo>/.agents/reporig.json` (never edit `<repo>/.agents/reporig.json` directly prior to `cli.mjs apply`), write any user-approved brownfield non-managed header reconciliation to a temporary scratch `<header-md>` file outside `<repo>/AGENTS.md`, write any extracted reference or scoped `AGENTS.md` prose to temporary scratch files outside `<repo>/.agents/references/` and `<repo>/<subdir>/AGENTS.md`, and pass `--config <draft-json>` to `validate`, `apply --dry-run`, and `apply` (plus `--non-managed-header <header-md>` to `apply --dry-run` and `apply` when chosen by the user, alongside repeatable `--write-reference <name.md>=<scratch-file>` and `--write-scoped-agents <rel-dir>=<scratch-file>`) so `node <skill-dir>/scripts/cli.mjs apply` generates `AGENTS.md`, `CLAUDE.md`, `.agents/references/*`, `<subdir>/AGENTS.md`, `.gitignore` hygiene, `.agents/skills/*` (linked at `.claude/skills`), and normalized `.agents/reporig.json`.
-4. **Preserve human repo notes:** Content outside `<!-- reporig:start -->` and `<!-- reporig:end -->` belongs to maintainers. Never silently delete or overwrite existing custom prose in `AGENTS.md` or `CLAUDE.md`; reconcile non-managed headers via `--non-managed-header <header-md>`, extract deep wiki sections via `--write-reference` or `--write-scoped-agents`, and bridge migrated `CLAUDE.md` prose via `--replace-claude-md` only when explicitly confirmed by the user.
+2. **Always invoke the engine via `node`:** Run `node <skill-dir>/scripts/cli.mjs <subcommand> ...` for every inspection, audit, `apply-audit`, preset draft, profile operation, validation, apply, `check-upgrades`, `draft-upgrades`, `ack-upgrades`, and update check. Never invoke bare script paths without `node` and `<skill-dir>/`, because plugin packagers strip executable bits and current working directories vary.
+3. **Deterministic rendering and Three-Tier Progressive Disclosure:** Keep root `AGENTS.md` as a concise Tier 1 routing map (`<= 100` target lines, `130` line ceiling, `85` managed line ceiling) with a `## Context map` of pointers to Tier 2 (`<subdir>/AGENTS.md` and `SKILL.md` bodies) and Tier 3 (`.agents/references/*` and `docs/*`). Never hand-edit content inside `<!-- reporig:start -->` and `<!-- reporig:end -->`, never hand-edit `<repo>/AGENTS.md` directly prior to `cli.mjs apply` or `cli.mjs apply-audit`, never invent bespoke `.harness/` manifests or custom hook scripts, and never hand-write stub skills in `.agents/skills/` for upstream packs. Always write configuration drafts to a temporary scratch `<draft-json>` file outside `<repo>/.agents/reporig.json` (never edit `<repo>/.agents/reporig.json` directly prior to `cli.mjs apply`), write any user-approved brownfield non-managed header reconciliation to a temporary scratch `<header-md>` file outside `<repo>/AGENTS.md` (or write full unfenced `AGENTS.md` prose to a scratch `<agents-md>` file outside `<repo>/AGENTS.md` for `apply-audit` and `managementMode: "audit"` `apply`), write any extracted reference or scoped `AGENTS.md` prose to temporary scratch files outside `<repo>/.agents/references/` and `<repo>/<subdir>/AGENTS.md`, and pass `--config <draft-json>` to `validate`, `apply --dry-run`, and `apply` (plus `--non-managed-header <header-md>` to `apply --dry-run` and `apply` in `"full"` mode, or `--agents-md <agents-md>` in `apply-audit` and `"audit"` mode `apply`, alongside repeatable `--write-reference <name.md>=<scratch-file>` and `--write-scoped-agents <rel-dir>=<scratch-file>`) so `cli.mjs` deterministically validates pointers, enforces budgets, supports `--dry-run`, and rolls back on failure.
+4. **Preserve human repo notes:** Content outside `<!-- reporig:start -->` and `<!-- reporig:end -->` belongs to maintainers, and Option 1 (Slim refactor) and Option 2 (`managementMode: "audit"`) keep `AGENTS.md` completely unfenced. Never silently delete or overwrite existing custom prose in `AGENTS.md` or `CLAUDE.md`; reconcile non-managed headers via `--non-managed-header <header-md>` (or unfenced `AGENTS.md` via `--agents-md <agents-md>`), extract deep wiki sections via `--write-reference` or `--write-scoped-agents`, and bridge migrated `CLAUDE.md` prose via `--replace-claude-md` only when explicitly confirmed by the user.
 5. **Zero secrets in tracked files:** Never write API keys, tokens, or `.env` values into `.agents/reporig.json`, `AGENTS.md`, or `.agents/references/`.
 6. **Neutral presets, explicit runtime recommendations:** Present `SDLC_PRESETS`, `CURATED_SPINES`, and `CURATED_SKILLS` strictly from their neutral definitions in `<skill-dir>/scripts/catalog.mjs`. Never bake personal prose rules or unconfigured tools into preset descriptions; propose user-specific overrides only when backed by existing repository files, global rules already loaded in session context, or an opt-in local file scan.
 
@@ -26,31 +26,66 @@ node <skill-dir>/scripts/cli.mjs inspect --cwd <repo>
 
 Route strictly on the JSON output and user arguments:
 
-- **`/reporig audit` requested by user (or pure read-only evaluation request):** Run `node <skill-dir>/scripts/cli.mjs audit --cwd <repo>`, inspect any flagged files or sections semantically, and present a read-only Three-Tier Context Scorecard and migration recommendations without mutating files (same contract as `/reporig-audit`). Offer to run `/reporig` Setup or Update Mode only if the user wants to apply changes.
-- **`/reporig reset` requested by user:** If `existingFiles.reporigJson` is `true`, show a brief summary of the existing `.agents/reporig.json` and ask for explicit confirmation before re-running **Setup Mode** over it. If `false`, proceed directly to **Setup Mode**.
+- **`/reporig audit` requested by user (or pure read-only evaluation request):** Follow **Audit Workflow and 4-Way Post-Audit Menu** below (identical contract to `/reporig-audit`: strictly read-only inspection and Scorecard presentation first, stopping without edits on explicit read-only requests, or offering Options 1 to 4 interactively).
+- **`/reporig reset` requested by user:** If `existingFiles.reporigJson` is `true`, show a brief summary of the existing `.agents/reporig.json` and ask for explicit confirmation before re-running **Setup Mode** over it (skipping the brownfield 4-way pause). If `false`, proceed directly to **Setup Mode**.
 - **`mode === "setup"`:** Follow **Setup Mode** below.
-- **`mode === "update"`:** Follow **Update Mode** below.
+- **`mode === "update"`:** Follow **Update Mode** below (branching on `inspect.managementMode`: `"audit"` vs. `"full"`).
 - **`mode === "invalid-config"`:** Show `configErrors` to the user and ask whether to repair `.agents/reporig.json` (validate with `node <skill-dir>/scripts/cli.mjs validate --config <repo>/.agents/reporig.json` and re-route to Update Mode) or run a fresh Setup Mode configuration.
 
 ### Non-Interactive and Autonomous Invocations
 
-If the user or an automated test harness provides explicit configuration choices upfront and instructs `/reporig` to run non-interactively (without pausing for interview questions), still execute the full `cli.mjs` pipeline (`inspect` -> `preset` -> customize JSON -> `validate` -> `apply --dry-run` -> `apply` in Setup Mode, or `inspect` -> `check-updates` -> `check-upgrades` -> `draft-upgrades` / `ack-upgrades` / `apply` -> `update-skills` in Update Mode). When invoked headlessly to check updates or inspect, report pending `check-upgrades` items without mutating workflow rules unless explicit caller instructions accept specific upgrades. Never bypass `cli.mjs` or hand-craft `AGENTS.md` when running headlessly.
+If the user or an automated test harness provides explicit configuration choices upfront and instructs `/reporig` to run non-interactively (without pausing for interview questions), still execute the full `cli.mjs` pipeline (`inspect` -> `preset` -> customize JSON -> `validate` -> `apply --dry-run` -> `apply` in Setup Mode, or `inspect` -> `check-updates` -> `check-upgrades` -> `draft-upgrades` / `ack-upgrades` / `apply` -> `update-skills` in Update Mode). When invoked headlessly to check updates, audit, or inspect, report the Scorecard or pending `check-upgrades` items without mutating repository files unless explicit caller instructions accept specific edits or upgrades. Never bypass `cli.mjs` or hand-craft `AGENTS.md` when running headlessly.
 
-When `inspect.brownfield.hasFootprint` is `true` in a non-interactive Setup Mode run, honor explicit brownfield flags or reconciliation directives provided by the caller. When the caller gave no explicit prose-editing directive, preserve existing `AGENTS.md` and `CLAUDE.md` text verbatim (omit `--non-managed-header`, `--replace-claude-md`, `--prune-skills`, and `--remove-legacy-files`) and pass `--adopt-skills <overlapping-recognized-skills>` whenever selected `skills.packs` overlap `brownfield.skills.recognizedPacks` (`matchedSkills`) so headless setup adopts recognized pack skills in place without creating prefixed duplicate directories.
+When `inspect.brownfield.hasFootprint` is `true` in a non-interactive Setup Mode run where the caller supplied full setup directives upfront, preserve existing headless Setup Mode behavior directly without pausing at the interactive 4-way menu, and honor explicit brownfield flags or reconciliation directives provided by the caller. When the caller gave no explicit prose-editing directive, preserve existing `AGENTS.md` and `CLAUDE.md` text verbatim (omit `--non-managed-header`, `--replace-claude-md`, `--prune-skills`, and `--remove-legacy-files`) and pass `--adopt-skills <overlapping-recognized-skills>` whenever selected `skills.packs` overlap `brownfield.skills.recognizedPacks` (`matchedSkills`) so headless setup adopts recognized pack skills in place without creating prefixed duplicate directories.
 
 If `cli.mjs apply` fails solely because `github.com` is unreachable in an offline sandbox (and no local git pack URLs were supplied):
 1. In interactive runs, report the network error and ask whether to retry with network permission or run `node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --skip-skills`.
 2. In explicitly non-interactive offline test runs, fall back to `node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --skip-skills` and note that remote pack cloning was skipped offline; never invent hand-written stub `SKILL.md` files to mimic upstream packs.
 
+## Audit Workflow and 4-Way Post-Audit Menu
+
+Inspection and Scorecard presentation are strictly read-only; never create, edit, rename, or delete repository files until the user explicitly chooses Option 1, 2, or 3 below and confirms the `--dry-run` preview.
+
+1. **Run deterministic audit telemetry:**
+   ```bash
+   node <skill-dir>/scripts/cli.mjs audit --cwd <repo>
+   ```
+2. **Rubric-guided semantic review:** Read `<skill-dir>/references/audit-rubric.md`, root `AGENTS.md` (if present), any flagged always-on files (`tier1.otherAlwaysOnFiles`), `tier1.pointers.unindexedDocs`, and `.mcp.json` (if present, read-only secret check without printing secrets). Evaluate every deterministic and semantic rule in **Neutral Core** (harness compatibility, Three-Tier Progressive Disclosure, stale documented commands, contradictions or duplication, linter prose bloat, vague filler, secrets hygiene, and OSS licensing) and layer semantic review of all five **Agentic Execution Advisories** (`exec-verification-loop`, `exec-spec-before-code`, `exec-spec-verification-oracle`, `exec-autonomy-tiers`, `exec-context-and-review-isolation`) on top of `advisories[]`. Never flag an unfenced `AGENTS.md` as a defect and never mix advisories into Neutral Core defects.
+3. **Present the Context and Best-Practices Scorecard** in four clear sections:
+   1. **Overall Status and Rubric Version:** `healthy`, `needs-recommendations`, or `needs-migration`, plus `rubric.version` and `rubric.lastReviewed`.
+   2. **Tier Telemetry and License Summary:** Tier 1 always-on footprint and `combinedAlwaysOnTokens`, Tier 2 scoped rules and skills (`installedCount`, `oversizedSkills`, `unfilteredMultiSkillPacks`), Tier 3 `.agents/references/*` and `docs/*` (`unindexedDocs`), and OSS license / third-party notices status.
+   3. **Neutral Core Findings:** Grouped by `high`, `medium`, `low` with exact file and section actions (marking any `acknowledged: true` items clearly).
+   4. **Agentic Execution Advisories (Opt-In):** Clearly separated section labeled as optional workflow suggestions rather than defects.
+4. **Stop on explicit read-only or headless requests:** If the caller explicitly requested a read-only audit (or ran headlessly without action directives), stop after presenting the Scorecard without mutating files.
+5. **Present the 4-Way Post-Audit Menu (interactive runs):** When `.agents/reporig.json` already exists, adjust Option 2 wording to *"Apply updates via existing `reporig` config"* and show Option 3 as *"Upgrade to full `reporig` setup"* only when currently in `managementMode: "audit"`:
+   1. **Option 1: Slim refactor (one-shot, unmanaged):** Write approved unfenced `AGENTS.md` prose and any extracted Tier 2/3 files to scratch paths outside `<repo>`, preview with `--dry-run`, wait for explicit confirmation, and apply via:
+      ```bash
+      node <skill-dir>/scripts/cli.mjs apply-audit --cwd <repo> [--agents-md <scratch>] [--write-reference <slug.md>=<scratch>] [--write-scoped-agents <rel-dir>=<scratch>] [--claude-bridge] [--replace-claude-md] [--migrate-claude-skills <all|csv>] [--remove-legacy-files <csv>] [--update-gitignore] --dry-run
+      ```
+      Then run the same `apply-audit` command without `--dry-run` and remove scratch files. Leaves zero `.agents/reporig.json`, zero managed fence, and zero added skills.
+   2. **Option 2: Audit + `reporig` updates (rules-managed, no third-party skills):** Clearly disclose upfront before applying that this keeps `AGENTS.md` unfenced (no `<!-- reporig:start -->` markers), installs zero third-party skill packs, writes a lightweight `.agents/reporig.json` (`managementMode: "audit"`), and will self-vendor **only** `reporig` and `reporig-audit` into `.agents/skills/` (linked at `.claude/skills`, plus `.agents/THIRD_PARTY_NOTICES.md` by default on open-source repos; surface any Apache-2.0 host-license conflict before applying). Generate a starter audit draft to a scratch `<draft-json>` outside `<repo>/.agents/reporig.json`:
+      ```bash
+      node <skill-dir>/scripts/cli.mjs preset --mode audit --cwd <repo>
+      ```
+      Validate with `node <skill-dir>/scripts/cli.mjs validate --config <draft-json>`, preview with `node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> [--agents-md <scratch>] [--write-reference ...] [--write-scoped-agents ...] [--replace-claude-md] [--migrate-claude-skills ...] [--remove-legacy-files ...] --dry-run`, wait for confirmation, and run `apply` without `--dry-run`. Do **not** prompt to save a preference profile for `managementMode: "audit"`.
+   3. **Option 3: Full `reporig` setup:** Continue into **Setup Mode** (reusing the collected audit findings without re-running `audit`) for managed SDLC workflow rules, providers, and curated skill packs.
+   4. **Option 4: Leave read-only:** Exit with zero file edits.
+
 ## Setup Mode (`mode === "setup"`)
 
 Share a concise summary of detected signals from `inspect` (`projectName`, `languages`, `packageManager`, `commands`, `gitRemoteHost`, `ciProvider`, `license`, and `brownfield.hasFootprint`).
 
-### Brownfield Inventory (when `brownfield.hasFootprint` is `true`, or during `/reporig reset` when existing instruction files or skills are present)
+### Brownfield Front Door and Inventory
 
-Before Stage 1, run `node <skill-dir>/scripts/cli.mjs audit --cwd <repo>`, read the detected repo-local instruction files inside `<repo>` (`AGENTS.md` or `agents.md`, non-bridge `CLAUDE.md`, `.cursorrules`, `.cursor/rules/*`, and `.github/copilot-instructions.md`), and summarize what the repository already has:
-1. **Existing instruction files, rules, and Three-Tier Progressive Disclosure telemetry:** Which files exist, their headings and topics, any commands, architecture boundaries, `protectedPaths`, or workflow rules already documented, plus Tier 1 line/token budget findings (`monolithic-wiki-sections`, `tier1-over-ceiling`, `broken-context-pointers`, and `unindexedDocs`).
-2. **Existing skills:** Recognized upstream packs in `brownfield.skills.recognizedPacks` (matched via `skills-lock.json` or catalog skill names) and repository-specific skills in `brownfield.skills.customSkills` across `.agents/skills/` and `.claude/skills/`.
+1. **Interactive brownfield pause (when `brownfield.hasFootprint` is `true` and not `/reporig reset`):** Run **Audit Workflow and 4-Way Post-Audit Menu** above first and pause at the 4-way menu before Saved Preference Profiles and Stage 1.
+   1. Choosing **Option 1** runs Slim refactor via `apply-audit` and finishes.
+   2. Choosing **Option 2** runs Audit-Managed setup via `preset --mode audit` -> `validate` -> `apply --dry-run` -> `apply` and finishes.
+   3. Choosing **Option 3** continues into Saved Preference Profiles, Optional Local Scan, and Stages 1 to 4 below, reusing the audit findings already collected without running `audit` a second time.
+   4. Choosing **Option 4** exits read-only.
+2. **Greenfield repositories (`brownfield.hasFootprint` is `false`):** Skip the audit pause and proceed directly to Saved Preference Profiles and Setup Mode.
+3. **Brownfield inventory summary (when continuing from Option 3, during `/reporig reset`, or in headless brownfield setup):** Summarize what the repository already has from the detected repo-local instruction files (`AGENTS.md` or `agents.md`, non-bridge `CLAUDE.md`, `.cursorrules`, `.cursor/rules/*`, and `.github/copilot-instructions.md`):
+   1. **Existing instruction files, rules, and Three-Tier Progressive Disclosure telemetry:** Which files exist, their headings and topics, commands, architecture boundaries, `protectedPaths`, or workflow rules already documented, plus Tier 1 budget and rubric findings (`monolithic-wiki-sections`, `tier1-over-ceiling`, `broken-context-pointers`, `stale-documented-commands`, `missing-secrets-gitignore`, and `unindexedDocs`).
+   2. **Existing skills:** Recognized upstream packs in `brownfield.skills.recognizedPacks` (matched via `skills-lock.json` or catalog skill names) and repository-specific skills in `brownfield.skills.customSkills` across `.agents/skills/` and `.claude/skills/`.
 
 ### Saved Preference Profiles (`cli.mjs profiles`)
 
@@ -186,6 +221,8 @@ Present the curated spine and craft/verification catalog using smart defaults fr
 
 ## Update Mode (`mode === "update"`)
 
+Branch Steps 2 to 4 on `inspect.managementMode` (`"audit"` for Audit-Managed Update Mode vs. `"full"` for Full Update Mode; legacy configs without `managementMode` default to `"full"`).
+
 1. **Step 1 (Check upstream updates and self-update vendored `reporig` first when outdated):**
    1. Run upstream update inspection:
       ```bash
@@ -198,32 +235,37 @@ Present the curated spine and craft/verification catalog using smart defaults fr
          node <skill-dir>/scripts/cli.mjs update-skills --cwd <repo> --packs timothyjordan/reporig
          ```
          If the self-update fails because the remote is unreachable, report the error and ask whether to retry or continue with the currently installed version.
-      2. Immediately set `<skill-dir>` to `<repo>/.agents/skills/reporig` and re-read `<repo>/.agents/skills/reporig/SKILL.md` so both the Update Mode playbook instructions and `cli.mjs` (`check-upgrades`, `draft-upgrades`, `validate`, `apply`, and remaining pack updates) run at the latest version.
+      2. Immediately set `<skill-dir>` to `<repo>/.agents/skills/reporig` and re-read `<repo>/.agents/skills/reporig/SKILL.md` (and `<repo>/.agents/skills/reporig/references/audit-rubric.md`) so both the Update Mode playbook instructions and `cli.mjs` (`audit`, `check-upgrades`, `draft-upgrades`, `validate`, `apply`, and remaining pack updates) run at the latest version.
       3. Continue the update flow from **Step 2** using the newly loaded `SKILL.md` and updated `<skill-dir>` (do not re-run the Step 1 self-update).
-2. **Step 2 (Evaluate `reporig` improvements, deprecations, license advisories, and new options):**
-   1. Run upgrade check:
-      ```bash
-      node <skill-dir>/scripts/cli.mjs check-upgrades --cwd <repo>
-      ```
-   2. Present a concise summary of `currentConfig` (`sdlc.preset`, `sdlc.prGate`, `providers`, `skills.thirdPartyNotices`, installed `skills.packs` with short SHAs and detected licenses, and `previousReporigVersion` -> `currentReporigVersion`).
-   3. If `vetoItems` is non-empty (including `license:incompatible:*` conflicts or `drift:third-party-notices`), present them as a numbered `[x]` **line-item veto list** (`title`, `rationale`, `recommendedAction`) so the user can accept all with a single "yes" or turn specific items off by number.
-   4. If `questionnaireItems` is non-empty (including `2026-12-22-pr-green-then-test-custom-migration`, `2026-12-11-third-party-notices`, `license:missing:*`, `license:unidentified:*`, or `license:partial:*`), ask each item in **questionnaire format** using its structured `options` (recommended option first).
-3. **Step 3 (Additional manual changes, optional curated packs, deterministic draft preview, and apply or ack):**
-   1. Ask: *"Do you want to change any other part of your workflow, SDLC gates, providers, or selected skills?"* Whenever `availableOptionalPacks` from `check-upgrades` is non-empty, include an explicit selectable option to **browse and add available optional curated packs** (showing the count and naming highlighted uninstalled packs such as `timothyjordan/testbotpro`, even when `hasRecommendations` is `false` or a pack has `previouslyDeclined: true`). When the user chooses to browse optional packs, list `availableOptionalPacks` with their descriptions and any `licenseCompatibility.status !== "compatible"` notice or warning (skipping `incompatible` packs unless the user explicitly overrides), and add any chosen packs to `<draft-json>`.
-   2. If any upgrade item (`requiresApply: true`), questionnaire selection, or manual edit is being applied:
+2. **Step 2 (Evaluate rubric deltas, `reporig` improvements, deprecations, license advisories, and new options):**
+   1. **When `inspect.managementMode === "audit"` (Audit-Managed Update Mode):**
+      1. Run both `node <skill-dir>/scripts/cli.mjs audit --cwd <repo>` and `node <skill-dir>/scripts/cli.mjs check-upgrades --cwd <repo>`.
+      2. Present the current Context and Best-Practices Scorecard (Neutral Core findings separated from opt-in Agentic Execution Advisories), any `rubric-update:<version>` delta (`previousRubricVersion` -> `currentRubricVersion` and `changedRuleIds`), and any harness, hygiene (`hygiene:progressive-disclosure`, `missing-secrets-gitignore`), or license advisories (`2026-12-11-third-party-notices`, `drift:third-party-notices`, or non-mutating `license:incompatible:timothyjordan/reporig` warnings). Never nag to add a managed fence or third-party skill packs.
+   2. **When `inspect.managementMode === "full"` (Full Update Mode):**
+      1. Run upgrade check:
+         ```bash
+         node <skill-dir>/scripts/cli.mjs check-upgrades --cwd <repo>
+         ```
+      2. Present a concise summary of `currentConfig` (`sdlc.preset`, `sdlc.prGate`, `providers`, `skills.thirdPartyNotices`, installed `skills.packs` with short SHAs and detected licenses, and `previousReporigVersion` -> `currentReporigVersion`).
+      3. If `vetoItems` is non-empty (including `rubric-update:<version>` when `audit.rubricVersion` is behind the bundled rubric, `license:incompatible:*` conflicts, or `drift:third-party-notices`), present them as a numbered `[x]` **line-item veto list** (`title`, `rationale`, `recommendedAction`) so the user can accept all with a single "yes" or turn specific items off by number.
+      4. If `questionnaireItems` is non-empty (including `2026-12-22-pr-green-then-test-custom-migration`, `2026-12-11-third-party-notices`, `license:missing:*`, `license:unidentified:*`, or `license:partial:*`), ask each item in **questionnaire format** using its structured `options` (recommended option first).
+3. **Step 3 (Additional manual changes, optional curated packs or full upgrade, deterministic draft preview, and apply or ack):**
+   1. **When `inspect.managementMode === "audit"`:** Ask whether the user wants to apply recommended edits, adjust settings (such as `claudeBridge` or `skills.thirdPartyNotices`), acknowledge or dismiss advisories or low-severity findings via `--ack-findings <csv>`, or **upgrade to full `reporig` setup** (which routes into Setup Mode Stages 1 to 4 carrying forward `project` metadata and `audit.acknowledgedFindings`, setting `managementMode: "full"`, and splicing the managed fence cleanly around existing `AGENTS.md` content).
+   2. **When `inspect.managementMode === "full"`:** Ask: *"Do you want to change any other part of your workflow, SDLC gates, providers, or selected skills?"* Whenever `availableOptionalPacks` from `check-upgrades` is non-empty, include an explicit selectable option to **browse and add available optional curated packs** (showing the count and naming highlighted uninstalled packs such as `timothyjordan/testbotpro`, even when `hasRecommendations` is `false` or a pack has `previouslyDeclined: true`). When the user chooses to browse optional packs, list `availableOptionalPacks` with their descriptions and any `licenseCompatibility.status !== "compatible"` notice or warning (skipping `incompatible` packs unless the user explicitly overrides), and add any chosen packs to `<draft-json>`.
+   3. If any upgrade item (`requiresApply: true`), questionnaire selection, or manual edit is being applied:
       1. Build `<draft-json>` outside `<repo>/.agents/reporig.json` via:
          ```bash
          node <skill-dir>/scripts/cli.mjs draft-upgrades --cwd <repo> --out <draft-json>
          ```
-         (Passing `[--veto <ids> | --accept <ids|none>]` and `[--answer <id=optionId> ...]`), and layer any requested manual edits onto `<draft-json>` (never editing `<repo>/.agents/reporig.json` in place prior to `apply`, because `apply` reads prior `<repo>/.agents/reporig.json` to diff `previousPacks` and prune removed `installedDirs`, and `--dry-run` must not mutate repository files). When `hygiene:progressive-disclosure` is accepted (or when the user manually requests `AGENTS.md` cleanup), run `node <skill-dir>/scripts/cli.mjs audit --cwd <repo>`, read `AGENTS.md` (and any unbridged `CLAUDE.md` or legacy files), synthesize an updated Tier 1 scratch `<header-md>` (updating stale commands/notes, deduplicating managed fence overlaps, and adding `## Context map` pointers) plus any extracted scratch files for `--write-reference <slug.md>=<scratch-ref>` and `--write-scoped-agents <rel-dir>=<scratch-scoped>`, and confirm the proposed reconciliation with the user before applying.
-      2. Run validation and dry-run preview (including any `[progressive-disclosure-flags]` such as `--non-managed-header`, `--write-reference`, `--write-scoped-agents`, `--replace-claude-md`, or confirmed `--remove-legacy-files`):
+         (Passing `[--veto <ids> | --accept <ids|none>]`, `[--answer <id=optionId> ...]`, and optional `[--ack-findings <csv>]` to persist dismissed finding or advisory IDs), and layer any requested manual edits onto `<draft-json>` (never editing `<repo>/.agents/reporig.json` in place prior to `apply`, because `apply` reads prior `<repo>/.agents/reporig.json` to diff `previousPacks` and prune removed `installedDirs`, and `--dry-run` must not mutate repository files). When `hygiene:progressive-disclosure` or `rubric-update` edits are accepted (or when the user manually requests `AGENTS.md` cleanup), run `node <skill-dir>/scripts/cli.mjs audit --cwd <repo>`, read `AGENTS.md` (and any unbridged `CLAUDE.md` or legacy files), synthesize updated Tier 1 prose to a scratch file outside `<repo>/AGENTS.md` (`--agents-md <agents-md>` with zero reporig fence markers in `managementMode === "audit"`, or `--non-managed-header <header-md>` in `managementMode === "full"`) plus any extracted scratch files for `--write-reference <slug.md>=<scratch-ref>` and `--write-scoped-agents <rel-dir>=<scratch-scoped>`, and confirm the proposed reconciliation with the user before applying.
+      2. Run validation and dry-run preview (including any `[progressive-disclosure-flags]` such as `--agents-md` in `"audit"` mode or `--non-managed-header` in `"full"` mode, `--write-reference`, `--write-scoped-agents`, `--replace-claude-md`, or confirmed `--remove-legacy-files`):
          ```bash
          node <skill-dir>/scripts/cli.mjs validate --config <draft-json>
          node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --dry-run
          ```
          Surface any warnings (`appendedToUnfencedFile`, `eslintWarning`, `licenseWarnings`, broken pointers, budgets).
       3. Run `apply` (passing the same `[progressive-disclosure-flags]` when accepted):
-         1. Workflow or provider edits only (`skills.packs`, `skills.spinePrecedence`, and `requiresSkillSync` unchanged): pass `--skip-skills` so `AGENTS.md`, `CLAUDE.md`, `.claude/skills`, `.agents/references/*`, and `metadata.internal: true` markers on vendored `.agents/skills/*` files update immediately without re-cloning packs:
+         1. Workflow, unfenced `AGENTS.md`, or provider edits only (`skills.packs`, `skills.spinePrecedence`, and `requiresSkillSync` unchanged): pass `--skip-skills` so `AGENTS.md`, `CLAUDE.md`, `.claude/skills`, `.agents/references/*`, `audit.rubricVersion`, and `metadata.internal: true` markers on vendored `.agents/skills/*` files update immediately without re-cloning packs:
             ```bash
             node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json> --skip-skills
             ```
@@ -231,16 +273,17 @@ Present the curated spine and craft/verification catalog using smart defaults fr
             ```bash
             node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json>
             ```
-         Remove the temporary `<draft-json>` file after `apply` succeeds, and apply any accepted `externalActions` (such as adding `.agents/**` to ESLint `ignores`).
-   3. Else if `hasRecommendations` was `true` and the user vetoed all `requiresApply` items with zero manual edits:
-      1. Apply any accepted `externalActions` if present, then run `ack-upgrades`:
+         Remove temporary `<draft-json>` and scratch markdown files after `apply` succeeds, and apply any accepted `externalActions` (such as adding `.agents/**` to ESLint `ignores`).
+   4. Else if `hasRecommendations` was `true` (or the user only wants to acknowledge advisories) and the user vetoed all `requiresApply` items with zero manual edits:
+      1. Apply any accepted `externalActions` if present, then run `ack-upgrades` (passing optional `--ack-findings <csv>` when dismissing specific finding or advisory IDs):
          ```bash
          node <skill-dir>/scripts/cli.mjs ack-upgrades --cwd <repo>
          ```
-         This saves vetoed IDs in `.agents/reporig.json` without mutating `AGENTS.md` or `.agents/references/*`.
+         This saves vetoed IDs and `audit.acknowledgedFindings`, stamps `audit.rubricVersion` and `audit.lastAuditedAt`, and leaves `AGENTS.md` and `.agents/references/*` untouched.
 4. **Step 4 (Remaining upstream skill pack updates):**
-   1. Using the `check-updates` report (or re-running `node <skill-dir>/scripts/cli.mjs check-updates --cwd <repo>` if `skills.packs` changed in Step 3), present remaining packs with `hasUpdate: true`, plus `harnessNotes` and `externalLockCheck` when non-null.
-   2. Ask which outdated packs to update and run:
+   1. In `managementMode === "audit"`, there are no third-party skill packs beyond self-vendored `reporig` and `reporig-audit` already refreshed in Step 1; stop here.
+   2. In `managementMode === "full"`, using the `check-updates` report (or re-running `node <skill-dir>/scripts/cli.mjs check-updates --cwd <repo>` if `skills.packs` changed in Step 3), present remaining packs with `hasUpdate: true`, plus `harnessNotes` and `externalLockCheck` when non-null.
+   3. Ask which outdated packs to update and run:
       ```bash
       node <skill-dir>/scripts/cli.mjs update-skills --cwd <repo> --packs <comma-separated-sources>
       ```
@@ -322,11 +365,15 @@ When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecede
 }
 ```
 
+For Audit-Managed repositories (Option 2, unfenced `AGENTS.md`, zero third-party packs), generate a starter `managementMode: "audit"` manifest with `node <skill-dir>/scripts/cli.mjs preset --mode audit --cwd <repo>` (which sets `sdlc: null`, `providers: null`, `skills.packs: []`, and `audit.rubricVersion`).
+
 ## Anti-Rationalization Table
 
 | Excuse | Reality |
 |---|---|
 | "I will just edit `AGENTS.md` directly instead of running `cli.mjs apply`." | Hand-edits break determinism, drift from `.agents/reporig.json`, and risk clobbering human notes. Always write a scratch `<draft-json>` outside `<repo>/.agents/reporig.json` and run `node <skill-dir>/scripts/cli.mjs apply --cwd <repo> --config <draft-json>`. |
+| "Option 1 Slim refactor is unmanaged, so I will hand-edit `AGENTS.md` instead of using `apply-audit`." | Hand-edits skip `--dry-run` preview, fence rejection, pointer checks, budget checks, and rollback. Always write approved prose to scratch files outside `<repo>` and run `node <skill-dir>/scripts/cli.mjs apply-audit --cwd <repo> ... --dry-run` before applying. |
+| "I will quietly vendor `reporig` in Option 2 or flag an unfenced `AGENTS.md` as broken." | Unfenced `AGENTS.md` files are valid by design, and Agentic Execution Advisories are opt-in suggestions rather than defects. Always disclose upfront in Option 2 that `reporig` and `reporig-audit` will be self-vendored with zero third-party packs, and keep Option 1 strictly zero-footprint. |
 | "I will build custom `.harness/` manifests, hook scripts, or `BEGIN MANAGED` markers." | `reporig` standardizes on `.agents/reporig.json`, `.agents/references/*`, `.agents/skills/*` (linked at `.claude/skills`), `CLAUDE.md`, and `<!-- reporig:start -->` ... `<!-- reporig:end -->`. Never invent bespoke scaffolding. |
 | "I will skip asking about `prGate` because the preset already has a default." | Teams using the same preset differ sharply on `pr-with-test-plan`, `pr-green-then-test`, and `local-test-before-pr`. Always ask the PR gate question in interactive Setup Mode unless the user explicitly selected `adversarial-zero-trust-pr` (which already encodes `pr-green-then-test`). |
 | "I will write a stub `SKILL.md` by hand instead of vendoring the upstream pack." | Hand-written stubs miss real skill logic and break `check-updates` SHA tracking. Always let `cli.mjs apply` clone and vendor packs (plus `.agents/skills/reporig/`). |
@@ -342,9 +389,10 @@ When 2 or more `kind: "spine"` packs are in `skills.packs`, `skills.spinePrecede
 ## Red Flags: Stop and Run `cli.mjs`
 
 - About to write or edit `AGENTS.md` or `CLAUDE.md` directly inside the managed block instead of running `node <skill-dir>/scripts/cli.mjs apply`
-- About to hand-edit `<repo>/AGENTS.md` directly or run `rm -rf` on `.agents/skills/*` or `.claude/skills/*` instead of passing scratch `--non-managed-header <header-md>`, `--adopt-skills`, `--migrate-claude-skills`, `--prune-skills`, or `--remove-legacy-files` to `node <skill-dir>/scripts/cli.mjs apply`
+- About to hand-edit `<repo>/AGENTS.md` directly or run `rm -rf` on `.agents/skills/*` or `.claude/skills/*` instead of passing scratch `--non-managed-header <header-md>` or `--agents-md <agents-md>`, `--adopt-skills`, `--migrate-claude-skills`, `--prune-skills`, or `--remove-legacy-files` to `node <skill-dir>/scripts/cli.mjs apply` or `node <skill-dir>/scripts/cli.mjs apply-audit`
+- About to mutate files during audit inspection before the user picks Option 1, 2, or 3 and confirms `--dry-run`, or sneaking `.agents/reporig.json` or vendored skills into Option 1
 - About to overwrite `<repo>/.agents/reporig.json` in place instead of passing a scratch `--config <draft-json>` outside `<repo>/.agents/reporig.json`
 - About to create `.harness/`, `.claude/rules/`, custom update scripts, or custom fence comments (only the managed `.claude/skills` link is created under `.claude/`)
 - About to write a synthetic `SKILL.md` inside `.agents/skills/` instead of vendoring via `skills.packs`
 - About to edit `~/.config/reporig/profiles.json` directly or prompt to save a duplicate profile without running `node <skill-dir>/scripts/cli.mjs profiles match`
-- Skipping `inspect`, `validate`, `apply --dry-run`, the interactive `prGate` question (outside `adversarial-zero-trust-pr`), or Update Mode `check-updates` or `check-upgrades`
+- Skipping `inspect`, `validate`, `apply --dry-run`, `apply-audit --dry-run`, the interactive `prGate` question (outside `adversarial-zero-trust-pr`), or Update Mode `check-updates` or `check-upgrades`

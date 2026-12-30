@@ -122,7 +122,7 @@ test('skills/reporig/SKILL.md has valid frontmatter obeying CSO discovery rules'
   }
 });
 
-test('skills/reporig-audit/SKILL.md obeys CSO discovery rules, resolves cli.mjs audit without duplicating scripts, and stays read-only', () => {
+test('skills/reporig-audit/SKILL.md obeys CSO discovery rules, resolves cli.mjs and audit-rubric.md without duplicating scripts or references, and enforces gated mutation', () => {
   assert.equal(
     fs.existsSync(AUDIT_SKILL_MD_PATH),
     true,
@@ -133,8 +133,18 @@ test('skills/reporig-audit/SKILL.md obeys CSO discovery rules, resolves cli.mjs 
     false,
     'Expected zero duplicated scripts directory under skills/reporig-audit/',
   );
+  assert.equal(
+    fs.existsSync(path.join(REPO_ROOT, 'skills', 'reporig-audit', 'references')),
+    false,
+    'Expected zero duplicated references directory under skills/reporig-audit/',
+  );
 
   const content = fs.readFileSync(AUDIT_SKILL_MD_PATH, 'utf8');
+  const lineCount = content.trimEnd().split('\n').length;
+  assert.ok(
+    lineCount <= 140,
+    `Expected skills/reporig-audit/SKILL.md to stay concise (<= 140 lines), got ${lineCount}`,
+  );
   const fm = parseYamlFrontmatter(content);
   assert.ok(fm, 'Expected valid YAML frontmatter delimited by ---');
   assert.ok(fm.rawBlock.length <= 1024);
@@ -156,6 +166,14 @@ test('skills/reporig-audit/SKILL.md obeys CSO discovery rules, resolves cli.mjs 
   assert.match(content, /\.agents\/skills\/reporig\/scripts\/cli\.mjs/);
   assert.match(content, /npx --yes reporig/);
   assert.match(content, /\baudit\s+--cwd\b/);
+  assert.match(content, /\bapply-audit\b/);
+  assert.match(content, /\bpreset\s+--mode\s+audit\b/);
+  assert.match(content, /references\/audit-rubric\.md/);
+  assert.match(content, /Neutral Core/);
+  assert.match(content, /Agentic Execution Advisories/);
+  assert.match(content, /Option 1[\s\S]*Option 2[\s\S]*Option 3[\s\S]*Option 4/);
+  assert.match(content, /self-vendor[\s\S]{0,120}reporig[\s\S]{0,60}reporig-audit/i);
+  assert.match(content, /--dry-run/);
   assert.match(content, /read-only/i);
   assert.match(content, /selectedSkills/);
   assert.match(content, /\/reporig\b/);
@@ -170,6 +188,7 @@ test('skills/reporig/SKILL.md enforces <skill-dir>/scripts/cli.mjs invocation an
   for (const subcommand of [
     'inspect',
     'audit',
+    'apply-audit',
     'preset',
     'validate',
     'apply',
@@ -867,6 +886,7 @@ test('Repository self-dogfooding artifacts and README.md are valid, fenced, and 
   for (const subcommand of [
     'inspect',
     'audit',
+    'apply-audit',
     'preset',
     'validate',
     'apply',
@@ -1042,6 +1062,120 @@ test('skills/reporig/SKILL.md and README.md stay neutral, omit em-dash setup cal
   }
 });
 
+test('Audit modes, 4-way post-audit menu, rubric separation, brownfield front door, and Audit-Managed Update Mode compliance', () => {
+  const skillMd = fs.readFileSync(SKILL_MD_PATH, 'utf8');
+  const auditSkillMd = fs.readFileSync(AUDIT_SKILL_MD_PATH, 'utf8');
+  const readme = fs.readFileSync(README_MD_PATH, 'utf8');
+  const archPath = path.join(REPO_ROOT, '.agents', 'references', 'architecture.md');
+  const architecture = fs.readFileSync(archPath, 'utf8');
+
+  // Shared audit contract in both SKILL.md and reporig-audit/SKILL.md
+  for (const [label, doc] of [
+    ['skills/reporig/SKILL.md', skillMd],
+    ['skills/reporig-audit/SKILL.md', auditSkillMd],
+  ]) {
+    for (const token of [
+      'apply-audit',
+      'preset --mode audit',
+      'references/audit-rubric.md',
+      'Neutral Core',
+      'Agentic Execution Advisories',
+      '--dry-run',
+      '--agents-md',
+    ]) {
+      assert.ok(
+        doc.includes(token),
+        `Expected ${label} to reference ${token}`,
+      );
+    }
+    assert.match(
+      doc,
+      /Option 1[\s\S]*Option 2[\s\S]*Option 3[\s\S]*Option 4/,
+      `Expected ${label} to present the 4-way post-audit menu`,
+    );
+    assert.match(
+      doc,
+      /self-vendor[\s\S]{0,140}reporig[\s\S]{0,80}reporig-audit/i,
+      `Expected ${label} to disclose Option 2 self-vendoring of reporig and reporig-audit upfront`,
+    );
+    assert.match(
+      doc,
+      /read-only[\s\S]{0,160}inspection|inspection[\s\S]{0,160}read-only/i,
+      `Expected ${label} to remain strictly read-only during inspection`,
+    );
+  }
+
+  // Brownfield front-door pause in interactive Setup Mode
+  const setupModeSection =
+    skillMd.match(/## Setup Mode[\s\S]*?(?=\n## |\s*$)/)?.[0] ?? '';
+  assert.match(
+    setupModeSection,
+    /brownfield\.hasFootprint[\s\S]{0,300}4-way/i,
+    'Expected Setup Mode in SKILL.md to document brownfield front-door audit pause at the 4-way menu',
+  );
+  assert.match(
+    setupModeSection,
+    /greenfield/i,
+    'Expected Setup Mode in SKILL.md to skip the audit pause on greenfield repos',
+  );
+
+  // Audit-Managed Update Mode and --ack-findings in SKILL.md
+  const updateModeSection =
+    skillMd.match(/## Update Mode[\s\S]*?(?=\n## |\s*$)/)?.[0] ?? '';
+  assert.match(
+    updateModeSection,
+    /managementMode\s*===\s*"audit"/,
+    'Expected Update Mode in SKILL.md to branch on managementMode === "audit"',
+  );
+  assert.match(
+    updateModeSection,
+    /rubric-update/,
+    'Expected Update Mode in SKILL.md to document rubric-update handling',
+  );
+  assert.ok(
+    updateModeSection.includes('--ack-findings'),
+    'Expected Update Mode in SKILL.md to document --ack-findings',
+  );
+  assert.ok(
+    updateModeSection.includes('--agents-md'),
+    'Expected Update Mode in SKILL.md to document --agents-md for unfenced audit-mode edits',
+  );
+  assert.match(
+    updateModeSection,
+    /upgrade to full `reporig` setup/i,
+    'Expected Audit-Managed Update Mode to offer upgrading to full reporig setup',
+  );
+
+  // README.md and architecture.md sync
+  for (const token of [
+    'audit-rubric.md',
+    'rubric.mjs',
+    'apply-audit',
+    'preset --mode audit',
+    'managementMode',
+  ]) {
+    assert.ok(
+      architecture.includes(token),
+      `Expected .agents/references/architecture.md to document ${token}`,
+    );
+  }
+  for (const token of [
+    'audit-rubric.md',
+    'apply-audit',
+    'preset --mode audit',
+    '--agents-md',
+    '--ack-findings',
+    'managementMode',
+    'Neutral Core',
+    'Agentic Execution Advisories',
+  ]) {
+    assert.ok(
+      readme.includes(token),
+      `Expected README.md to document ${token}`,
+    );
+  }
+});
+
 test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero secret tokens across skill, docs, dogfooded files, and test suite', () => {
   const linearKeyPrefix = `lin_${'api_'}`;
   const ghTokenPrefix = `gh${'p_'}`;
@@ -1060,6 +1194,8 @@ test('Prose and secret hygiene: zero em dashes, zero spaced hyphens, and zero se
     path.join(REPO_ROOT, '.agents', 'references', 'architecture.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli-shim.md'),
     path.join(REPO_ROOT, '.agents', 'references', 'linear-cli.mjs'),
+    path.join(REPO_ROOT, 'skills', 'reporig', 'references', 'audit-rubric.md'),
+    path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'rubric.mjs'),
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'audit.mjs'),
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'licenses.mjs'),
     path.join(REPO_ROOT, 'skills', 'reporig', 'scripts', 'upgrades.mjs'),
