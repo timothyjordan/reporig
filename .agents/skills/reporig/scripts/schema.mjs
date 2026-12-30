@@ -10,11 +10,19 @@ import {
   KNOWN_HARNESSES,
   PROVIDER_SLOTS,
 } from './catalog.mjs';
+import { loadAuditRubricMeta } from './rubric.mjs';
+
+export const MANAGEMENT_MODES = ['full', 'audit'];
 
 const SECRET_TOKEN_PATTERN =
   /(?<![A-Za-z0-9_])(?:lin_api_[A-Za-z0-9]+|ghp_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]{10,}|glpat-[A-Za-z0-9_]{10,}|sk-(?:proj-|ant-[A-Za-z0-9]+-)?[A-Za-z0-9]{20,})/;
 
 const SAFE_SKILL_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+function getCurrentRubricVersion() {
+  const meta = loadAuditRubricMeta();
+  return meta.ok && typeof meta.version === 'string' ? meta.version : null;
+}
 
 const DEFAULT_COMMANDS = {
   install: null,
@@ -132,11 +140,31 @@ export function buildConfigFromPreset(presetId, partialOverrides = {}) {
     Array.isArray(harnesses) &&
     harnesses.includes('antigravity');
 
+  const defaultAudit = {
+    rubricVersion: getCurrentRubricVersion(),
+    lastAuditedAt: null,
+    acknowledgedFindings: [],
+  };
+  let resolvedAudit = defaultAudit;
+  if (Object.prototype.hasOwnProperty.call(overrides, 'audit')) {
+    if (isPlainObject(overrides.audit)) {
+      resolvedAudit = {
+        ...defaultAudit,
+        ...structuredClone(overrides.audit),
+      };
+    } else {
+      resolvedAudit = structuredClone(overrides.audit);
+    }
+  }
+
   return {
     schemaVersion: Object.prototype.hasOwnProperty.call(overrides, 'schemaVersion')
       ? overrides.schemaVersion
       : 1,
     reporigVersion: overrides.reporigVersion ?? REPORIG_VERSION,
+    managementMode: Object.prototype.hasOwnProperty.call(overrides, 'managementMode')
+      ? overrides.managementMode
+      : 'full',
     updatedAt: overrides.updatedAt ?? new Date().toISOString(),
     evaluatedUpgrades: Array.isArray(overrides.evaluatedUpgrades)
       ? [
@@ -147,6 +175,7 @@ export function buildConfigFromPreset(presetId, partialOverrides = {}) {
           ),
         ].sort()
       : [],
+    audit: resolvedAudit,
     project: {
       name: projectOverrides.name ?? 'app',
       description: projectOverrides.description ?? '',
@@ -248,6 +277,96 @@ export function buildConfigFromPreset(presetId, partialOverrides = {}) {
   };
 }
 
+export function buildAuditConfig(partialOverrides = {}) {
+  const overrides = isPlainObject(partialOverrides) ? partialOverrides : {};
+  const projectOverrides = isPlainObject(overrides.project) ? overrides.project : {};
+  const commandOverrides = isPlainObject(projectOverrides.commands)
+    ? projectOverrides.commands
+    : {};
+  const skillsOverrides = isPlainObject(overrides.skills) ? overrides.skills : {};
+
+  const defaultAudit = {
+    rubricVersion: getCurrentRubricVersion(),
+    lastAuditedAt: null,
+    acknowledgedFindings: [],
+  };
+  let resolvedAudit = defaultAudit;
+  if (Object.prototype.hasOwnProperty.call(overrides, 'audit')) {
+    if (isPlainObject(overrides.audit)) {
+      resolvedAudit = {
+        ...defaultAudit,
+        ...structuredClone(overrides.audit),
+      };
+    } else {
+      resolvedAudit = structuredClone(overrides.audit);
+    }
+  }
+
+  return {
+    schemaVersion: Object.prototype.hasOwnProperty.call(overrides, 'schemaVersion')
+      ? overrides.schemaVersion
+      : 1,
+    reporigVersion: overrides.reporigVersion ?? REPORIG_VERSION,
+    managementMode: 'audit',
+    updatedAt: overrides.updatedAt ?? new Date().toISOString(),
+    evaluatedUpgrades: Array.isArray(overrides.evaluatedUpgrades)
+      ? [
+          ...new Set(
+            overrides.evaluatedUpgrades
+              .map((id) => String(id).trim())
+              .filter(Boolean),
+          ),
+        ].sort()
+      : [],
+    audit: resolvedAudit,
+    project: {
+      name: projectOverrides.name ?? 'app',
+      description: projectOverrides.description ?? '',
+      packageManager: projectOverrides.packageManager ?? 'unknown',
+      commands: {
+        ...DEFAULT_COMMANDS,
+        ...structuredClone(commandOverrides),
+      },
+    },
+    harnesses: Object.prototype.hasOwnProperty.call(overrides, 'harnesses')
+      ? structuredClone(overrides.harnesses)
+      : [],
+    customHarnesses: Object.prototype.hasOwnProperty.call(overrides, 'customHarnesses')
+      ? structuredClone(overrides.customHarnesses)
+      : [],
+    claudeBridge: Object.prototype.hasOwnProperty.call(overrides, 'claudeBridge')
+      ? overrides.claudeBridge
+      : true,
+    sdlc: Object.prototype.hasOwnProperty.call(overrides, 'sdlc')
+      ? structuredClone(overrides.sdlc)
+      : null,
+    providers: Object.prototype.hasOwnProperty.call(overrides, 'providers')
+      ? structuredClone(overrides.providers)
+      : null,
+    skills: {
+      packs: Array.isArray(skillsOverrides.packs)
+        ? structuredClone(skillsOverrides.packs)
+        : [],
+      spinePrecedence: Object.prototype.hasOwnProperty.call(
+        skillsOverrides,
+        'spinePrecedence',
+      )
+        ? structuredClone(skillsOverrides.spinePrecedence)
+        : null,
+      thirdPartyNotices: Object.prototype.hasOwnProperty.call(
+        skillsOverrides,
+        'thirdPartyNotices',
+      )
+        ? skillsOverrides.thirdPartyNotices
+        : 'none',
+      ...(Object.prototype.hasOwnProperty.call(skillsOverrides, 'selfLicense') &&
+      skillsOverrides.selfLicense !== undefined
+        ? { selfLicense: structuredClone(skillsOverrides.selfLicense) }
+        : {}),
+    },
+  };
+}
+
 export function validateConfig(raw) {
   if (!isPlainObject(raw)) {
     return {
@@ -270,6 +389,19 @@ export function validateConfig(raw) {
   if (raw.reporigVersion !== undefined && !isNonEmptyString(raw.reporigVersion)) {
     errors.push('reporigVersion must be a non-empty string when provided.');
   }
+
+  let normalizedManagementMode = 'full';
+  if (raw.managementMode !== undefined) {
+    if (!MANAGEMENT_MODES.includes(raw.managementMode)) {
+      errors.push(
+        `managementMode must be one of: ${MANAGEMENT_MODES.join(', ')}.`,
+      );
+    } else {
+      normalizedManagementMode = raw.managementMode;
+    }
+  }
+  const isAuditMode = normalizedManagementMode === 'audit';
+
   if (raw.updatedAt !== undefined && !isNonEmptyString(raw.updatedAt)) {
     errors.push('updatedAt must be an ISO timestamp string when provided.');
   }
@@ -299,6 +431,69 @@ export function validateConfig(raw) {
     }
   }
 
+  let normalizedAudit = null;
+  if (raw.audit !== undefined && raw.audit !== null) {
+    if (!isPlainObject(raw.audit)) {
+      errors.push('audit must be an object or null.');
+    } else {
+      let rubricVersion = null;
+      if (
+        raw.audit.rubricVersion !== undefined &&
+        raw.audit.rubricVersion !== null
+      ) {
+        if (!isNonEmptyString(raw.audit.rubricVersion)) {
+          errors.push('audit.rubricVersion must be a non-empty string or null.');
+        } else {
+          rubricVersion = raw.audit.rubricVersion.trim();
+        }
+      }
+
+      let lastAuditedAt = null;
+      if (
+        raw.audit.lastAuditedAt !== undefined &&
+        raw.audit.lastAuditedAt !== null
+      ) {
+        if (!isNonEmptyString(raw.audit.lastAuditedAt)) {
+          errors.push('audit.lastAuditedAt must be an ISO timestamp string or null.');
+        } else {
+          const trimmedDate = raw.audit.lastAuditedAt.trim();
+          if (Number.isNaN(Date.parse(trimmedDate))) {
+            errors.push(
+              'audit.lastAuditedAt must be a valid ISO timestamp string or null.',
+            );
+          } else {
+            lastAuditedAt = trimmedDate;
+          }
+        }
+      }
+
+      let acknowledgedFindings = [];
+      if (raw.audit.acknowledgedFindings !== undefined) {
+        if (
+          !Array.isArray(raw.audit.acknowledgedFindings) ||
+          !raw.audit.acknowledgedFindings.every(
+            (item) =>
+              typeof item === 'string' && SAFE_SKILL_NAME_RE.test(item.trim()),
+          )
+        ) {
+          errors.push(
+            'audit.acknowledgedFindings must be an array of non-empty lowercase kebab-case finding IDs.',
+          );
+        } else {
+          acknowledgedFindings = [
+            ...new Set(raw.audit.acknowledgedFindings.map((item) => item.trim())),
+          ].sort();
+        }
+      }
+
+      normalizedAudit = {
+        rubricVersion,
+        lastAuditedAt,
+        acknowledgedFindings,
+      };
+    }
+  }
+
   // Validate project
   let normalizedProject = null;
   if (!isPlainObject(raw.project)) {
@@ -307,7 +502,11 @@ export function validateConfig(raw) {
     if (!isNonEmptyString(raw.project.name)) {
       errors.push('project.name must be a non-empty string.');
     }
-    if (
+    if (isAuditMode) {
+      if (!isNullableString(raw.project.description)) {
+        errors.push('project.description must be a string or null.');
+      }
+    } else if (
       raw.project.description !== undefined &&
       typeof raw.project.description !== 'string'
     ) {
@@ -331,7 +530,10 @@ export function validateConfig(raw) {
     }
     normalizedProject = {
       name: isNonEmptyString(raw.project.name) ? raw.project.name.trim() : '',
-      description: raw.project.description ?? '',
+      description:
+        typeof raw.project.description === 'string'
+          ? raw.project.description
+          : '',
       packageManager: isNonEmptyString(raw.project.packageManager)
         ? raw.project.packageManager.trim()
         : '',
@@ -380,7 +582,13 @@ export function validateConfig(raw) {
 
   // Validate sdlc
   let normalizedSdlc = null;
-  if (!isPlainObject(raw.sdlc)) {
+  if (isAuditMode) {
+    if (raw.sdlc !== undefined && raw.sdlc !== null) {
+      errors.push(
+        'sdlc must be null when managementMode is "audit". Switch to managementMode "full" for SDLC presets.',
+      );
+    }
+  } else if (!isPlainObject(raw.sdlc)) {
     errors.push('sdlc must be an object.');
   } else {
     const s = raw.sdlc;
@@ -477,7 +685,13 @@ export function validateConfig(raw) {
 
   // Validate providers
   let normalizedProviders = null;
-  if (!isPlainObject(raw.providers)) {
+  if (isAuditMode) {
+    if (raw.providers !== undefined && raw.providers !== null) {
+      errors.push(
+        'providers must be null when managementMode is "audit". Switch to managementMode "full" to configure SDLC providers.',
+      );
+    }
+  } else if (!isPlainObject(raw.providers)) {
     errors.push('providers must be an object with source, issues, ci, and specs slots.');
   } else {
     normalizedProviders = {};
@@ -572,6 +786,10 @@ export function validateConfig(raw) {
     const normalizedPacks = [];
     if (!Array.isArray(raw.skills.packs)) {
       errors.push('skills.packs must be an array.');
+    } else if (isAuditMode && raw.skills.packs.length > 0) {
+      errors.push(
+        'skills.packs must be empty when managementMode is "audit". Switch to managementMode "full" to install third-party skill packs.',
+      );
     } else {
       raw.skills.packs.forEach((pack, index) => {
         if (!isPlainObject(pack)) {
@@ -732,7 +950,13 @@ export function validateConfig(raw) {
     let normalizedPrecedence = null;
     const rawPrecedence = raw.skills.spinePrecedence;
 
-    if (spineSources.length >= 2) {
+    if (isAuditMode) {
+      if (rawPrecedence !== null && rawPrecedence !== undefined) {
+        errors.push(
+          'skills.spinePrecedence must be null when managementMode is "audit".',
+        );
+      }
+    } else if (spineSources.length >= 2) {
       if (!isPlainObject(rawPrecedence)) {
         errors.push(
           `skills.spinePrecedence is required and must assign all 4 stages (${SPINE_STAGES.join(', ')}) when 2 or more spine packs are selected.`,
@@ -850,8 +1074,10 @@ export function validateConfig(raw) {
     value: {
       schemaVersion: 1,
       reporigVersion: raw.reporigVersion ?? REPORIG_VERSION,
+      managementMode: normalizedManagementMode,
       updatedAt: raw.updatedAt ?? new Date().toISOString(),
       evaluatedUpgrades: normalizedEvaluatedUpgrades,
+      audit: normalizedAudit,
       project: normalizedProject,
       harnesses: normalizedHarnesses,
       customHarnesses: normalizedCustomHarnesses,

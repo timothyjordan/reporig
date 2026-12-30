@@ -16,7 +16,7 @@ When vendoring skills into `.agents/skills/`, `reporig` modifies each vendored `
 | `cloudflare/security-audit-skill` | `b76cf16` | `security-audit` | MIT |
 | `obra/superpowers` | `522986d` | `brainstorming`, `diagnosing-superpowers`, `dispatching-parallel-agents`, `executing-plans`, `finishing-a-development-branch`, `receiving-code-review`, `requesting-code-review`, `subagent-driven-development`, `systematic-debugging`, `test-driven-development`, `using-git-worktrees`, `using-superpowers`, `verification-before-completion`, `writing-plans`, `writing-skills` | MIT |
 | `pbakaus/impeccable` | `6a5c946` | `impeccable` | Apache-2.0 |
-| `timothyjordan/reporig` | `53973d9` | `reporig`, `reporig-audit` | Apache-2.0 |
+| `timothyjordan/reporig` | `1222895` | `reporig`, `reporig-audit` | Apache-2.0 |
 | `timothyjordan/testbotpro` | `dc7f893` | `testbotpro` | Apache-2.0 |
 | `vercel-labs/agent-skills#writing-guidelines` | `18e8440` | `writing-guidelines` | MIT (README only) |
 
@@ -337,7 +337,7 @@ The `skill/reference/ios.md` and `skill/reference/android.md` platform reference
 ## timothyjordan/reporig
 
 * **Source:** `https://github.com/timothyjordan/reporig.git`
-* **Pinned commit:** `53973d9718ef6fd9de3d1b5e3332403ea8b77fed`
+* **Pinned commit:** `1222895af5b129e482bb319b8b248ddfc8a58355`
 * **License:** Apache-2.0
 * **Copyright:** Copyright 2026 Timothy Jordan
 * **Upstream license file:** `LICENSE`
