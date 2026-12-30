@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { Buffer } from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,9 @@ import {
   isPackCompatibleForDefault,
 } from './licenses.mjs';
 import {
+  TARGET_TOTAL_LINE_BUDGET,
+  TOTAL_BYTE_BUDGET,
+  TOTAL_LINE_BUDGET,
   applyAgentsMd,
   applyClaudeMd,
   scanFenceMarkers,
@@ -81,6 +85,7 @@ const SUBCOMMANDS = [
   'preset',
   'validate',
   'apply',
+  'apply-audit',
   'check-upgrades',
   'draft-upgrades',
   'ack-upgrades',
@@ -1921,6 +1926,484 @@ async function handleApply(restArgs) {
   );
 }
 
+function countTextLines(text) {
+  if (typeof text !== 'string' || text.length === 0) {
+    return 0;
+  }
+  const normalized = text.replace(/\r\n/g, '\n').replace(/\n$/, '');
+  return normalized.length === 0 ? 1 : normalized.split('\n').length;
+}
+
+function loadAndValidateUnfencedAgentsMd(
+  rawPath,
+  cwd,
+  existingAgentsFullPath,
+  flagName = '--agents-md',
+) {
+  if (typeof rawPath !== 'string' || rawPath.trim().length === 0) {
+    throw new CliError(`Flag ${flagName} must be a non-empty file path.`);
+  }
+  const scratchPath = path.resolve(rawPath);
+  if (!isFile(scratchPath)) {
+    throw new CliError(`Scratch AGENTS.md file not found: ${scratchPath}`);
+  }
+  const targetAgentsPath = path.join(path.resolve(cwd), 'AGENTS.md');
+  const realScratch = fs.realpathSync(scratchPath);
+  if (
+    scratchPath === targetAgentsPath ||
+    (existingAgentsFullPath &&
+      isFile(existingAgentsFullPath) &&
+      fs.realpathSync(existingAgentsFullPath) === realScratch)
+  ) {
+    throw new CliError(
+      `Scratch file for ${flagName} must be outside root AGENTS.md.`,
+    );
+  }
+
+  const content = fs.readFileSync(scratchPath, 'utf8');
+  const { startMatches, endMatches } = scanFenceMarkers(content);
+  if (startMatches.length > 0 || endMatches.length > 0) {
+    throw new CliError(
+      `${flagName} scratch file must not contain reporig fence markers (<!-- reporig:start --> or <!-- reporig:end -->).`,
+    );
+  }
+
+  const totalLineCount = countTextLines(content);
+  const bytes = Buffer.byteLength(content, 'utf8');
+  const budgetWarnings = [];
+  if (totalLineCount > TOTAL_LINE_BUDGET || bytes > TOTAL_BYTE_BUDGET) {
+    budgetWarnings.push(
+      `AGENTS.md exceeds the Tier 1 ceiling budget (${totalLineCount} lines / ${bytes} bytes; ceiling: ${TOTAL_LINE_BUDGET} lines / ${TOTAL_BYTE_BUDGET} bytes).`,
+    );
+  } else if (totalLineCount > TARGET_TOTAL_LINE_BUDGET) {
+    budgetWarnings.push(
+      `AGENTS.md exceeds the 100-line Tier 1 target (${totalLineCount} lines; target: <= ${TARGET_TOTAL_LINE_BUDGET} lines).`,
+    );
+  }
+
+  return {
+    content,
+    totalLineCount,
+    bytes,
+    budgetWarnings,
+  };
+}
+
+async function handleApplyAudit(restArgs) {
+  const values = parseSubcommandFlags(restArgs, {
+    cwd: { type: 'string' },
+    'agents-md': { type: 'string' },
+    'write-reference': { type: 'string', multiple: true },
+    'write-scoped-agents': { type: 'string', multiple: true },
+    'claude-bridge': { type: 'boolean', default: false },
+    'replace-claude-md': { type: 'boolean', default: false },
+    'migrate-claude-skills': { type: 'string' },
+    'remove-legacy-files': { type: 'string' },
+    'update-gitignore': { type: 'boolean', default: false },
+    'dry-run': { type: 'boolean', default: false },
+  });
+
+  const cwd = resolveExistingCwd(values.cwd);
+  const dryRun = Boolean(values['dry-run']);
+  const replaceClaudeMd = Boolean(values['replace-claude-md']);
+  const wantClaudeBridge = Boolean(values['claude-bridge'] || replaceClaudeMd);
+  const updateGitignore = Boolean(values['update-gitignore']);
+
+  const hasAgentsMdFlag = values['agents-md'] !== undefined;
+  const hasWriteReferenceFlag =
+    Array.isArray(values['write-reference']) && values['write-reference'].length > 0;
+  const hasWriteScopedFlag =
+    Array.isArray(values['write-scoped-agents']) &&
+    values['write-scoped-agents'].length > 0;
+  const hasMigrateClaudeFlag = values['migrate-claude-skills'] !== undefined;
+  const hasRemoveLegacyFlag = values['remove-legacy-files'] !== undefined;
+
+  if (
+    !hasAgentsMdFlag &&
+    !hasWriteReferenceFlag &&
+    !hasWriteScopedFlag &&
+    !wantClaudeBridge &&
+    !hasMigrateClaudeFlag &&
+    !hasRemoveLegacyFlag &&
+    !updateGitignore
+  ) {
+    throw new CliError(
+      'apply-audit requires at least one mutation flag (--agents-md, --write-reference, --write-scoped-agents, --claude-bridge, --replace-claude-md, --migrate-claude-skills, --remove-legacy-files, or --update-gitignore).',
+    );
+  }
+
+  const migrateClaudeSkills = parseAllOrSkillListFlag(
+    values['migrate-claude-skills'],
+    '--migrate-claude-skills',
+  );
+  const legacyFilesToRemove = parseAndValidateLegacyFiles(
+    values['remove-legacy-files'],
+    cwd,
+  );
+  const customReferencesToWrite = parseAndValidateWriteReferences(
+    values['write-reference'],
+    cwd,
+  );
+  const scopedAgentsToWrite = parseAndValidateWriteScopedAgents(
+    values['write-scoped-agents'],
+    cwd,
+  );
+
+  const foundAgents = findCaseInsensitiveRootFile(cwd, 'AGENTS.md');
+  const existingAgentsFilename = foundAgents.exists ? foundAgents.filename : null;
+  const existingAgentsMd =
+    foundAgents.exists && foundAgents.fullPath
+      ? readTextIfExists(foundAgents.fullPath)
+      : null;
+
+  const stagedAgents = hasAgentsMdFlag
+    ? loadAndValidateUnfencedAgentsMd(
+        values['agents-md'],
+        cwd,
+        foundAgents.fullPath,
+        '--agents-md',
+      )
+    : null;
+
+  const foundClaude = findCaseInsensitiveRootFile(cwd, 'CLAUDE.md');
+  const existingClaudeFilename = foundClaude.exists ? foundClaude.filename : null;
+  const existingClaudeMd =
+    foundClaude.exists && foundClaude.fullPath
+      ? readTextIfExists(foundClaude.fullPath)
+      : null;
+
+  const isExistingNonBridgeClaude = Boolean(
+    existingClaudeMd !== null &&
+      existingClaudeMd.trim().length > 0 &&
+      existingClaudeMd.trim() !== '@AGENTS.md' &&
+      existingClaudeMd.trim() !== '@./AGENTS.md',
+  );
+  const claudePreservedExisting = Boolean(
+    wantClaudeBridge && !replaceClaudeMd && isExistingNonBridgeClaude,
+  );
+  const claudeMdResult = claudePreservedExisting
+    ? { shouldWrite: false, content: existingClaudeMd }
+    : applyClaudeMd({
+        existingContent: existingClaudeMd,
+        includeClaudeBridge: wantClaudeBridge,
+        replaceExisting:
+          replaceClaudeMd ||
+          (wantClaudeBridge &&
+            existingClaudeMd !== null &&
+            !isExistingNonBridgeClaude),
+      });
+
+  const claudeWouldNormalizeCaseFrom =
+    wantClaudeBridge &&
+    !claudePreservedExisting &&
+    existingClaudeFilename &&
+    existingClaudeFilename !== 'CLAUDE.md'
+      ? existingClaudeFilename
+      : null;
+  const shouldWriteClaude = Boolean(
+    wantClaudeBridge &&
+      !claudePreservedExisting &&
+      (claudeMdResult.shouldWrite || claudeWouldNormalizeCaseFrom !== null),
+  );
+  const claudeTargetContent = shouldWriteClaude
+    ? (claudeMdResult.content ?? existingClaudeMd)
+    : claudeMdResult.content;
+  const claudeReplacedExisting = Boolean(
+    replaceClaudeMd && existingClaudeMd !== null && claudeMdResult.shouldWrite,
+  );
+  const claudePreservedWarning = claudePreservedExisting
+    ? `Existing non-bridge ${existingClaudeFilename ?? 'CLAUDE.md'} was preserved; pass --replace-claude-md to replace it with @AGENTS.md.`
+    : null;
+
+  const agentsWouldNormalizeCaseFrom =
+    hasAgentsMdFlag &&
+    existingAgentsFilename &&
+    existingAgentsFilename !== 'AGENTS.md'
+      ? existingAgentsFilename
+      : null;
+  const agentsChanged = Boolean(
+    stagedAgents &&
+      (existingAgentsMd !== stagedAgents.content ||
+        agentsWouldNormalizeCaseFrom !== null),
+  );
+
+  const existingGitignore = readTextIfExists(path.join(cwd, '.gitignore'));
+  const gitignoreCheck = updateGitignore
+    ? computeGitignoreUpdate(existingGitignore, { providers: null })
+    : { shouldUpdate: false, content: existingGitignore };
+
+  const legacyFilesWouldRemove = legacyFilesToRemove.filter((relPath) =>
+    pathExistsOrSymlink(path.join(cwd, relPath)),
+  );
+  const referenceNames = customReferencesToWrite.map((r) => r.name);
+  const scopedAgentPaths = scopedAgentsToWrite.map((s) => s.relFilePath);
+
+  const agentsWarnings = [];
+  if (stagedAgents) {
+    agentsWarnings.push(...stagedAgents.budgetWarnings);
+    const pointerValidation = validateAgentsMdPointers(
+      stagedAgents.content,
+      cwd,
+      {
+        additionalValidPaths: [
+          ...(shouldWriteClaude ? ['CLAUDE.md'] : []),
+          ...referenceNames.map((name) => `.agents/references/${name}`),
+          ...scopedAgentPaths,
+        ],
+        removedPaths: legacyFilesToRemove,
+      },
+    );
+    if (pointerValidation.brokenPointers.length > 0) {
+      agentsWarnings.push(
+        `AGENTS.md contains broken file or directory pointers: ${pointerValidation.brokenPointers.map((b) => `${b.path} (line ${b.line})`).join(', ')}.`,
+      );
+    }
+  }
+
+  let skillPreview = { wouldMigrateClaudeDirs: [] };
+  if (migrateClaudeSkills !== null) {
+    try {
+      skillPreview = previewBrownfieldSkillOps({
+        cwd,
+        config: { skills: { packs: [], spinePrecedence: null } },
+        migrateClaudeSkills,
+        skipSkills: true,
+      });
+    } catch (err) {
+      throw err instanceof CliError ? err : new CliError(err.message);
+    }
+  }
+
+  const warnings = [
+    ...agentsWarnings,
+    ...(claudePreservedWarning ? [claudePreservedWarning] : []),
+  ];
+
+  const changedFilesSet = new Set();
+  if (stagedAgents && agentsChanged) {
+    changedFilesSet.add('AGENTS.md');
+  }
+  if (shouldWriteClaude) {
+    changedFilesSet.add('CLAUDE.md');
+  }
+  for (const name of referenceNames) {
+    changedFilesSet.add(`.agents/references/${name}`);
+  }
+  for (const relFile of scopedAgentPaths) {
+    changedFilesSet.add(relFile);
+  }
+  for (const legacyPath of legacyFilesWouldRemove) {
+    changedFilesSet.add(legacyPath);
+  }
+  if (gitignoreCheck.shouldUpdate) {
+    changedFilesSet.add('.gitignore');
+  }
+  for (const skillDir of skillPreview.wouldMigrateClaudeDirs) {
+    changedFilesSet.add(`.agents/skills/${skillDir}`);
+  }
+  const plannedChangedFiles = [...changedFilesSet].sort(lexCompare);
+
+  if (dryRun) {
+    writeJson(
+      {
+        ok: true,
+        dryRun: true,
+        changedFiles: plannedChangedFiles,
+        agentsMd: {
+          wouldWrite: Boolean(stagedAgents),
+          changed: agentsChanged,
+          totalLineCount: stagedAgents ? stagedAgents.totalLineCount : null,
+          bytes: stagedAgents ? stagedAgents.bytes : null,
+          wouldNormalizeCaseFrom: agentsWouldNormalizeCaseFrom,
+          warnings: agentsWarnings,
+          preview: stagedAgents ? stagedAgents.content : null,
+        },
+        claudeMd: {
+          wouldWrite: shouldWriteClaude,
+          replacedExisting: claudeReplacedExisting,
+          preservedExisting: claudePreservedExisting,
+          wouldNormalizeCaseFrom: claudeWouldNormalizeCaseFrom,
+          content: claudeTargetContent,
+        },
+        references: referenceNames,
+        scopedAgents: scopedAgentPaths,
+        migratedClaudeSkills: skillPreview.wouldMigrateClaudeDirs,
+        removedLegacyFiles: legacyFilesWouldRemove,
+        gitignore: {
+          wouldUpdate: gitignoreCheck.shouldUpdate,
+        },
+        warnings,
+      },
+      0,
+    );
+    return;
+  }
+
+  const preApplySnapshot = capturePreApplySnapshot(
+    cwd,
+    existingAgentsFilename,
+    existingAgentsMd,
+    existingClaudeFilename,
+    existingClaudeMd,
+    existingGitignore,
+    legacyFilesToRemove,
+    customReferencesToWrite,
+    scopedAgentsToWrite,
+  );
+  const mutationFlags = {
+    agentsMdWritten: false,
+    claudeMdWritten: false,
+    referencesSynced: false,
+    customReferencesWritten: false,
+    scopedAgentsWritten: false,
+    gitignoreWritten: false,
+    vendoredSkillsStamped: false,
+    claudeBridgeSynced: false,
+    thirdPartyNoticesSynced: false,
+    legacyFilesRemoved: false,
+    reporigJsonWritten: false,
+  };
+
+  let legacyFilesRemoved = [];
+  let migratedClaudeSkills = [];
+
+  try {
+    if (stagedAgents) {
+      writeCanonicalRootFile(
+        cwd,
+        'AGENTS.md',
+        existingAgentsFilename,
+        stagedAgents.content,
+      );
+      mutationFlags.agentsMdWritten = true;
+    }
+
+    if (shouldWriteClaude) {
+      writeCanonicalRootFile(
+        cwd,
+        'CLAUDE.md',
+        existingClaudeFilename,
+        claudeTargetContent,
+      );
+      mutationFlags.claudeMdWritten = true;
+    }
+
+    if (customReferencesToWrite.length > 0) {
+      const refsDir = path.join(cwd, '.agents', 'references');
+      fs.mkdirSync(refsDir, { recursive: true });
+      mutationFlags.customReferencesWritten = true;
+      for (const customRef of customReferencesToWrite) {
+        fs.writeFileSync(customRef.targetPath, customRef.content, 'utf8');
+      }
+    }
+
+    if (scopedAgentsToWrite.length > 0) {
+      mutationFlags.scopedAgentsWritten = true;
+      for (const scopedEntry of scopedAgentsToWrite) {
+        writeCanonicalRootFile(
+          scopedEntry.targetDir,
+          'AGENTS.md',
+          scopedEntry.existingFilename,
+          scopedEntry.content,
+        );
+      }
+    }
+
+    if (gitignoreCheck.shouldUpdate) {
+      fs.writeFileSync(
+        path.join(cwd, '.gitignore'),
+        gitignoreCheck.content,
+        'utf8',
+      );
+      mutationFlags.gitignoreWritten = true;
+    }
+
+    if (legacyFilesToRemove.length > 0) {
+      legacyFilesRemoved = removeLegacyFilesOnDisk(
+        cwd,
+        legacyFilesToRemove,
+        mutationFlags,
+      );
+    }
+
+    if (migrateClaudeSkills !== null) {
+      mutationFlags.claudeBridgeSynced = true;
+      const syncResult = await syncSkillPacks({
+        cwd,
+        config: {
+          skills: {
+            packs: [],
+            spinePrecedence: null,
+            thirdPartyNotices: 'none',
+          },
+        },
+        previousPacks: [],
+        selfSkillDir: null,
+        migrateClaudeSkills,
+        skipPackClone: true,
+      });
+      migratedClaudeSkills = syncResult.migratedClaudeDirs;
+    }
+  } catch (err) {
+    restorePreApplySnapshot(cwd, preApplySnapshot, mutationFlags);
+    throw err;
+  }
+
+  const finalChangedFilesSet = new Set();
+  if (stagedAgents && agentsChanged) {
+    finalChangedFilesSet.add('AGENTS.md');
+  }
+  if (shouldWriteClaude) {
+    finalChangedFilesSet.add('CLAUDE.md');
+  }
+  for (const name of referenceNames) {
+    finalChangedFilesSet.add(`.agents/references/${name}`);
+  }
+  for (const relFile of scopedAgentPaths) {
+    finalChangedFilesSet.add(relFile);
+  }
+  for (const legacyPath of legacyFilesRemoved) {
+    finalChangedFilesSet.add(legacyPath);
+  }
+  if (gitignoreCheck.shouldUpdate) {
+    finalChangedFilesSet.add('.gitignore');
+  }
+  for (const skillDir of migratedClaudeSkills) {
+    finalChangedFilesSet.add(`.agents/skills/${skillDir}`);
+  }
+
+  writeJson(
+    {
+      ok: true,
+      dryRun: false,
+      changedFiles: [...finalChangedFilesSet].sort(lexCompare),
+      agentsMd: {
+        written: Boolean(stagedAgents),
+        changed: agentsChanged,
+        totalLineCount: stagedAgents ? stagedAgents.totalLineCount : null,
+        bytes: stagedAgents ? stagedAgents.bytes : null,
+        normalizedCaseFrom: agentsWouldNormalizeCaseFrom,
+        warnings: agentsWarnings,
+      },
+      claudeMd: {
+        written: shouldWriteClaude,
+        replacedExisting: claudeReplacedExisting,
+        preservedExisting: claudePreservedExisting,
+        normalizedCaseFrom: shouldWriteClaude ? claudeWouldNormalizeCaseFrom : null,
+      },
+      references: referenceNames,
+      scopedAgents: scopedAgentPaths,
+      migratedClaudeSkills,
+      removedLegacyFiles: legacyFilesRemoved,
+      gitignore: {
+        updated: gitignoreCheck.shouldUpdate,
+      },
+      warnings,
+    },
+    0,
+  );
+}
+
 async function handleCheckUpgrades(restArgs) {
   const values = parseSubcommandFlags(restArgs, {
     cwd: { type: 'string' },
@@ -2435,6 +2918,9 @@ async function main(argv) {
       break;
     case 'apply':
       await handleApply(restArgs);
+      break;
+    case 'apply-audit':
+      await handleApplyAudit(restArgs);
       break;
     case 'check-upgrades':
       await handleCheckUpgrades(restArgs);
