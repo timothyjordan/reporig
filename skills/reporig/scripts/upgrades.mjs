@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {
   REPORIG_VERSION,
+  REPORIG_SELF_LICENSE,
+  SELF_SKILL_NAMES,
   CURATED_SKILLS,
   CURATED_SPINES,
   SPINE_STAGES,
@@ -16,6 +18,10 @@ import {
   evaluateLicenseCompatibility,
   isPackCompatibleForDefault,
 } from './licenses.mjs';
+import {
+  getRubricChangedRuleIds,
+  loadAuditRubricMeta,
+} from './rubric.mjs';
 import { validateConfig } from './schema.mjs';
 import {
   applyAgentsMd,
@@ -348,14 +354,24 @@ export const UPGRADE_ADVISORIES = [
       'Permissive open-source licenses such as MIT and Apache-2.0 require preserving upstream copyright notices, relevant NOTICE attributions, and modification disclosures (metadata.internal: true).',
     trackInEvaluated: true,
     trackOnlyWhenApplicable: true,
+    auditModeApplicable: true,
     appliesWhen: (config, inspection, cwd) => {
       const hostLicense =
         inspection?.license ?? (cwd ? detectRepoLicense(cwd) : null);
+      const hasConfiguredPacks =
+        Array.isArray(config?.skills?.packs) && config.skills.packs.length > 0;
+      const hasAuditSelfSkills =
+        config?.managementMode === 'audit' &&
+        (Boolean(config?.skills?.selfLicense) ||
+          (cwd
+            ? SELF_SKILL_NAMES.some((name) =>
+                isFile(path.join(cwd, '.agents', 'skills', name, 'SKILL.md')),
+              )
+            : false));
       return Boolean(
         hostLicense?.isOpenSource &&
           (config?.skills?.thirdPartyNotices ?? 'none') === 'none' &&
-          Array.isArray(config?.skills?.packs) &&
-          config.skills.packs.length > 0,
+          (hasConfiguredPacks || hasAuditSelfSkills),
       );
     },
     options: [
@@ -478,20 +494,23 @@ function detectManagedFilesDrift(cwd, config) {
   if (!cwd) {
     return null;
   }
+  const isAuditMode = config?.managementMode === 'audit';
   const driftedPaths = [];
 
-  // 1. AGENTS.md
-  const foundAgents = findCaseInsensitiveRootFile(cwd, 'AGENTS.md');
-  foundAgents.needsCaseRename = Boolean(
-    foundAgents.exists && foundAgents.filename !== 'AGENTS.md',
-  );
-  const existingAgents =
-    foundAgents.exists && foundAgents.fullPath
-      ? fs.readFileSync(foundAgents.fullPath, 'utf8')
-      : null;
-  const appliedAgents = applyAgentsMd({ existingContent: existingAgents, config });
-  if (foundAgents.needsCaseRename || existingAgents !== appliedAgents.content) {
-    driftedPaths.push('AGENTS.md');
+  // 1. AGENTS.md (fenced workflow rendering applies only in managementMode: "full")
+  if (!isAuditMode) {
+    const foundAgents = findCaseInsensitiveRootFile(cwd, 'AGENTS.md');
+    foundAgents.needsCaseRename = Boolean(
+      foundAgents.exists && foundAgents.filename !== 'AGENTS.md',
+    );
+    const existingAgents =
+      foundAgents.exists && foundAgents.fullPath
+        ? fs.readFileSync(foundAgents.fullPath, 'utf8')
+        : null;
+    const appliedAgents = applyAgentsMd({ existingContent: existingAgents, config });
+    if (foundAgents.needsCaseRename || existingAgents !== appliedAgents.content) {
+      driftedPaths.push('AGENTS.md');
+    }
   }
 
   // 2. CLAUDE.md
@@ -544,30 +563,32 @@ function detectManagedFilesDrift(cwd, config) {
     }
   }
 
-  // 5. Reference files
-  const activeFiles = renderReferenceFiles(config);
-  const refsDir = path.join(cwd, '.agents', 'references');
+  // 5. Reference files (SDLC-managed references apply only in managementMode: "full")
+  if (!isAuditMode) {
+    const activeFiles = renderReferenceFiles(config);
+    const refsDir = path.join(cwd, '.agents', 'references');
 
-  for (const [fileName, expectedContent] of activeFiles.entries()) {
-    const filePath = path.join(refsDir, fileName);
-    if (!isFile(filePath)) {
-      driftedPaths.push(`.agents/references/${fileName}`);
-    } else {
-      const currentContent = fs.readFileSync(filePath, 'utf8');
-      if (currentContent !== expectedContent) {
+    for (const [fileName, expectedContent] of activeFiles.entries()) {
+      const filePath = path.join(refsDir, fileName);
+      if (!isFile(filePath)) {
         driftedPaths.push(`.agents/references/${fileName}`);
+      } else {
+        const currentContent = fs.readFileSync(filePath, 'utf8');
+        if (currentContent !== expectedContent) {
+          driftedPaths.push(`.agents/references/${fileName}`);
+        }
       }
     }
-  }
 
-  for (const managedName of [
-    ...MANAGED_REFERENCE_FILES,
-    ...LEGACY_MANAGED_REFERENCE_FILES,
-  ]) {
-    if (!activeFiles.has(managedName)) {
-      const candidatePath = path.join(refsDir, managedName);
-      if (isFile(candidatePath)) {
-        driftedPaths.push(`.agents/references/${managedName}`);
+    for (const managedName of [
+      ...MANAGED_REFERENCE_FILES,
+      ...LEGACY_MANAGED_REFERENCE_FILES,
+    ]) {
+      if (!activeFiles.has(managedName)) {
+        const candidatePath = path.join(refsDir, managedName);
+        if (isFile(candidatePath)) {
+          driftedPaths.push(`.agents/references/${managedName}`);
+        }
       }
     }
   }
@@ -583,8 +604,9 @@ function detectManagedFilesDrift(cwd, config) {
     category: 'drift',
     introducedIn: '0.1.1',
     title: 'Update managed repository files',
-    rationale:
-      'Managed files (AGENTS.md, CLAUDE.md, .gitignore, or .agents/references) differ from rendered configuration.',
+    rationale: isAuditMode
+      ? 'Managed harness files (CLAUDE.md, .gitignore, or .claude/skills) differ from configuration.'
+      : 'Managed files (AGENTS.md, CLAUDE.md, .gitignore, or .agents/references) differ from rendered configuration.',
     recommendedAction: `Update managed files: ${driftedPaths.join(', ')}`,
     changesConfig: false,
     requiresApply: true,
@@ -592,6 +614,62 @@ function detectManagedFilesDrift(cwd, config) {
     trackInEvaluated: false,
     externalAction: null,
     driftedPaths,
+  };
+}
+
+function detectRubricUpdate(config, rubricMeta) {
+  if (!rubricMeta?.ok || typeof rubricMeta.version !== 'string') {
+    return null;
+  }
+  const currentRubricVersion = rubricMeta.version;
+  const isAuditMode = config?.managementMode === 'audit';
+  const previousRubricVersion =
+    typeof config?.audit?.rubricVersion === 'string' &&
+    config.audit.rubricVersion.trim().length > 0
+      ? config.audit.rubricVersion.trim()
+      : null;
+
+  if (isAuditMode) {
+    if (previousRubricVersion === currentRubricVersion) {
+      return null;
+    }
+  } else {
+    if (
+      previousRubricVersion === null ||
+      !(previousRubricVersion < currentRubricVersion)
+    ) {
+      return null;
+    }
+  }
+
+  const changedRuleIds = getRubricChangedRuleIds(
+    rubricMeta,
+    previousRubricVersion,
+  );
+  const changedSummary =
+    changedRuleIds.length > 0
+      ? ` (${changedRuleIds.length} rule(s): ${changedRuleIds.slice(0, 8).join(', ')}${changedRuleIds.length > 8 ? ', ...' : ''})`
+      : '';
+  const rationale = previousRubricVersion
+    ? `Bundled audit rubric updated from ${previousRubricVersion} to ${currentRubricVersion}${changedSummary}.`
+    : `Audit rubric ${currentRubricVersion} has not been recorded for this repository yet${changedSummary}.`;
+
+  return {
+    id: `rubric-update:${currentRubricVersion}`,
+    kind: 'veto',
+    category: 'rubric',
+    introducedIn: 'unreleased',
+    title: `Review audit rubric updates (${currentRubricVersion})`,
+    rationale,
+    recommendedAction: `Review updated audit rubric ${currentRubricVersion} and update audit.rubricVersion in .agents/reporig.json`,
+    changesConfig: true,
+    requiresApply: true,
+    requiresSkillSync: false,
+    trackInEvaluated: false,
+    externalAction: null,
+    previousRubricVersion,
+    currentRubricVersion,
+    changedRuleIds,
   };
 }
 
@@ -682,6 +760,7 @@ function removePackFromDraft(draft, sourceToRemove) {
 
 function detectLiveSignals({ cwd, config, inspection }) {
   const items = [];
+  const isAuditMode = config?.managementMode === 'audit';
   const safeInspection = inspection ?? {};
   const commands = safeInspection.commands ?? {};
   const hostLicense =
@@ -691,6 +770,44 @@ function detectLiveSignals({ cwd, config, inspection }) {
       : { spdx: 'unlicensed', source: 'none', isOpenSource: false });
   const packs = Array.isArray(config?.skills?.packs) ? config.skills.packs : [];
   const existingPackSources = new Set(packs.map((p) => p.source));
+
+  // 0a. Self-vendored timothyjordan/reporig license conflict warning in audit mode
+  if (isAuditMode) {
+    const hasSelfSkills =
+      Boolean(config?.skills?.selfLicense) ||
+      (cwd
+        ? SELF_SKILL_NAMES.some((name) =>
+            isFile(path.join(cwd, '.agents', 'skills', name, 'SKILL.md')),
+          )
+        : false);
+    if (hasSelfSkills) {
+      const selfLicense = config?.skills?.selfLicense ?? REPORIG_SELF_LICENSE;
+      const selfCompat = evaluateLicenseCompatibility(
+        hostLicense,
+        selfLicense,
+        'timothyjordan/reporig',
+      );
+      if (selfCompat.status === 'incompatible') {
+        items.push({
+          id: 'license:incompatible:timothyjordan/reporig',
+          kind: 'veto',
+          category: 'license',
+          introducedIn: 'unreleased',
+          title: 'Self-vendored reporig skills conflict with host repository license',
+          rationale: selfCompat.message,
+          recommendedAction:
+            'Use Option 1 (Slim refactor via cli.mjs apply-audit) to avoid vendoring Apache-2.0 skills, or document a host license exception.',
+          changesConfig: false,
+          requiresApply: false,
+          requiresSkillSync: false,
+          trackInEvaluated: true,
+          externalAction:
+            'Use Option 1 (Slim refactor via cli.mjs apply-audit) to avoid vendoring Apache-2.0 skills, or add a host license exception.',
+          transform: () => {},
+        });
+      }
+    }
+  }
 
   // 0. Live installed pack license compatibility advisories
   for (const pack of packs) {
@@ -813,6 +930,8 @@ function detectLiveSignals({ cwd, config, inspection }) {
     }
   }
 
+  // 1-4. Curated skills, Playwright E2E, CI provider, and project command signals (full mode only)
+  if (!isAuditMode) {
   // 1. signal:curated-skill:<source> and signal:postgres-craft
   for (const [source, skill] of Object.entries(CURATED_SKILLS)) {
     if (skill.choiceGroup !== null || !skill.defaultWhen) {
@@ -1000,6 +1119,7 @@ function detectLiveSignals({ cwd, config, inspection }) {
       });
     }
   }
+  }
 
   // 5. hygiene:eslint-ignore and hygiene:progressive-disclosure
   if (cwd) {
@@ -1028,26 +1148,38 @@ function detectLiveSignals({ cwd, config, inspection }) {
     } catch {
       auditReport = null;
     }
-    if (auditReport?.needsProgressiveDisclosureMigration) {
-      const triggerIds = auditReport.findings
-        .filter((f) =>
-          [
+    const auditCoreTriggerSet = new Set(
+      isAuditMode
+        ? [
             'malformed-reporig-fence',
             'tier1-over-ceiling',
             'monolithic-wiki-sections',
             'broken-context-pointers',
             'fragmented-always-on-files',
-            'agents-md-unfenced',
-          ].includes(f.id),
-        )
-        .map((f) => f.id);
+            'stale-documented-commands',
+          ]
+        : [
+            'malformed-reporig-fence',
+            'tier1-over-ceiling',
+            'monolithic-wiki-sections',
+            'broken-context-pointers',
+            'fragmented-always-on-files',
+          ],
+    );
+    const matchedTriggerIds = (auditReport?.findings ?? [])
+      .filter((f) => auditCoreTriggerSet.has(f.id))
+      .map((f) => f.id);
+    if (
+      auditReport?.needsProgressiveDisclosureMigration ||
+      (isAuditMode && matchedTriggerIds.length > 0)
+    ) {
       items.push({
         id: 'hygiene:progressive-disclosure',
         kind: 'veto',
         category: 'hygiene',
         introducedIn: 'unreleased',
         title: 'Adapt AGENTS.md to Three-Tier Progressive Disclosure',
-        rationale: `Always-on instruction files (${auditReport.tier1.alwaysOnTotalLines} lines) triggered progressive disclosure findings: ${triggerIds.join(', ')}.`,
+        rationale: `Always-on instruction files (${auditReport.tier1.alwaysOnTotalLines} lines) triggered progressive disclosure findings: ${matchedTriggerIds.join(', ')}.`,
         recommendedAction:
           'Extract deep inline wiki sections into .agents/references/ with Tier 1 Context map pointers via /reporig',
         changesConfig: false,
@@ -1212,6 +1344,7 @@ export function evaluateRepoUpgrades({
   inspection = {},
   advisories = UPGRADE_ADVISORIES,
 }) {
+  const isAuditMode = config?.managementMode === 'audit';
   const previousReporigVersion =
     rawConfigObject?.reporigVersion ?? config?.reporigVersion ?? null;
   const currentReporigVersion = REPORIG_VERSION;
@@ -1228,7 +1361,11 @@ export function evaluateRepoUpgrades({
   const vetoItems = [];
   const questionnaireItems = [];
 
-  for (const advisory of advisories) {
+  const applicableAdvisories = isAuditMode
+    ? advisories.filter((advisory) => advisory.auditModeApplicable === true)
+    : advisories;
+
+  for (const advisory of applicableAdvisories) {
     let isEvaluated = alreadyEvaluated.has(advisory.id);
     if (
       !isEvaluated &&
@@ -1286,6 +1423,13 @@ export function evaluateRepoUpgrades({
         }
       }
     }
+  }
+
+  // Live audit rubric version diff detector
+  const rubricMeta = loadAuditRubricMeta();
+  const rubricUpdateItem = detectRubricUpdate(config, rubricMeta);
+  if (rubricUpdateItem) {
+    vetoItems.push(rubricUpdateItem);
   }
 
   // Live signal & hygiene detectors
@@ -1354,14 +1498,16 @@ export function evaluateRepoUpgrades({
     (cwd
       ? detectRepoLicense(cwd)
       : { spdx: 'unlicensed', source: 'none', isOpenSource: false });
-  const availableOptionalPacks = collectAvailableOptionalPacks({
-    config,
-    inspection,
-    hostLicense,
-    activeVetoIds: new Set(vetoItems.map((i) => i.id)),
-    activeQuestionnaireIds: new Set(questionnaireItems.map((i) => i.id)),
-    alreadyEvaluated,
-  });
+  const availableOptionalPacks = isAuditMode
+    ? []
+    : collectAvailableOptionalPacks({
+        config,
+        inspection,
+        hostLicense,
+        activeVetoIds: new Set(vetoItems.map((i) => i.id)),
+        activeQuestionnaireIds: new Set(questionnaireItems.map((i) => i.id)),
+        alreadyEvaluated,
+      });
 
   const uniquePendingIds = [...new Set(pendingEvaluatedIds)].sort();
   const hasRecommendations =
@@ -1379,6 +1525,8 @@ export function evaluateRepoUpgrades({
   };
 }
 
+const KEBAB_FINDING_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 export function draftUpgradedConfig({
   cwd,
   rawConfigObject = null,
@@ -1387,6 +1535,7 @@ export function draftUpgradedConfig({
   accept = 'all',
   veto = [],
   answers = {},
+  ackFindings = [],
   advisories = UPGRADE_ADVISORIES,
 }) {
   const errors = [];
@@ -1402,6 +1551,33 @@ export function draftUpgradedConfig({
   const validQuestionnaireMap = new Map(
     evaluation.questionnaireItems.map((i) => [i.id, i]),
   );
+
+  // Normalize ackFindings
+  let normalizedAckFindings = [];
+  if (ackFindings !== undefined && ackFindings !== null) {
+    let rawAckList = [];
+    if (typeof ackFindings === 'string') {
+      rawAckList = ackFindings
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    } else if (Array.isArray(ackFindings)) {
+      rawAckList = ackFindings.map((s) => String(s).trim()).filter(Boolean);
+    } else {
+      errors.push(
+        'ackFindings must be an array or comma-separated string of finding IDs.',
+      );
+    }
+    for (const id of rawAckList) {
+      if (!KEBAB_FINDING_ID_RE.test(id)) {
+        errors.push(
+          `Invalid finding ID in ackFindings: "${id}". Expected lowercase kebab-case.`,
+        );
+      } else {
+        normalizedAckFindings.push(id);
+      }
+    }
+  }
 
   // Normalize veto
   let normalizedVeto = [];
@@ -1522,9 +1698,10 @@ export function draftUpgradedConfig({
   }
 
   // Build draft config
+  const nowIso = new Date().toISOString();
   const draft = structuredClone(config);
   draft.reporigVersion = REPORIG_VERSION;
-  draft.updatedAt = new Date().toISOString();
+  draft.updatedAt = nowIso;
 
   let requiresApply = false;
   let requiresSkillSync = false;
@@ -1541,6 +1718,11 @@ export function draftUpgradedConfig({
 
     if (item.externalAction) {
       externalActions.push(item.externalAction);
+    }
+
+    if (item.id.startsWith('rubric-update:')) {
+      requiresApply = true;
+      continue;
     }
 
     if (
@@ -1589,6 +1771,34 @@ export function draftUpgradedConfig({
         signal.applyAnswer(draft, selectedOption, { cwd, inspection, config });
       }
     }
+  }
+
+  // Stamp audit rubricVersion / lastAuditedAt and merge ackFindings
+  const rubricMeta = loadAuditRubricMeta();
+  const currentRubricVersion = rubricMeta.ok ? rubricMeta.version : null;
+  const hasRubricUpdateItem = evaluation.vetoItems.some((item) =>
+    item.id.startsWith('rubric-update:'),
+  );
+  const shouldUpdateAuditBlock =
+    hasRubricUpdateItem ||
+    config?.managementMode === 'audit' ||
+    normalizedAckFindings.length > 0;
+
+  if (shouldUpdateAuditBlock) {
+    const prevAudit = draft.audit ?? {
+      rubricVersion: currentRubricVersion,
+      lastAuditedAt: null,
+      acknowledgedFindings: [],
+    };
+    const mergedAck = [
+      ...(prevAudit.acknowledgedFindings ?? []),
+      ...normalizedAckFindings,
+    ];
+    draft.audit = {
+      rubricVersion: currentRubricVersion ?? prevAudit.rubricVersion ?? null,
+      lastAuditedAt: nowIso,
+      acknowledgedFindings: [...new Set(mergedAck)].sort(),
+    };
   }
 
   // Check if questionnaire answers actually modified config semantics

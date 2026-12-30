@@ -9,9 +9,11 @@ import {
   CURATED_SKILLS,
 } from '../skills/reporig/scripts/catalog.mjs';
 import {
+  buildAuditConfig,
   buildConfigFromPreset,
   validateConfig,
 } from '../skills/reporig/scripts/schema.mjs';
+import { loadAuditRubricMeta } from '../skills/reporig/scripts/rubric.mjs';
 import { applyAgentsMd } from '../skills/reporig/scripts/render-agents-md.mjs';
 import {
   computeGitignoreUpdate,
@@ -1925,6 +1927,238 @@ test('TJ-2338: astral-sh/agent-plugins fires veto signal on Python repos includi
   assert.equal(optPack.license?.spdx, 'Apache-2.0 OR MIT');
   assert.equal(optPack.licenseCompatibility.status, 'notice');
   assert.equal(optPack.licenseCompatibility.code, 'permissive-attribution');
+});
+
+test('TJ-2380: rubric-update gating, audit-mode filtering, self-license conflict, and ackFindings in upgrades', () => {
+  const currentRubricVersion = loadAuditRubricMeta().version;
+  assert.equal(currentRubricVersion, '2026-12-29');
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-upgrades-audit-mode-'));
+  try {
+    // 1. Legacy full config with audit: null does NOT emit rubric-update:*
+    const legacyFull = validateConfig({
+      ...buildConfigFromPreset('lightweight', {
+        project: { name: 'legacy-full', packageManager: 'npm', commands: {} },
+        evaluatedUpgrades: [
+          '2026-11-13-neutral-no-em-dashes',
+          '2026-11-13-universal-harnesses',
+          '2026-12-11-third-party-notices',
+          '2026-12-22-pr-green-then-test-custom-migration',
+          'signal:curated-skill:cloudflare/security-audit-skill',
+          'signal:curated-skill:blader/humanizer',
+          'signal:curated-skill:vercel-labs/agent-skills#writing-guidelines',
+        ],
+      }),
+      audit: null,
+    }).value;
+    const legacyEval = evaluateRepoUpgrades({
+      cwd: null,
+      rawConfigObject: legacyFull,
+      config: legacyFull,
+      inspection: { languages: [], commands: {} },
+    });
+    assert.equal(
+      legacyEval.vetoItems.some((i) => i.id.startsWith('rubric-update:')),
+      false,
+    );
+
+    // 2. Full config stamped with outdated rubricVersion DOES emit rubric-update:<current>,
+    // while full config already at current rubricVersion does NOT.
+    const outdatedFull = validateConfig({
+      ...legacyFull,
+      audit: {
+        rubricVersion: '2026-01-01',
+        lastAuditedAt: null,
+        acknowledgedFindings: [],
+      },
+    }).value;
+    const outdatedFullEval = evaluateRepoUpgrades({
+      cwd: null,
+      rawConfigObject: outdatedFull,
+      config: outdatedFull,
+      inspection: { languages: [], commands: {} },
+    });
+    const fullRubricItem = outdatedFullEval.vetoItems.find(
+      (i) => i.id === `rubric-update:${currentRubricVersion}`,
+    );
+    assert.ok(fullRubricItem, 'Expected rubric-update item on outdated full config');
+    assert.equal(fullRubricItem.previousRubricVersion, '2026-01-01');
+    assert.equal(fullRubricItem.currentRubricVersion, currentRubricVersion);
+    assert.ok(
+      Array.isArray(fullRubricItem.changedRuleIds) &&
+        fullRubricItem.changedRuleIds.length > 0,
+    );
+    assert.equal(fullRubricItem.trackInEvaluated, false);
+
+    const currentFull = validateConfig({
+      ...legacyFull,
+      audit: {
+        rubricVersion: currentRubricVersion,
+        lastAuditedAt: null,
+        acknowledgedFindings: [],
+      },
+    }).value;
+    const currentFullEval = evaluateRepoUpgrades({
+      cwd: null,
+      rawConfigObject: currentFull,
+      config: currentFull,
+      inspection: { languages: [], commands: {} },
+    });
+    assert.equal(
+      currentFullEval.vetoItems.some((i) => i.id.startsWith('rubric-update:')),
+      false,
+    );
+
+    // 3. Audit-mode config on MIT repo with self-vendored reporig, unfenced AGENTS.md,
+    // and outdated rubricVersion: emits rubric-update and 2026-12-11-third-party-notices,
+    // while filtering out availableOptionalPacks, curated skill signals, SDLC advisories,
+    // and fenced AGENTS.md drift.
+    fs.writeFileSync(
+      path.join(tmp, 'LICENSE'),
+      'MIT License\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(tmp, 'AGENTS.md'),
+      '# AGENTS.md\n\n## Boundaries\n- Never commit secrets.\n',
+      'utf8',
+    );
+    fs.writeFileSync(path.join(tmp, 'CLAUDE.md'), '@AGENTS.md\n', 'utf8');
+    fs.writeFileSync(path.join(tmp, '.gitignore'), '.env*\n!.env.example\n', 'utf8');
+    fs.mkdirSync(path.join(tmp, '.agents', 'skills', 'reporig'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, '.agents', 'skills', 'reporig', 'SKILL.md'),
+      '---\nname: reporig\ndescription: Rig repos.\nmetadata:\n  internal: true\n---\n# reporig\n',
+      'utf8',
+    );
+    fs.mkdirSync(path.join(tmp, '.claude'), { recursive: true });
+    fs.symlinkSync('../.agents/skills', path.join(tmp, '.claude', 'skills'));
+
+    const auditCfg = validateConfig(
+      buildAuditConfig({
+        project: { name: 'audit-oss', packageManager: 'npm', commands: {} },
+        skills: { thirdPartyNotices: 'none' },
+        audit: {
+          rubricVersion: '2026-01-01',
+          lastAuditedAt: null,
+          acknowledgedFindings: [],
+        },
+      }),
+    ).value;
+
+    const auditInspection = {
+      languages: ['js-ts', 'python'],
+      hasFrontendUi: true,
+      hasPlaywright: true,
+      ciProvider: 'github-actions',
+      commands: { testUnit: 'npm test', lint: 'npm run lint' },
+      license: { spdx: 'MIT', source: 'LICENSE', isOpenSource: true },
+    };
+
+    const auditEval = evaluateRepoUpgrades({
+      cwd: tmp,
+      rawConfigObject: auditCfg,
+      config: auditCfg,
+      inspection: auditInspection,
+    });
+    assert.deepEqual(auditEval.availableOptionalPacks, []);
+    assert.equal(
+      auditEval.vetoItems.some((i) => i.id === `rubric-update:${currentRubricVersion}`),
+      true,
+    );
+    assert.equal(
+      auditEval.vetoItems.some((i) => i.id.startsWith('signal:')),
+      false,
+    );
+    assert.equal(
+      auditEval.vetoItems.some((i) => i.id === 'drift:managed-files'),
+      false,
+      'Unfenced AGENTS.md must not trigger drift:managed-files in audit mode',
+    );
+    assert.equal(
+      auditEval.questionnaireItems.some(
+        (q) => q.id === '2026-12-11-third-party-notices',
+      ),
+      true,
+      'Expected 2026-12-11-third-party-notices on OSS audit-mode repo with self-vendored reporig',
+    );
+
+    // 4. draftUpgradedConfig with ackFindings persists acknowledgedFindings and stamps rubricVersion + lastAuditedAt
+    const draftedAudit = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: auditCfg,
+      config: auditCfg,
+      inspection: auditInspection,
+      accept: 'all',
+      answers: { '2026-12-11-third-party-notices': 'file' },
+      ackFindings: ['exec-autonomy-tiers', 'tier1-over-target'],
+    });
+    assert.equal(draftedAudit.config.audit.rubricVersion, currentRubricVersion);
+    assert.ok(
+      typeof draftedAudit.config.audit.lastAuditedAt === 'string' &&
+        draftedAudit.config.audit.lastAuditedAt.length > 0,
+    );
+    assert.deepEqual(draftedAudit.config.audit.acknowledgedFindings, [
+      'exec-autonomy-tiers',
+      'tier1-over-target',
+    ]);
+    assert.equal(draftedAudit.config.skills.thirdPartyNotices, 'file');
+
+    // 5. GPL-2.0-only repo in audit mode emits non-mutating license:incompatible:timothyjordan/reporig advisory
+    const gplDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-upgrades-audit-gpl-'));
+    try {
+      fs.writeFileSync(
+        path.join(gplDir, 'LICENSE'),
+        'GNU GENERAL PUBLIC LICENSE\nVersion 2, June 1991\n',
+        'utf8',
+      );
+      fs.writeFileSync(
+        path.join(gplDir, 'AGENTS.md'),
+        '# AGENTS.md\n\n## Boundaries\n- Never commit secrets.\n',
+        'utf8',
+      );
+      fs.writeFileSync(path.join(gplDir, 'CLAUDE.md'), '@AGENTS.md\n', 'utf8');
+      fs.writeFileSync(path.join(gplDir, '.gitignore'), '.env*\n!.env.example\n', 'utf8');
+      fs.mkdirSync(path.join(gplDir, '.agents', 'skills', 'reporig'), { recursive: true });
+      fs.writeFileSync(
+        path.join(gplDir, '.agents', 'skills', 'reporig', 'SKILL.md'),
+        '---\nname: reporig\ndescription: Rig repos.\nmetadata:\n  internal: true\n---\n# reporig\n',
+        'utf8',
+      );
+      const gplAuditCfg = validateConfig(
+        buildAuditConfig({
+          project: { name: 'gpl-audit', packageManager: 'npm', commands: {} },
+          skills: { thirdPartyNotices: 'file' },
+        }),
+      ).value;
+      const gplEval = evaluateRepoUpgrades({
+        cwd: gplDir,
+        rawConfigObject: gplAuditCfg,
+        config: gplAuditCfg,
+        inspection: {
+          languages: [],
+          commands: {},
+          license: { spdx: 'GPL-2.0-only', source: 'LICENSE', isOpenSource: true },
+        },
+      });
+      const selfConflict = gplEval.vetoItems.find(
+        (i) => i.id === 'license:incompatible:timothyjordan/reporig',
+      );
+      assert.ok(
+        selfConflict,
+        'Expected license:incompatible:timothyjordan/reporig advisory on GPL-2.0-only audit repo',
+      );
+      assert.equal(selfConflict.changesConfig, false);
+      assert.ok(
+        typeof selfConflict.externalAction === 'string' &&
+          selfConflict.externalAction.includes('apply-audit'),
+      );
+    } finally {
+      fs.rmSync(gplDir, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test('upgrades.mjs and upgrades.test.mjs obey prose hygiene (no em dashes or spaced hyphens)', () => {
