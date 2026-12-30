@@ -5,7 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CURATED_SKILLS } from '../skills/reporig/scripts/catalog.mjs';
-import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
+import {
+  buildAuditConfig,
+  buildConfigFromPreset,
+} from '../skills/reporig/scripts/schema.mjs';
 import * as inspectMod from '../skills/reporig/scripts/inspect.mjs';
 import { applyAgentsMd } from '../skills/reporig/scripts/render-agents-md.mjs';
 
@@ -15,6 +18,7 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 
 const EXPECTED_TOP_KEYS = [
   'mode',
+  'managementMode',
   'configErrors',
   'currentConfig',
   'projectName',
@@ -1260,6 +1264,40 @@ test('TJ-2277: inspectRepo detects host repository license and computes catalogL
     assert.ok(apacheAdvisory, 'Expected GPL-2.0-only incompatibility advisory for Apache-2.0 pack');
     assert.equal(apacheAdvisory.status, 'incompatible');
     assert.equal(apacheAdvisory.excludeFromDefaults, true);
+  });
+});
+
+test('inspectRepo exposes managementMode for unrigged, full, and audit-managed repositories', async () => {
+  await withTempDir('reporig-inspect-mgmt-mode-', async (baseDir) => {
+    const unriggedDir = path.join(baseDir, 'unrigged');
+    writeFiles(unriggedDir, {
+      'package.json': JSON.stringify({ name: 'unrigged' }),
+    });
+    const unriggedRes = await inspectRepo(unriggedDir);
+    assert.equal(unriggedRes.mode, 'setup');
+    assert.equal(unriggedRes.managementMode, null);
+
+    const fullDir = path.join(baseDir, 'full');
+    const fullCfg = buildConfigFromPreset('lightweight', {
+      project: { name: 'full-app', packageManager: 'npm', commands: {} },
+    });
+    writeFiles(fullDir, {
+      '.agents/reporig.json': JSON.stringify(fullCfg, null, 2),
+    });
+    const fullRes = await inspectRepo(fullDir);
+    assert.equal(fullRes.mode, 'update');
+    assert.equal(fullRes.managementMode, 'full');
+
+    const auditDir = path.join(baseDir, 'audit');
+    const auditCfg = buildAuditConfig({
+      project: { name: 'audit-app', packageManager: 'npm', commands: {} },
+    });
+    writeFiles(auditDir, {
+      '.agents/reporig.json': JSON.stringify(auditCfg, null, 2),
+    });
+    const auditRes = await inspectRepo(auditDir);
+    assert.equal(auditRes.mode, 'update');
+    assert.equal(auditRes.managementMode, 'audit');
   });
 });
 

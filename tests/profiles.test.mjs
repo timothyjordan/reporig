@@ -5,7 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
+import {
+  buildAuditConfig,
+  buildConfigFromPreset,
+} from '../skills/reporig/scripts/schema.mjs';
 import {
   ProfileError,
   resolveProfilesPath,
@@ -955,6 +958,11 @@ test('profiles preserve adversarial-zero-trust-pr and pr-green-then-test without
   });
   assert.equal(drafted.config.sdlc.preset, 'adversarial-zero-trust-pr');
   assert.equal(drafted.config.sdlc.prGate, 'pr-green-then-test');
+  assert.deepEqual(drafted.config.audit, {
+    rubricVersion: '2026-12-29',
+    lastAuditedAt: null,
+    acknowledgedFindings: [],
+  });
 
   const selfMatch = matchSavedProfiles({ config: prGreenCfg, profilesPath });
   assert.equal(selfMatch.matched, true);
@@ -962,6 +970,30 @@ test('profiles preserve adversarial-zero-trust-pr and pr-green-then-test without
 
   const baseMatch = matchSavedProfiles({ config: baseZeroTrustCfg, profilesPath });
   assert.equal(baseMatch.matched, false);
+});
+
+test('saveNamedProfile rejects managementMode audit configs and matchSavedProfiles skips them cleanly', (t) => {
+  const tmpDir = createTempDir(t);
+  const profilesPath = path.join(tmpDir, 'profiles.json');
+  const auditCfg = buildAuditConfig({
+    project: { name: 'audit-only-app', packageManager: 'npm', commands: {} },
+  });
+
+  assert.throws(
+    () =>
+      saveNamedProfile({
+        name: 'audit-profile',
+        config: auditCfg,
+        profilesPath,
+      }),
+    (err) => err instanceof ProfileError && /managementMode|audit|full/i.test(err.message),
+  );
+
+  const matchRes = matchSavedProfiles({ config: auditCfg, profilesPath });
+  assert.equal(matchRes.ok, true);
+  assert.equal(matchRes.matched, false);
+  assert.equal(matchRes.matchedProfile, null);
+  assert.deepEqual(matchRes.matchedProfiles, []);
 });
 
 test('profiles.mjs and profiles.test.mjs contain zero em dashes and zero spaced hyphens', () => {

@@ -47,7 +47,7 @@ npx reporig inspect
 |---|---|
 | **Claude Code** | Install via `.claude-plugin/plugin.json` or `~/.claude/skills/reporig`. Every rigged repository receives `CLAUDE.md` (`@AGENTS.md`) by default (opt out via `"claudeBridge": false` in `.agents/reporig.json` on Claude Code `v2.1.277+` if you rely on native `AGENTS.md` and nested `<subdir>/AGENTS.md` loading) and `.claude/skills -> ../.agents/skills` so rules and included repo skills load natively. |
 | **Antigravity** | Install via `plugin.json` or `~/.gemini/config/skills/reporig`. Target repos load `AGENTS.md` and `.agents/skills/` natively, plus optional `.agents/references/linear-cli-shim.md` and `.agents/references/linear-cli.mjs` when Linear CLI fallback is enabled. |
-| **Codex / Cursor / GitHub Copilot** | Reads `AGENTS.md` and `.agents/skills/` directly from the repository or `~/.agents/skills/reporig`. |
+| **Codex / Cursor / Gemini CLI / GitHub Copilot** | Reads `AGENTS.md` and `.agents/skills/` directly from the repository or `~/.agents/skills/reporig`. |
 
 ## How `/reporig` works
 
@@ -58,6 +58,7 @@ Run `/reporig` inside any greenfield or existing repository. Step 0 runs `cli.mj
 Before asking questions, `/reporig` prepares context automatically:
 
 - **Repository inspection:** Scans languages, scripts, package manager, git remote host, CI workflows, host license (`LICENSE*`/`COPYING*` and package manifests), and any brownfield agent footprint (`AGENTS.md` / `agents.md`, `CLAUDE.md`, `.cursorrules`, `.cursor/rules/*`, `.github/copilot-instructions.md`, `.agents/skills/*`, `.claude/skills/*`, and `skills-lock.json`), then summarizes existing rules, license compatibility advisories, recognized skill packs, and custom skills.
+- **Brownfield front-door audit pause:** When an interactive `/reporig` run detects an existing brownfield footprint (and not `/reporig reset`), it runs the rubric audit first and pauses at the **4-way Post-Audit Menu** (Slim one-shot refactor, Audit-Managed updates, Full `reporig` setup, or Leave read-only) before entering Setup Mode. Greenfield repositories proceed straight to Setup Mode.
 - **Saved preference profiles:** If you have saved profiles in `$XDG_CONFIG_HOME/reporig/profiles.json` (defaulting to `~/.config/reporig/profiles.json`), `/reporig` offers to apply one right away (adapting `e2eTool` and detected commands automatically) or run the full questionnaire.
 - **Optional local scan:** When running the questionnaire, `/reporig` asks before scanning local harness files (`~/.claude/`, `~/.gemini/`, `~/.agents/`, `~/.codex/`, `~/.cursor/`) to tailor recommendations, then walks through a 3-stage funnel:
 
@@ -77,16 +78,25 @@ In brownfield repositories, `/reporig` reconciles existing files safely before a
 - **Skill reconciliation:** Adopts overlapping pack skills cleanly in place (`--adopt-skills`), consolidates `.claude/skills/` (`--migrate-claude-skills`), and optionally prunes deselected pack skills (`--prune-skills`).
 - **Validation, dry-run preview, and profile save:** Validates the draft JSON, runs `apply --dry-run` to preview file changes, pointer checks, line budgets, license warnings, and ESLint ignore hygiene, and then runs `apply`. Afterward, if no saved profile in `~/.config/reporig/profiles.json` already matches identically, `/reporig` offers to save your portable preferences for future repositories.
 
-### Context evaluation (`/reporig-audit` or `/reporig audit`)
+### Context evaluation and 4-way adoption (`/reporig-audit` or `/reporig audit`)
 
-Run `/reporig-audit` (or `/reporig audit`) on any rigged or unrigged repository to evaluate Tier 1 (`AGENTS.md` line/byte/token budgets, inline wiki bloat, broken pointers, fragmented always-on files, and skill frontmatter metadata count), Tier 2 (`<subdir>/AGENTS.md`, glob-scoped rules, oversized `SKILL.md` bodies), Tier 3 (`.agents/references/*` and `docs/*` coverage), and open-source license compatibility / third-party attribution notices read-only and get concrete migration recommendations.
+Run `/reporig-audit` (or `/reporig audit`) on any rigged or unrigged repository to evaluate it read-only against the bundled versioned rubric (`skills/reporig/references/audit-rubric.md`). The Context and Best-Practices Scorecard separates objective **Neutral Core** findings (harness compatibility, Tier 1/2/3 progressive disclosure budgets, inline wiki bloat, broken pointers, stale documented commands, `.gitignore` `.env*` secrets hygiene, skill metadata count, and open-source license compatibility / third-party attribution notices) from opt-in **Agentic Execution Advisories** (`exec-verification-loop`, `exec-spec-before-code`, `exec-spec-verification-oracle`, `exec-autonomy-tiers`, `exec-context-and-review-isolation`). Unfenced `AGENTS.md` files are never flagged as defects.
+
+Inspection is strictly read-only (and stops without edits when requested read-only). In interactive runs, the Scorecard pauses at a **4-Way Post-Audit Menu**:
+
+1. **Option 1 (Slim refactor, one-shot):** Applies approved unfenced improvements deterministically via `cli.mjs apply-audit` after `--dry-run` preview and rollback protection, leaving zero `.agents/reporig.json`, zero managed fence, and zero added skills.
+2. **Option 2 (Audit + `reporig` updates):** Applies approved unfenced improvements (`AGENTS.md` stays unfenced), writes a lightweight `.agents/reporig.json` (`managementMode: "audit"` via `cli.mjs preset --mode audit`), and self-vendors **only** `reporig` and `reporig-audit` (plus `.claude/skills` link and `.agents/THIRD_PARTY_NOTICES.md` on open-source repos), disclosed upfront before applying and cleanly upgradeable to Full Setup later.
+3. **Option 3 (Full `reporig` setup):** Continues into `/reporig` Setup Mode (reusing the audit findings already collected) for managed SDLC workflow rules and curated skill packs.
+4. **Option 4 (Leave read-only):** Exits with zero file edits.
 
 ### Update Mode (when `.agents/reporig.json` is present)
 
-1. Checks upstream skill updates and refreshes the included `timothyjordan/reporig` copy first when outdated so the latest engine rules run.
-2. Runs `check-upgrades` to detect version changes, license compatibility or notice advisories, new options, and uninstalled optional curated packs (`availableOptionalPacks`), presenting recommendation changes as a line-item veto list and new choices in questionnaire format.
-3. Asks whether to modify any workflow rules, gates, providers, or selected packs, including a selectable option to browse and add available optional curated packs. Builds draft configurations via `draft-upgrades` to a scratch file outside `.agents/reporig.json`, previews with `apply --dry-run`, and runs `apply --skip-skills` on workflow-only edits (or full `apply` when packs or notices change) to update `AGENTS.md`, `CLAUDE.md` (when `claudeBridge` is enabled), `.claude/skills`, `.agents/THIRD_PARTY_NOTICES.md`, and `.agents/references/`. If all recommendations are vetoed with zero manual edits, runs `ack-upgrades` to persist evaluated IDs without modifying files.
-4. Updates remaining outdated skill packs via `update-skills`.
+Update Mode branches on `managementMode` (`"audit"` vs. `"full"`; existing configs without `managementMode` default to `"full"`):
+
+1. Checks upstream skill updates and refreshes the included `timothyjordan/reporig` copy first when outdated so the latest engine rules and `references/audit-rubric.md` run.
+2. Runs `check-upgrades` (plus `audit` in `managementMode: "audit"`) to detect version changes, `rubric-update:<version>` deltas with exact `changedRuleIds`, license compatibility or notice advisories, new options, and (in `"full"` mode) uninstalled optional curated packs (`availableOptionalPacks`), presenting recommendation changes as a line-item veto list and new choices in questionnaire format.
+3. In `managementMode: "audit"`, lets you apply unfenced `AGENTS.md` updates via `--agents-md <path>`, adjust `claudeBridge` or `thirdPartyNotices`, dismiss advisories via `--ack-findings <csv>`, or upgrade cleanly to full `reporig` setup. In `managementMode: "full"`, lets you modify workflow rules, gates, providers, or selected packs, including browsing `availableOptionalPacks`. Both modes build scratch drafts via `draft-upgrades` outside `.agents/reporig.json`, preview with `apply --dry-run`, and run `apply --skip-skills` on non-pack edits (or full `apply` when packs or notices change). If all recommendations are vetoed with zero manual edits, runs `ack-upgrades` (with optional `--ack-findings <csv>`) to persist evaluated IDs and stamp `audit.rubricVersion` without modifying files.
+4. In `managementMode: "full"`, updates remaining outdated skill packs via `update-skills`.
 
 ## Deterministic engine CLI reference
 
@@ -94,17 +104,18 @@ Always invoke `cli.mjs` through `node` (never as a bare script path). All reposi
 
 | Subcommand | Example invocation | Purpose |
 |---|---|---|
-| `inspect` | `node skills/reporig/scripts/cli.mjs inspect [--cwd <repo>]` | Scan stack, commands, git remote, CI, host license, brownfield instruction/skill footprint, and route `"setup"`, `"update"`, or `"invalid-config"`. |
-| `audit` | `node skills/reporig/scripts/cli.mjs audit [--cwd <repo>]` | Evaluate Tier 1, Tier 2, and Tier 3 progressive disclosure budgets, inline wiki sections, broken pointers, unindexed docs, skill metadata footprint, and license compatibility read-only. |
-| `preset` | `node skills/reporig/scripts/cli.mjs preset --id adversarial-zero-trust [--cwd <repo>]` | Emit a valid starter `reporig.json` populated from detected repo signals and smart skill defaults. |
-| `validate` | `node skills/reporig/scripts/cli.mjs validate --config <path>` | Validate schema rules, multi-spine stage ownership, and secret-token exclusion (`exit 0` or `1`). |
-| `apply` | `node skills/reporig/scripts/cli.mjs apply [--cwd <repo>] [--config <path>] [--dry-run] [--skip-skills] [--non-managed-header <path>] [--write-reference <name.md=path>] [--write-scoped-agents <dir=path>] [--replace-claude-md] [--adopt-skills <all\|csv>] [--migrate-claude-skills <all\|csv>] [--prune-skills <csv>] [--remove-legacy-files <csv>]` | Install/adopt/migrate/prune published skills + `reporig` + `reporig-audit`, maintain `.claude/skills`, splice or reconcile fenced `AGENTS.md`, and sync `CLAUDE.md`, `.agents/references/*`, `<subdir>/AGENTS.md`, `.gitignore`, legacy file cleanup, and `.agents/reporig.json`. |
-| `check-upgrades` | `node skills/reporig/scripts/cli.mjs check-upgrades [--cwd <repo>]` | Evaluate pending upgrade advisories, line-item vetoes, and questionnaire items against current version. |
-| `draft-upgrades` | `node skills/reporig/scripts/cli.mjs draft-upgrades [--cwd <repo>] --out <draft> [--accept <ids\|none>] [--veto <ids>] [--answer <k=v>]` | Apply accepted upgrades and questionnaire answers to a scratch draft JSON outside `.agents/reporig.json`. |
-| `ack-upgrades` | `node skills/reporig/scripts/cli.mjs ack-upgrades [--cwd <repo>]` | Acknowledge evaluated upgrade IDs in `.agents/reporig.json` without modifying `AGENTS.md` or references. |
+| `inspect` | `node skills/reporig/scripts/cli.mjs inspect [--cwd <repo>]` | Scan stack, commands, git remote, CI, host license, `managementMode`, brownfield instruction/skill footprint, and route `"setup"`, `"update"`, or `"invalid-config"`. |
+| `audit` | `node skills/reporig/scripts/cli.mjs audit [--cwd <repo>]` | Evaluate the bundled `audit-rubric.md`, Tier 1/2/3 progressive disclosure budgets, inline wiki sections, broken pointers, stale commands, `.gitignore` secrets hygiene, skill metadata, license compatibility, and separated `advisories[]` read-only. |
+| `apply-audit` | `node skills/reporig/scripts/cli.mjs apply-audit [--cwd <repo>] [--agents-md <path>] [--write-reference <slug.md=path>] [--write-scoped-agents <dir=path>] [--claude-bridge] [--replace-claude-md] [--migrate-claude-skills <all\|csv>] [--remove-legacy-files <csv>] [--update-gitignore] [--dry-run]` | Deterministically apply Option 1 one-shot unfenced audit refactors with pointer/budget checks, `--dry-run`, and rollback, leaving zero `.agents/reporig.json`, zero managed fence, and zero added skills. |
+| `preset` | `node skills/reporig/scripts/cli.mjs preset [--mode full\|audit] [--id adversarial-zero-trust] [--cwd <repo>]` | Emit a valid starter `reporig.json` (`--mode full` with `--id` for Full Setup, or `--mode audit` without `--id` for `managementMode: "audit"`). |
+| `validate` | `node skills/reporig/scripts/cli.mjs validate --config <path>` | Validate schema rules (`full` and `audit` modes), multi-spine stage ownership, and secret-token exclusion (`exit 0` or `1`). |
+| `apply` | `node skills/reporig/scripts/cli.mjs apply [--cwd <repo>] [--config <path>] [--dry-run] [--skip-skills] [--non-managed-header <path>] [--agents-md <path>] [--write-reference <name.md=path>] [--write-scoped-agents <dir=path>] [--replace-claude-md] [--adopt-skills <all\|csv>] [--migrate-claude-skills <all\|csv>] [--prune-skills <csv>] [--remove-legacy-files <csv>]` | Install/adopt/migrate/prune skills + self-vendored `reporig` + `reporig-audit`, maintain `.claude/skills`, splice fenced `AGENTS.md` (`"full"` mode) or write unfenced `AGENTS.md` via `--agents-md` (`"audit"` mode), and sync `CLAUDE.md`, `.agents/references/*`, `<subdir>/AGENTS.md`, `.gitignore`, legacy cleanup, and `.agents/reporig.json`. |
+| `check-upgrades` | `node skills/reporig/scripts/cli.mjs check-upgrades [--cwd <repo>]` | Evaluate pending upgrade advisories, `rubric-update:<version>` deltas, line-item vetoes, and questionnaire items against current version and `managementMode`. |
+| `draft-upgrades` | `node skills/reporig/scripts/cli.mjs draft-upgrades [--cwd <repo>] --out <draft> [--accept <ids\|none>] [--veto <ids>] [--answer <k=v>] [--ack-findings <csv>]` | Apply accepted upgrades, questionnaire answers, and acknowledged finding/advisory IDs to a scratch draft JSON outside `.agents/reporig.json`. |
+| `ack-upgrades` | `node skills/reporig/scripts/cli.mjs ack-upgrades [--cwd <repo>] [--ack-findings <csv>]` | Acknowledge evaluated upgrade IDs and optional finding/advisory IDs in `.agents/reporig.json` and stamp `audit.rubricVersion` without modifying `AGENTS.md` or references. |
 | `check-updates` | `node skills/reporig/scripts/cli.mjs check-updates [--cwd <repo>] [--self-url <url\|none>]` | Compare recorded `commitSha` values against upstream `HEAD` commits and report harness notes. |
 | `update-skills` | `node skills/reporig/scripts/cli.mjs update-skills [--cwd <repo>] [--packs <a,b>] [--self-url <url\|none>]` | Re-clone outdated packs, prune upstream-removed skill folders, and update `commitSha` in `.agents/reporig.json`. |
-| `profiles` | `node skills/reporig/scripts/cli.mjs profiles <list\|draft\|match\|save\|delete> [...]` | List, draft from, match against, save, or delete named preference profiles in `~/.config/reporig/profiles.json`. |
+| `profiles` | `node skills/reporig/scripts/cli.mjs profiles <list\|draft\|match\|save\|delete> [...]` | List, draft from, match against, save, or delete named preference profiles in `~/.config/reporig/profiles.json` (Full Setup profiles only). |
 
 ## Repository layout
 
@@ -123,28 +134,30 @@ reporig/
 ├── skills/
 │   ├── reporig/
 │   │   ├── SKILL.md                   # Unified /reporig operational playbook
-│   │   └── scripts/                   # Deterministic CLI, audit, catalog, schema, renderer, skill manager
+│   │   ├── references/
+│   │   │   └── audit-rubric.md        # Versioned state-of-the-art audit rubric
+│   │   └── scripts/                   # Deterministic CLI, rubric, audit, catalog, schema, renderer, skill manager
 │   └── reporig-audit/
-│       └── SKILL.md                   # Read-only /reporig-audit context evaluation playbook
+│       └── SKILL.md                   # Standalone /reporig-audit rubric evaluation & 4-way menu playbook
 ├── site/                              # reporig.dev Astro landing page, ALG endpoints, and demo recorder
-└── tests/                             # Unit, integration, E2E, landing-site, and skill compliance suites
+└── tests/                             # Unit, integration, E2E, audit-modes, landing-site, and skill compliance suites
 ```
 
 ### Target repository artifacts (produced by `/reporig`)
 
 ```text
 <target-repo>/
-├── AGENTS.md                          # Maintainer top sections + <!-- reporig:start --> ... <!-- reporig:end -->
+├── AGENTS.md                          # Unfenced (Option 1/2) or maintainer top + <!-- reporig:start --> ... <!-- reporig:end --> (Option 3)
 ├── CLAUDE.md                          # Optional @AGENTS.md bridge (enabled by default; opt out via claudeBridge: false)
 ├── .claude/
 │   └── skills -> ../.agents/skills    # Relative symlink (or copy fallback) when skills are included
 └── .agents/
-    ├── reporig.json                   # Committed workflow & skill pack manifest (never stores secrets)
-    ├── references/                    # Created on demand (spine-precedence.md, playwright-e2e.md, linear-cli-shim.md, linear-cli.mjs)
+    ├── reporig.json                   # Committed workflow or audit manifest (never written in Option 1; never stores secrets)
+    ├── references/                    # Extracted domain references and (in Full Setup) SDLC runbooks
     └── skills/
-        ├── reporig/                   # Included /reporig skill + scripts
+        ├── reporig/                   # Included /reporig skill, audit-rubric.md, and scripts
         ├── reporig-audit/             # Included /reporig-audit skill
-        └── <skill-name>/              # Published upstream skill directories
+        └── <skill-name>/              # Published upstream skill directories (Full Setup only)
 ```
 
 ## Development and verification

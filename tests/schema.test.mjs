@@ -17,10 +17,13 @@ import {
   PROVIDER_SLOTS,
 } from '../skills/reporig/scripts/catalog.mjs';
 import {
+  MANAGEMENT_MODES,
+  buildAuditConfig,
   buildConfigFromPreset,
   validateConfig,
   parseConfigFile,
 } from '../skills/reporig/scripts/schema.mjs';
+import { loadAuditRubricMeta } from '../skills/reporig/scripts/rubric.mjs';
 import { classifyLicenseFamily } from '../skills/reporig/scripts/licenses.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -1160,4 +1163,107 @@ test('TJ-2277: catalog includes license metadata and schema validates thirdParty
   });
   assert.equal(invalidPackLic.valid, false);
   assert.ok(invalidPackLic.errors.some((e) => /packs\[0\]\.license\.spdx/.test(e)));
+});
+
+test('supports managementMode full and audit, backward-compatible legacy configs, and audit metadata validation', () => {
+  assert.deepEqual(MANAGEMENT_MODES, ['full', 'audit']);
+  const currentRubricVersion = loadAuditRubricMeta().version;
+  assert.ok(typeof currentRubricVersion === 'string' && currentRubricVersion.length > 0);
+
+  // Legacy config without managementMode or audit normalizes cleanly
+  const legacyRaw = buildConfigFromPreset('lightweight');
+  delete legacyRaw.managementMode;
+  delete legacyRaw.audit;
+  const legacyRes = validateConfig(legacyRaw);
+  assert.equal(legacyRes.valid, true, legacyRes.errors.join('; '));
+  assert.equal(legacyRes.value.managementMode, 'full');
+  assert.equal(legacyRes.value.audit, null);
+
+  // buildConfigFromPreset stamps managementMode full and current rubricVersion
+  const presetCfg = buildConfigFromPreset('adversarial-zero-trust');
+  assert.equal(presetCfg.managementMode, 'full');
+  assert.deepEqual(presetCfg.audit, {
+    rubricVersion: currentRubricVersion,
+    lastAuditedAt: null,
+    acknowledgedFindings: [],
+  });
+  const presetRes = validateConfig(presetCfg);
+  assert.equal(presetRes.valid, true, presetRes.errors.join('; '));
+  assert.equal(presetRes.value.audit.rubricVersion, currentRubricVersion);
+
+  // buildAuditConfig produces a valid managementMode audit config with nullable description
+  const auditCfg = buildAuditConfig({
+    project: { name: 'demo', description: null },
+    skills: { thirdPartyNotices: 'file' },
+    audit: {
+      acknowledgedFindings: ['exec-autonomy-tiers', 'tier1-over-target', 'exec-autonomy-tiers'],
+    },
+  });
+  const auditRes = validateConfig(auditCfg);
+  assert.equal(auditRes.valid, true, auditRes.errors.join('; '));
+  assert.equal(auditRes.value.managementMode, 'audit');
+  assert.equal(auditRes.value.sdlc, null);
+  assert.equal(auditRes.value.providers, null);
+  assert.deepEqual(auditRes.value.skills.packs, []);
+  assert.equal(auditRes.value.skills.spinePrecedence, null);
+  assert.equal(auditRes.value.skills.thirdPartyNotices, 'file');
+  assert.equal(auditRes.value.project.description, '');
+  assert.equal(auditRes.value.audit.rubricVersion, currentRubricVersion);
+  assert.deepEqual(auditRes.value.audit.acknowledgedFindings, [
+    'exec-autonomy-tiers',
+    'tier1-over-target',
+  ]);
+
+  // Reject non-empty packs in audit mode
+  const badPacks = validateConfig({
+    ...auditCfg,
+    skills: {
+      ...auditCfg.skills,
+      packs: [
+        {
+          source: 'obra/superpowers',
+          url: 'https://github.com/obra/superpowers.git',
+          kind: 'spine',
+          installedDirs: [],
+          commitSha: null,
+          installedAt: null,
+        },
+      ],
+    },
+  });
+  assert.equal(badPacks.valid, false);
+  assert.ok(badPacks.errors.some((e) => /skills\.packs/.test(e)));
+
+  // Reject non-null sdlc in audit mode
+  const badSdlc = validateConfig({
+    ...auditCfg,
+    sdlc: presetCfg.sdlc,
+  });
+  assert.equal(badSdlc.valid, false);
+  assert.ok(badSdlc.errors.some((e) => /sdlc/.test(e)));
+
+  // Reject non-null providers in audit mode
+  const badProviders = validateConfig({
+    ...auditCfg,
+    providers: presetCfg.providers,
+  });
+  assert.equal(badProviders.valid, false);
+  assert.ok(badProviders.errors.some((e) => /providers/.test(e)));
+
+  // Reject invalid managementMode
+  const badMode = validateConfig({ ...auditCfg, managementMode: 'slim' });
+  assert.equal(badMode.valid, false);
+  assert.ok(badMode.errors.some((e) => /managementMode/.test(e)));
+
+  // Reject non-kebab-case acknowledgedFindings
+  const badAck = validateConfig({
+    ...auditCfg,
+    audit: {
+      rubricVersion: currentRubricVersion,
+      lastAuditedAt: null,
+      acknowledgedFindings: ['Bad_Finding_ID'],
+    },
+  });
+  assert.equal(badAck.valid, false);
+  assert.ok(badAck.errors.some((e) => /acknowledgedFindings/.test(e)));
 });

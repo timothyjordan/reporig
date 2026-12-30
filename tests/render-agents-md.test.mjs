@@ -10,7 +10,11 @@ import {
   SDLC_PRESETS,
   PR_GATES,
 } from '../skills/reporig/scripts/catalog.mjs';
-import { buildConfigFromPreset } from '../skills/reporig/scripts/schema.mjs';
+import {
+  buildAuditConfig,
+  buildConfigFromPreset,
+} from '../skills/reporig/scripts/schema.mjs';
+import { renderReferenceFiles } from '../skills/reporig/scripts/render-references.mjs';
 import {
   FENCE_START,
   FENCE_END,
@@ -1178,6 +1182,33 @@ test('TJ-2354: renders pr-green-then-test and adversarial-zero-trust-pr across p
     }
     assertCleanStyle(out.markdown, `pr-green-then-test ${tc.source.id}/${tc.ci.id}`);
   }
+});
+
+test('TJ-2380: computeReferenceFlags, renderReferenceFiles, renderManagedBlock, and applyAgentsMd handle managementMode audit cleanly', () => {
+  const auditCfg = buildAuditConfig({
+    project: { name: 'audit-only-svc', packageManager: 'npm', commands: {} },
+  });
+
+  assert.deepEqual(computeReferenceFlags(auditCfg), {
+    hasMultipleSpines: false,
+    hasImpeccable: false,
+    hasA14y: false,
+    hasTestbotpro: false,
+    hasPlaywright: false,
+    hasLinearCliFallback: false,
+  });
+
+  const refs = renderReferenceFiles(auditCfg);
+  assert.equal(refs.size, 0);
+
+  assert.throws(
+    () => renderManagedBlock(auditCfg),
+    /managementMode "full"/,
+  );
+  assert.throws(
+    () => applyAgentsMd({ existingContent: null, config: auditCfg }),
+    /managementMode "full"/,
+  );
 });
 
 test('render-agents-md.mjs and render-agents-md.test.mjs contain zero em dashes and zero spaced hyphens', () => {

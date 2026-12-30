@@ -497,6 +497,17 @@ function buildWritingStyleSection(cfg) {
 }
 
 function computeReferenceFlagsFromNormalized(cfg) {
+  if (cfg.managementMode === 'audit') {
+    return {
+      hasMultipleSpines: false,
+      hasImpeccable: false,
+      hasA14y: false,
+      hasTestbotpro: false,
+      hasPlaywright: false,
+      hasLinearCliFallback: false,
+    };
+  }
+
   const packSources = new Set(cfg.skills.packs.map((p) => p.source));
   const spineCount = cfg.skills.packs.filter((p) => p.kind === 'spine').length;
 
@@ -529,6 +540,11 @@ export function renderManagedBlock(config) {
   }
 
   const cfg = validation.value;
+  if (cfg.managementMode === 'audit') {
+    throw new Error(
+      'renderManagedBlock is only supported for managementMode "full"; audit-managed repositories do not render a fenced reporig block.',
+    );
+  }
   const flags = computeReferenceFlagsFromNormalized(cfg);
 
   const sections = [
@@ -719,6 +735,11 @@ export function applyAgentsMd({
   const validation = validateConfig(config);
   if (!validation.valid) {
     throw new Error(`Invalid reporig config: ${validation.errors.join(' ')}`);
+  }
+  if (validation.value.managementMode === 'audit') {
+    throw new Error(
+      'applyAgentsMd is only supported for managementMode "full"; audit-managed repositories keep AGENTS.md unfenced.',
+    );
   }
 
   const managed = renderManagedBlock(validation.value);
