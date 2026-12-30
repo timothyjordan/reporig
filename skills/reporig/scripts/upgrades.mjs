@@ -1828,8 +1828,20 @@ export function draftUpgradedConfig({
     }
   }
 
+  const prevAckFindings = Array.isArray(config.audit?.acknowledgedFindings)
+    ? [...config.audit.acknowledgedFindings].sort()
+    : [];
+  const nextAckFindings = Array.isArray(draft.audit?.acknowledgedFindings)
+    ? [...draft.audit.acknowledgedFindings].sort()
+    : [];
+  const ackFindingsChanged =
+    JSON.stringify(nextAckFindings) !== JSON.stringify(prevAckFindings);
+  if (ackFindingsChanged) {
+    requiresApply = true;
+  }
+
   if (normalizedAcceptMode === 'none' && Object.keys(answeredQuestions).length === 0) {
-    requiresApply = false;
+    requiresApply = ackFindingsChanged;
     requiresSkillSync = false;
   }
 

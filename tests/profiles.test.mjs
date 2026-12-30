@@ -958,6 +958,11 @@ test('profiles preserve adversarial-zero-trust-pr and pr-green-then-test without
   });
   assert.equal(drafted.config.sdlc.preset, 'adversarial-zero-trust-pr');
   assert.equal(drafted.config.sdlc.prGate, 'pr-green-then-test');
+  assert.deepEqual(drafted.config.audit, {
+    rubricVersion: '2026-12-29',
+    lastAuditedAt: null,
+    acknowledgedFindings: [],
+  });
 
   const selfMatch = matchSavedProfiles({ config: prGreenCfg, profilesPath });
   assert.equal(selfMatch.matched, true);

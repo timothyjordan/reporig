@@ -210,10 +210,14 @@ test('TJ-2380: apply-audit dry-run previews without mutations and real apply lea
 
 test('TJ-2380: apply-audit migrates custom .claude/skills without vendoring reporig and rolls back on write failure', (t) => {
   // 1. --migrate-claude-skills all consolidates custom skills into .agents/skills without adding reporig
+  // and preserves any existing reporig-managed THIRD_PARTY_NOTICES.md untouched
   const migrateRepo = createTempDir(t, 'reporig-apply-audit-migrate-');
+  const existingManagedNotices =
+    '<!-- reporig:third-party-notices -->\n# Third-Party Notices\n\nExisting notice content.\n';
   writeFiles(migrateRepo, {
     '.claude/skills/team-deploy/SKILL.md':
       '---\nname: team-deploy\ndescription: Team deploy helper.\n---\n# Team Deploy\n',
+    '.agents/THIRD_PARTY_NOTICES.md': existingManagedNotices,
   });
 
   const migrated = runCli([
@@ -233,6 +237,11 @@ test('TJ-2380: apply-audit migrates custom .claude/skills without vendoring repo
   assert.equal(
     fs.lstatSync(path.join(migrateRepo, '.claude', 'skills')).isSymbolicLink(),
     true,
+  );
+  assert.equal(
+    fs.readFileSync(path.join(migrateRepo, '.agents', 'THIRD_PARTY_NOTICES.md'), 'utf8'),
+    existingManagedNotices,
+    'apply-audit --migrate-claude-skills must never delete an existing THIRD_PARTY_NOTICES.md',
   );
   assert.equal(fs.existsSync(path.join(migrateRepo, '.agents', 'skills', 'reporig')), false);
   assert.equal(fs.existsSync(path.join(migrateRepo, '.agents', 'skills', 'reporig-audit')), false);
@@ -538,6 +547,34 @@ test('TJ-2380: preset --mode audit, apply in audit mode, fence guards, and --ack
     'tier1-over-target',
   ]);
   assert.equal(draftedCfg.audit.rubricVersion, '2026-12-29');
+
+  // 6. Applying a same-mode draft with audit.acknowledgedFindings: [] clears prior acknowledgments
+  const clearAckDraftPath = path.join(scratchDir, 'clear-ack-draft.json');
+  const clearedDraft = {
+    ...afterAckCfg,
+    audit: {
+      ...afterAckCfg.audit,
+      acknowledgedFindings: [],
+    },
+  };
+  fs.writeFileSync(
+    clearAckDraftPath,
+    `${JSON.stringify(clearedDraft, null, 2)}\n`,
+    'utf8',
+  );
+  const clearAckRes = runCli([
+    'apply',
+    '--cwd',
+    mitRepo,
+    '--config',
+    clearAckDraftPath,
+    '--skip-skills',
+  ]);
+  assert.equal(clearAckRes.exitCode, 0, JSON.stringify(clearAckRes));
+  const afterClearCfg = JSON.parse(
+    fs.readFileSync(path.join(mitRepo, '.agents', 'reporig.json'), 'utf8'),
+  );
+  assert.deepEqual(afterClearCfg.audit.acknowledgedFindings, []);
 });
 
 test('TJ-2380: upgrading Option 2 (managementMode audit) to Option 3 (managementMode full) splices fence, preserves acknowledgedFindings, and installs packs', (t) => {

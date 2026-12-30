@@ -1946,38 +1946,43 @@ async function handleApply(restArgs) {
     const updatedAt = new Date().toISOString();
     const rubricMeta = loadAuditRubricMeta();
     const currentRubricVersion = rubricMeta.ok ? rubricMeta.version : null;
-    const priorAckFindings =
+    const isAuditToFullUpgrade = Boolean(
       priorParsed.valid &&
+        priorParsed.config?.managementMode === 'audit' &&
+        !isAuditMode,
+    );
+    const priorAckFindings =
+      isAuditToFullUpgrade &&
       Array.isArray(priorParsed.config?.audit?.acknowledgedFindings)
         ? priorParsed.config.audit.acknowledgedFindings
         : [];
+    const incomingAckFindings = Array.isArray(config.audit?.acknowledgedFindings)
+      ? config.audit.acknowledgedFindings
+      : [];
+    const resolvedAckFindings =
+      isAuditToFullUpgrade && incomingAckFindings.length === 0
+        ? [...priorAckFindings]
+        : [...incomingAckFindings];
+
     let nextAudit = config.audit ?? null;
     if (isAuditMode) {
-      const mergedAck = [
-        ...priorAckFindings,
-        ...(config.audit?.acknowledgedFindings ?? []),
-      ];
       nextAudit = {
         rubricVersion: currentRubricVersion ?? config.audit?.rubricVersion ?? null,
         lastAuditedAt: updatedAt,
-        acknowledgedFindings: [...new Set(mergedAck)].sort(),
+        acknowledgedFindings: [...new Set(incomingAckFindings)].sort(),
       };
-    } else if (config.audit !== null || priorAckFindings.length > 0) {
-      const mergedAck = [
-        ...priorAckFindings,
-        ...(config.audit?.acknowledgedFindings ?? []),
-      ];
+    } else if (config.audit !== null || resolvedAckFindings.length > 0) {
       nextAudit = {
         rubricVersion:
           config.audit?.rubricVersion ??
-          priorParsed.config?.audit?.rubricVersion ??
+          (isAuditToFullUpgrade ? priorParsed.config?.audit?.rubricVersion : null) ??
           currentRubricVersion ??
           null,
         lastAuditedAt:
           config.audit?.lastAuditedAt ??
-          priorParsed.config?.audit?.lastAuditedAt ??
+          (isAuditToFullUpgrade ? priorParsed.config?.audit?.lastAuditedAt : null) ??
           null,
-        acknowledgedFindings: [...new Set(mergedAck)].sort(),
+        acknowledgedFindings: [...new Set(resolvedAckFindings)].sort(),
       };
     }
 
@@ -2489,6 +2494,7 @@ async function handleApplyAudit(restArgs) {
         selfSkillDir: null,
         migrateClaudeSkills,
         skipPackClone: true,
+        skipThirdPartyNotices: true,
       });
       migratedClaudeSkills = syncResult.migratedClaudeDirs;
     }

@@ -2264,6 +2264,7 @@ export async function syncSkillPacks({
   migrateClaudeSkills = null,
   pruneSkills = [],
   skipPackClone = false,
+  skipThirdPartyNotices = false,
 } = {}) {
   if (typeof cwd !== 'string' || cwd.trim().length === 0) {
     throw new Error('syncSkillPacks requires a non-empty cwd path.');
@@ -2595,14 +2596,21 @@ export async function syncSkillPacks({
       removedDirs,
     });
 
-    const thirdPartyNotices = syncThirdPartyNotices({
-      cwd: repoRoot,
-      config,
-      packs: updatedPacks,
-      selfLicenseInfo,
-      licenseArtifacts,
-      selfSkillDir,
-    });
+    const thirdPartyNotices = skipThirdPartyNotices
+      ? {
+          mode: thirdPartyNoticesMode,
+          path: THIRD_PARTY_NOTICES_REL_PATH,
+          written: false,
+          removed: false,
+        }
+      : syncThirdPartyNotices({
+          cwd: repoRoot,
+          config,
+          packs: updatedPacks,
+          selfLicenseInfo,
+          licenseArtifacts,
+          selfSkillDir,
+        });
 
     return {
       packs: updatedPacks,

@@ -2103,6 +2103,49 @@ test('TJ-2380: rubric-update gating, audit-mode filtering, self-license conflict
       'tier1-over-target',
     ]);
     assert.equal(draftedAudit.config.skills.thirdPartyNotices, 'file');
+    assert.equal(draftedAudit.requiresApply, true);
+
+    // 4b. Adding ackFindings with zero pending upgrade items or with accept: "none" sets requiresApply: true
+    const cleanAuditCfg = validateConfig({
+      ...draftedAudit.config,
+      skills: {
+        ...draftedAudit.config.skills,
+        thirdPartyNotices: 'none',
+      },
+      evaluatedUpgrades: [
+        '2026-12-11-third-party-notices',
+      ],
+    }).value;
+    const ackOnlyNoPending = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: cleanAuditCfg,
+      config: cleanAuditCfg,
+      inspection: {
+        ...auditInspection,
+        license: { spdx: 'unlicensed', source: 'none', isOpenSource: false },
+      },
+      accept: 'all',
+      ackFindings: ['missing-context-map'],
+    });
+    assert.equal(ackOnlyNoPending.requiresApply, true);
+    assert.equal(ackOnlyNoPending.requiresSkillSync, false);
+    assert.ok(
+      ackOnlyNoPending.config.audit.acknowledgedFindings.includes('missing-context-map'),
+    );
+
+    const ackUnderAcceptNone = draftUpgradedConfig({
+      cwd: tmp,
+      rawConfigObject: auditCfg,
+      config: auditCfg,
+      inspection: auditInspection,
+      accept: 'none',
+      ackFindings: ['exec-verification-loop'],
+    });
+    assert.equal(ackUnderAcceptNone.requiresApply, true);
+    assert.equal(ackUnderAcceptNone.requiresSkillSync, false);
+    assert.ok(
+      ackUnderAcceptNone.config.audit.acknowledgedFindings.includes('exec-verification-loop'),
+    );
 
     // 5. GPL-2.0-only repo in audit mode emits non-mutating license:incompatible:timothyjordan/reporig advisory
     const gplDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reporig-upgrades-audit-gpl-'));

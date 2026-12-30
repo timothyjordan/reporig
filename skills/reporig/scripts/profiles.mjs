@@ -7,6 +7,7 @@ import {
   lookupKnownPackLicense,
 } from './catalog.mjs';
 import { isPackCompatibleForDefault } from './licenses.mjs';
+import { loadAuditRubricMeta } from './rubric.mjs';
 import { validateConfig } from './schema.mjs';
 
 const RESERVED_PROFILE_NAMES = new Set([
@@ -341,10 +342,19 @@ export function draftConfigFromProfile({ profile, inspection }) {
     inspection,
   );
 
+  const rubricMeta = loadAuditRubricMeta();
+  const currentRubricVersion = rubricMeta.ok ? rubricMeta.version : null;
+
   const rawDraft = {
     schemaVersion: 1,
     reporigVersion: REPORIG_VERSION,
+    managementMode: 'full',
     updatedAt: new Date().toISOString(),
+    audit: {
+      rubricVersion: currentRubricVersion,
+      lastAuditedAt: null,
+      acknowledgedFindings: [],
+    },
     project: {
       name:
         typeof inspection.projectName === 'string' &&
