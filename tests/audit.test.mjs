@@ -927,6 +927,88 @@ test('auditRepo exposes rubric metadata and flags stale-documented-commands with
     );
     assert.equal(report.status, 'healthy');
   });
+
+  // 4. Trailing workspace/directory flags, shell comments in code blocks, and unquoted npm run prose
+  // must not trigger false positives, while genuinely missing root scripts in the same repo still trigger.
+  withTempDir('reporig-audit-workspace-and-comments-', (dir) => {
+    writeFiles(dir, {
+      'package.json': JSON.stringify({
+        name: 'monorepo-root',
+        scripts: {
+          test: 'node --test',
+        },
+      }),
+      'pnpm-lock.yaml': 'lockfileVersion: 9.0\n',
+      '.gitignore': '.env*\n!.env.example\n',
+      'AGENTS.md': [
+        '# AGENTS.md',
+        '',
+        'Use npm run to execute scripts defined in package manifests.',
+        '',
+        '## Commands',
+        '',
+        '- Root test: `pnpm test`',
+        '- Web build: `npm run build --workspace=packages/web`',
+        '- API test: `npm run test -w packages/api`',
+        '- All lint: `npm run lint --workspaces`',
+        '- Site build: `npm run build --prefix site`',
+        '- Filtered build: `pnpm run build --filter web`',
+        '- Recursive test: `pnpm test -r`',
+        '- Yarn subdir build: `yarn build --cwd packages/web`',
+        '',
+        '```bash',
+        '# Use pnpm for workspace installs',
+        '# Run yarn before committing',
+        'pnpm test # Run yarn before committing',
+        '```',
+        '',
+        '## Boundaries',
+        '',
+        '- Never commit secrets.',
+        '',
+      ].join('\n'),
+    });
+
+    const cleanReport = auditRepo(dir);
+    assert.equal(
+      cleanReport.findings.some((f) => f.id === 'stale-documented-commands'),
+      false,
+      `Unexpected stale-documented-commands: ${JSON.stringify(cleanReport.findings)}`,
+    );
+    assert.equal(cleanReport.status, 'healthy');
+
+    // Now add a genuinely missing root script inside the same shell code block and chained command
+    writeFiles(dir, {
+      'AGENTS.md': [
+        '# AGENTS.md',
+        '',
+        'Use npm run to execute scripts defined in package manifests.',
+        '',
+        '```bash',
+        '# Use pnpm for workspace installs',
+        'pnpm test',
+        'pnpm nonexistent-script',
+        'npm run build -w packages/web && npm run missing-root-task',
+        '```',
+        '',
+        '## Boundaries',
+        '',
+        '- Never commit secrets.',
+        '',
+      ].join('\n'),
+    });
+
+    const staleReport = auditRepo(dir);
+    const staleFinding = staleReport.findings.find(
+      (f) => f.id === 'stale-documented-commands',
+    );
+    assert.ok(staleFinding, 'Expected stale-documented-commands for missing root scripts');
+    assert.match(staleFinding.detail, /pnpm nonexistent-script/);
+    assert.match(staleFinding.detail, /npm run missing-root-task/);
+    assert.equal(staleFinding.detail.includes('pnpm for'), false);
+    assert.equal(staleFinding.detail.includes('npm run to'), false);
+    assert.equal(staleFinding.detail.includes('npm run build'), false);
+  });
 });
 
 test('auditRepo detects missing-secrets-gitignore and separates opt-in advisories from status', () => {

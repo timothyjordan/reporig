@@ -1102,6 +1102,49 @@ function isPlaceholderOrNonScriptToken(token) {
   return PLACEHOLDER_SCRIPT_NAMES.has(cleaned.toLowerCase());
 }
 
+const WORKSPACE_OR_DIR_TARGET_FLAG_RE =
+  /(?:^|\s)(?:-w|--workspace(?:s)?|-ws|--prefix|--filter|-F|-r|--recursive|-C|--dir|--cwd)(?:=|\s|$)/;
+
+function stripShellLineComment(line) {
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && !inSingle) {
+      escaped = true;
+      continue;
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      continue;
+    }
+    if (ch === '#' && !inSingle && !inDouble) {
+      if (i === 0 || /\s/.test(line[i-1])) {
+        return line.slice(0, i);
+      }
+    }
+  }
+  return line;
+}
+
+function hasWorkspaceOrDirTargetingFlag(remainder) {
+  if (typeof remainder !== 'string' || remainder.length === 0) {
+    return false;
+  }
+  const commandSegment = remainder.split(/(?:&&|\|\||[;|])/)[0];
+  const beforePassThrough = commandSegment.split(/\s-{2}(?:\s|$)/)[0];
+  return WORKSPACE_OR_DIR_TARGET_FLAG_RE.test(beforePassThrough);
+}
+
 function extractActiveMarkdownSegments(markdown) {
   const cleaned = stripHtmlComments(markdown);
   const lines = cleaned.replace(/\r\n/g, '\n').split('\n');
@@ -1121,8 +1164,11 @@ function extractActiveMarkdownSegments(markdown) {
         continue;
       }
       if (!openFence.skip) {
-        activeLines.push(line);
-        shellCommandSpans.push(line);
+        const uncommented = stripShellLineComment(line);
+        if (uncommented.trim().length > 0) {
+          activeLines.push(uncommented);
+          shellCommandSpans.push(uncommented);
+        }
       }
       continue;
     }
@@ -1194,13 +1240,13 @@ function detectStaleDocumentedCommands(agentsContent, rootDir) {
     extractActiveMarkdownSegments(agentsContent);
   const missingScripts = new Set();
 
-  // Explicit `<pm> run <script>` invocations anywhere in active text
+  // Explicit `<pm> run <script>` invocations inside backticks or non-comment shell code blocks
   const explicitRunRe =
     /(?:^|[\s`"'|;&(])(npm|pnpm|yarn|bun)\s+run\s+([^\s`"'|;&()]+)/g;
-  for (const line of activeLines) {
+  for (const span of shellCommandSpans) {
     explicitRunRe.lastIndex = 0;
     let match;
-    while ((match = explicitRunRe.exec(line)) !== null) {
+    while ((match = explicitRunRe.exec(span)) !== null) {
       const pm = match[1];
       const rawToken = match[2];
       if (rawToken.startsWith('-')) {
@@ -1210,13 +1256,17 @@ function detectStaleDocumentedCommands(agentsContent, rootDir) {
       if (isPlaceholderOrNonScriptToken(rawToken)) {
         continue;
       }
+      const remainder = span.slice(match.index + match[0].length);
+      if (hasWorkspaceOrDirTargetingFlag(remainder)) {
+        continue;
+      }
       if (!Object.hasOwn(scripts, scriptName)) {
         missingScripts.add(`${pm} run ${scriptName}`);
       }
     }
   }
 
-  // Shorthand `pnpm <script>` or `yarn <script>` only inside backticks or shell code blocks
+  // Shorthand `pnpm <script>` or `yarn <script>` only inside backticks or non-comment shell code blocks
   const shorthandRe =
     /(?:^|[\s|;&(])(pnpm|yarn)\s+([^\s`"'|;&()]+)/g;
   for (const span of shellCommandSpans) {
@@ -1236,6 +1286,10 @@ function detectStaleDocumentedCommands(agentsContent, rootDir) {
         (pm === 'pnpm' && PNPM_BUILTIN_SUBCOMMANDS.has(scriptName)) ||
         (pm === 'yarn' && YARN_BUILTIN_SUBCOMMANDS.has(scriptName))
       ) {
+        continue;
+      }
+      const remainder = span.slice(match.index + match[0].length);
+      if (hasWorkspaceOrDirTargetingFlag(remainder)) {
         continue;
       }
       if (!Object.hasOwn(scripts, scriptName)) {
